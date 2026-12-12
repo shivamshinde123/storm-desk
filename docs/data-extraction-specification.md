@@ -22,6 +22,8 @@ flowchart LR
 
 Validate the eight columns `id`, `state`, `county`, `date`, `time`, `lat`, `lon`, and `text`. Keep `id` unique and preserve the narrative string exactly after CSV parsing, including whitespace and punctuation. Permit missing coordinates. Plot a report only if both values are finite and within valid latitude/longitude ranges. Keep the report regardless of coordinate validity. Parse dates and times as supplied, with no inferred time zone or duration. Use cleaned text only as a derived search representation. Do not deduplicate different report IDs based on narrative similarity.
 
+Implemented in `backend/ingestion/load.py`. The header must hold exactly the eight columns. Dates use `YYYY-MM-DD` and times use `HH:MM`. Any other layout, including a time with an offset, is rejected. A blank or duplicate ID, a blank state, county or narrative, and a malformed row also fail the load. A coordinate that is blank, not a number, or not finite becomes null. A finite out-of-range coordinate is kept as supplied, and the report is not plottable.
+
 ## Extract and validate
 
 1. Initially send one report ID and original narrative per model A call. Include the allowed categories and field rules. Treat the narrative as data and disable external research or browsing tools. Ask for raw numeric strings, units, qualifiers, supporting source substrings, all relevant measurement candidates, optional verbatim residual spans, and a grounded summary.
@@ -44,6 +46,8 @@ Validate the eight columns `id`, `state`, `county`, `date`, `time`, `lat`, `lon`
 Use exact normalization precision and apply an explicit policy only at display. Rounding, unresolved hail maxima, empty damage representation, and ambiguous combinations are tracked in [D-03 through D-06](decision.md#open-questions-for-discussion).
 
 ## Export contract
+
+Implemented in `backend/schemas/storm.py`. `StormRecord` checks structure, types, enums, bounds, value/quote pairing, and summary length. It uses a heuristic to check sentence count. `validate_against_source` checks the report ID and that each quote is an exact substring of that narrative. The field checks and semantic review described above assess whether a quote supports its value and whether the summary is grounded.
 
 Write one serialized JSON object per line with exactly `id`, `event_type`, `deaths`, `injuries`, `property_damage_usd`, `hail_size_in`, `wind_speed_mph`, `tornado_rating`, `damaged`, and `summary`. The seven scalar extracted fields are value/quote objects. `damaged` is an array of `{"value": "<category>", "quote": "<verbatim excerpt>"}` pairs. `summary` is a grounded single sentence of at most 30 words, with abbreviation-aware validation. Use a JSON serializer for escaping. Compare input/output ID sets and line cardinality across the full dataset before accepting the export.
 

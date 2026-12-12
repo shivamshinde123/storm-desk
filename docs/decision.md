@@ -13,6 +13,15 @@ Source: [Project specification v1.1](PROJECT_SPEC.md). Dates identify when decis
 | Use distinct model identities for the app, benchmark generation, and evaluation. | Independent audit helps identify unsupported labels. A frozen model-audited sample is silver-standard evidence and may still carry correlated errors. | A pilot shows throughput or free-model constraints, or the assessment timebox leaves evaluation incomplete. |
 | Use the workspace-standard `tech-stack.md` and `ui-ux-wireframes.md` as the maintained files. | `techstack.md` and `wireframe.md` are entry points to the same documents, so the requested filenames work without duplicate specifications. | The project naming convention changes. |
 
+## 2026-12-12 source and record contracts (issue #2)
+
+| Decision | Rationale and trade-off | Revisit when |
+| --- | --- | --- |
+| Fail the whole CSV load on the first invalid required field. Only coordinates degrade to null. | The export must cover every input ID, so a skipped row would hide a coverage gap. | The supplied CSV changes and has rows that cannot be repaired. |
+| Store the three decimal measurements as JSON numbers (`float`) in `StormRecord`. | Pydantic serializes `Decimal` as a JSON string. Keep `Decimal` for normalization arithmetic and convert the final value when building the record. | D-05 sets an export precision. |
+| Check sentence count with a small abbreviation list. | It needs no dependency. A summary whose first sentence ends in an abbreviation can pass as one sentence. An unlisted abbreviation before a capital or digit can be rejected. | The extraction pilot shows either error. |
+| Accept repeated categories in `damaged`. | The assignment does not state whether two quotes for one category are allowed. Deduplication belongs to normalization. | The grader's expectation is confirmed. |
+
 ## Open questions for discussion
 
 | ID | Ambiguity or tension | Working interpretation and confirmation needed |

@@ -2,9 +2,10 @@
 
 Source-grounded storm report search and deterministic analytics.
 
-**Status: scaffold only.** The backend returns a placeholder response and the
-frontend is a static page. Data ingestion, question answering, the dashboard and
-one-command startup are not implemented yet. See [PLAN.md](PLAN.md) and
+**Status: scaffold and data contracts.** The source CSV loader and the
+`records.jsonl` validation models exist. The backend still returns a placeholder
+response and the frontend is a static page. Extraction, question answering, the
+dashboard and one-command startup are not implemented yet. See [PLAN.md](PLAN.md) and
 [docs/](docs/) for the planned design.
 
 ## Prerequisites
@@ -38,6 +39,7 @@ It serves <http://localhost:5173>. The two are not connected yet.
 ## Check the setup
 
 ```sh
+uv run pytest
 uv run python -c "import backend.main"
 npm --prefix frontend run build
 ```
@@ -45,6 +47,7 @@ npm --prefix frontend run build
 ## Data
 
 Place the supplied assessment CSV at `data/storm_reports.csv`, creating `data/`
-if needed. The scaffold does not read it. Everything under `data/` is ignored by
+if needed. The running app does not read it yet, and the tests use synthetic
+rows. Everything under `data/` is ignored by
 Git, including the CSV, the future `records.jsonl` and generated artifacts. Keep
 credentials in an untracked `.env` file.

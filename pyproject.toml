@@ -3,7 +3,20 @@ name = "storm-desk"
 version = "0.0.0"
 description = "Source-grounded storm report search and deterministic analytics"
 requires-python = ">=3.12"
-dependencies = ["fastapi", "uvicorn"]
+dependencies = [
+    "fastapi",
+    "pydantic>=2.14.4",
+    "uvicorn",
+]
 
 [tool.uv]
 package = false
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
