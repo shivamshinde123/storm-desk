@@ -1,6 +1,6 @@
 # Storm Desk file and folder structure
 
-The working tree contains the Python and React scaffolds described in the README. The source CSV is supplied locally. The tree shows the target logical ownership for the remaining implementation. [Project specification, §13.2](PROJECT_SPEC.md#132-proposed-repository-layout)
+The working tree contains the Python and React scaffolds described in the README. The source CSV is supplied locally. `backend/schemas/extraction.py`, `backend/ingestion/{load,extract,normalize}.py`, `backend/llm/ollama.py` and `prompts/extraction.md` are implemented. The tree shows the target logical ownership for the remaining implementation. [Project specification, §13.2](PROJECT_SPEC.md#132-proposed-repository-layout)
 
 ```text
 storm-desk/
