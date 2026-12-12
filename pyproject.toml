@@ -1,0 +1,9 @@
+[project]
+name = "storm-desk"
+version = "0.0.0"
+description = "Source-grounded storm report search and deterministic analytics"
+requires-python = ">=3.12"
+dependencies = ["fastapi", "uvicorn"]
+
+[tool.uv]
+package = false

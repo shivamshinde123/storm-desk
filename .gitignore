@@ -1,0 +1,16 @@
+# Assessment data and generated artifacts (supplied CSV, records.jsonl, DuckDB, indexes)
+/data/
+
+# Credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Dependencies and build output
+.venv/
+__pycache__/
+node_modules/
+dist/
+*.tsbuildinfo

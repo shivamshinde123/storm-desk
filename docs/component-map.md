@@ -1,0 +1,55 @@
+# Storm Desk component map
+
+The following responsibilities are proposed. See the related documents for file ownership and execution order. [Project specification, §§3, 7–9 and 13.2](PROJECT_SPEC.md#3-architecture-and-scope), [File layout](file-folder-structure.md), [Flow](flow.md)
+
+```mermaid
+flowchart TD
+    Page[Question and results page] --> Client[API client]
+    Page --> Table[Matching report table]
+    Page --> Map[Leaflet coordinate map]
+    Page --> Viewer[Report evidence viewer]
+    Table --> Viewer
+    Map --> Viewer
+    Client --> HTTP[FastAPI endpoints]
+    HTTP --> Graph[Question workflow]
+    HTTP --> Store[(Prepared report store)]
+    Graph --> Planner[Structured planner]
+    Graph --> Analytics[Compiler and analytics executor]
+    Graph --> Retrieval[Filtered narrative retrieval]
+    Graph --> Evidence[Answer and evidence validation]
+    Analytics --> Store
+    Retrieval --> Store
+    Retrieval --> Index[Local search index]
+    Evidence --> Store
+    Planner --> Inference[Application inference adapter]
+    Graph --> Inference
+    Offline[Offline ingestion and preparation] --> Inference
+    Offline --> Store
+    Offline --> Index
+```
+
+## Runtime
+
+| Component | Responsibility | Boundary |
+| --- | --- | --- |
+| Question and results page | Holds the question, current response, loading/error state, and selected report ID. | Reads data from the API client. Does not calculate storm metrics or source coverage for answers. |
+| Matching report table | Shows the complete result cohort through table pagination or filtering for inspection. | Uses the response's matching IDs. Missing coordinates do not remove rows. Display edits do not recalculate the answer or alter the underlying answer cohort. |
+| Leaflet coordinate map | Shows only valid map points with local grid, pan and zoom. | A pin selects the same report ID that the table and evidence links use. |
+| Report evidence viewer | Shows original text, metadata or narrative provenance, and an exact quote highlight when applicable. | Loads report detail by ID from the shared API client. |
+| FastAPI endpoints and schemas | Validate HTTP input, expose startup readiness and report metadata, serialize typed responses. | Validate at the boundary and delegate question execution to the workflow. No prompt logic in route adapters. |
+| Planner and workflow | Derive the plan with the inference adapter, check enabled capabilities, and run the route. | One LLM planner supplies interpretation. Deterministic dispatch selects execution using the validated plan. |
+| Metric registry, compiler and executor | Define supported metrics and allowed operations, bind SQL values, and compute exact results with coverage and contributors. | Operate on read-only DuckDB prepared data. Never accept model-generated SQL or count search hits as full results. |
+| Retrieval | Resolve eligible IDs, rank with BM25 or optional vector fusion, and deduplicate at report level. | Uses only report IDs and original narratives from the compatible prepared artifacts. |
+| Answer and evidence validation | Assemble typed results, enforce answerability and coverage, render analytical templates, and verify quotes and provenance. | No unsupported value or quote is forwarded. Synthesis can describe evidence but cannot calculate numeric results. |
+| Inference adapter | Wraps model/backend configuration and structured model calls. | Separates application, benchmark generator, and evaluator identities. No web/search tools or external storm evidence. |
+
+## Offline
+
+| Component | Responsibility |
+| --- | --- |
+| CSV loader and extraction runner | Parse source columns, preserve narrative text, and request raw candidates and evidence from model A. |
+| Normalizer and validators | Apply PDF-only conversion, evidence/enum validation, and report-level selection. Flag ambiguous or failed fields. |
+| Export and artifact preparation | Produce strict `records.jsonl`, validate coverage, load DuckDB and create compatible local search artifacts. |
+| Benchmark generation, audit and scoring | Use models B/C to create and audit reference cases. Freeze labels, quarantine unresolved cases, and score model A with deterministic checks and independent semantic judgments. |
+
+The browser depends on API contracts. HTTP handlers call workflows and report data access, and workflows call analytics, retrieval, evidence validation and inference. The evaluation harness consumes interfaces or outputs. It has no call path in normal question answering.

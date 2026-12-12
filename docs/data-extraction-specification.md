@@ -1,0 +1,56 @@
+# Storm Desk data extraction specification
+
+Planning status: proposed. Source: [Project specification, §§2 and 4–6](PROJECT_SPEC.md#4-data-contracts-and-storage). `data/storm_reports.csv` supplies event facts. The specification describes the assignment PDF rules for evidence, schema and conversions. Input and output validation applies across all 300 reports.
+
+```mermaid
+flowchart LR
+    CSV[Original CSV] --> Load[Validate metadata and unique IDs]
+    Load --> Extract[Model A raw evidence extraction]
+    Extract --> Validate[Validate candidates and exact quotes]
+    Validate -->|repairable| Retry[Bounded correction]
+    Retry --> Extract
+    Validate --> Normalize[Python normalization and maxima]
+    Normalize --> Final[Validate final record]
+    Final --> Export[Strict records.jsonl]
+    Final --> Audit[Internal field status and optional audit]
+    Load --> Artifacts[Prepare DuckDB and narrative index]
+    Export --> Artifacts
+    Audit --> Artifacts
+```
+
+## Source handling
+
+Validate the eight columns `id`, `state`, `county`, `date`, `time`, `lat`, `lon`, and `text`. Keep `id` unique and preserve the narrative string exactly after CSV parsing, including whitespace and punctuation. Permit missing coordinates. Plot a report only if both values are finite and within valid latitude/longitude ranges. Keep the report regardless of coordinate validity. Parse dates and times as supplied, with no inferred time zone or duration. Use cleaned text only as a derived search representation. Do not deduplicate different report IDs based on narrative similarity.
+
+## Extract and validate
+
+1. Initially send one report ID and original narrative per model A call. Include the allowed categories and field rules. Treat the narrative as data and disable external research or browsing tools. Ask for raw numeric strings, units, qualifiers, supporting source substrings, all relevant measurement candidates, optional verbatim residual spans, and a grounded summary.
+2. Validate output with Pydantic. Every scalar pair is either a known value with a nonempty exact quote, or `{"value": null, "quote": null}`. Exact quote matching is performed against the original report string. Check that the quoted amount or wording is associated with the intended field and observation. Reject mismatched quote and value pairs, invalid types or categories, NaN and infinity, negative counts and damage, and nonpositive hail measurements.
+3. Normalize in Python. Allow a bounded correction retry for repairable errors. The source proposes two extraction repair attempts after the first call. Preserve unresolved field reasons and any validated candidates. Use structural nulls only for unresolved fields in an otherwise valid final record. If a structurally valid export cannot be produced for an ID, fail export acceptance and disclose that defect.
+4. Checkpoint accepted records, keying reuse on the narrative hash and model, prompt and schema versions, and prevent an entry from being attributed to another report. Use bounded concurrency and backoff within provider quotas. Keep raw candidates and repair provenance in an optional audit sidecar.
+
+## Normalization rules
+
+| Field | Deterministic policy |
+| --- | --- |
+| `hail_size_in` | Parse explicit inch values, fractions and ranges. The only comparison mappings are quarter = `1.00`, golf ball = `1.75`, and baseball = `2.75` inches. Normalize aliases without adding mapping entries. An unsupported comparison remains textual unless that narrative gives a supported dimension or resolves the descriptor. Select the maximum supported value with its quote. If an unsupported candidate may exceed it, the proposed policy exports a null maximum and retains the exact residual language and known smaller candidates internally. |
+| `wind_speed_mph` | Normalize mph variants and convert knot aliases using `mph = knots × 1.15` exactly. Use the upper endpoint of a supported range and compare eligible measurements after conversion. Distinguish actual observations from forecasts, thresholds, and unrelated quantities. Preserve estimated, measured, reported, or lower-bound wording. Do not derive wind speed from a rating. |
+| `deaths`, `injuries` | Parse explicit counts or unambiguous number words. Zero requires evidence specific to the field. An unquantified description such as `several` has a null exact count. Preserve known qualitative context internally. |
+| `property_damage_usd` | Parse explicit monetary damage amounts, including source-supported magnitude words and separators. Prefer a stated total. Do not sum overlapping or repeated amounts or infer money from damage severity, asset counts, or insurance concepts. Ambiguous totals stay flagged. |
+| `tornado_rating` | Canonicalize forms such as `EF-2` or `EF 2` to `EF2` when supported by the report. Do not derive a rating from damage or wind. Flag unresolved multi-rating cases. |
+| `event_type` | Choose the closest supported primary reported event. Preserve relevant facts about additional events as residual spans. Flag ambiguities where appropriate. |
+| `damaged` | Use supported asset categories with evidence. Deduplicate categories as appropriate and use the supported `other` grouping when warranted. An empty array is proposed when no asset category is supported. Preserve explicit no damage, unknown, and failure internally. |
+
+Use exact normalization precision and apply an explicit policy only at display. Rounding, unresolved hail maxima, empty damage representation, and ambiguous combinations are tracked in [D-03 through D-06](decision.md#open-questions-for-discussion).
+
+## Export contract
+
+Write one serialized JSON object per line with exactly `id`, `event_type`, `deaths`, `injuries`, `property_damage_usd`, `hail_size_in`, `wind_speed_mph`, `tornado_rating`, `damaged`, and `summary`. The seven scalar extracted fields are value/quote objects. `damaged` is an array of `{"value": "<category>", "quote": "<verbatim excerpt>"}` pairs. `summary` is a grounded single sentence of at most 30 words, with abbreviation-aware validation. Use a JSON serializer for escaping. Compare input/output ID sets and line cardinality across the full dataset before accepting the export.
+
+| Enum | Allowed values |
+| --- | --- |
+| `event_type` | Avalanche, Blizzard, Coastal Flood, Debris Flow, Drought, Dust Storm, Excessive Heat, Extreme Cold/Wind Chill, Flash Flood, Flood, Hail, Heat, Heavy Rain, Heavy Snow, High Wind, Ice Storm, Lightning, Rip Current, Strong Wind, Thunderstorm Wind, Tornado, Wildfire, Winter Storm |
+| `tornado_rating` | `EF0`, `EF1`, `EF2`, `EF3`, `EF4`, `EF5` |
+| `damaged` values | homes, mobile homes, businesses, schools, churches, farm buildings, vehicles, trees, power lines, roads, bridges, crops, boats, other |
+
+Join validated residual excerpts into optional internal `remaining_information` text. Retain relevant qualifiers even when excerpts overlap a structured field quote. An omitted excerpt does not establish absence. Retrieval and evidence checks use the full original narrative. Do not add provenance, residual text, candidate lists or processing status to the scored JSONL. See the [database schema](database-schema.md#column-contract) for internal storage and the [evaluation plan](technical-design-document.md#evaluation-and-verification) for coverage and evidence checks.

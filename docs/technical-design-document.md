@@ -1,0 +1,70 @@
+# Storm Desk technical design
+
+Planning status: proposed. Source: [Project specification, §§3–10 and 12–15](PROJECT_SPEC.md#3-architecture-and-scope). The [decision log](decision.md#open-questions-for-discussion) tracks assumptions and unresolved choices, including hybrid scope, ambiguous extraction, model selection, and limits. The design targets one local assessment installation with a fixed 300-report dataset.
+
+## Preparation and extraction
+
+1. Validate and type the eight CSV columns. Preserve report ID and original narrative exactly. Reject duplicate IDs and keep reports with missing map coordinates in the dataset.
+2. Start with an extraction pilot of 5–10 representative reports. Send one report ID and one narrative per inference request until attribution is validated. The model supplies raw values, units, ranges, context, exact quotes, a summary, and optional residual spans.
+3. Validate the model output with Pydantic. Check report ID, field and enum types, evidence substring and context, raw candidates, and one grounded summary sentence of at most 30 words. Keep source text unchanged through validation.
+4. Normalize and choose supported values in Python. Compare wind candidates after conversion. Preserve qualifiers and use the exact quote for the winning measurement. Apply the proposed conservative hail policy if a possibly larger diameter is unsupported.
+5. Use bounded correction after validation errors. Checkpoint accepted records and reuse only compatible cache entries keyed by source hash and model, prompt, and schema versions. An unresolved value may export as null only within a structurally valid record. Audit its failure and keep failed extraction separate from a source omission.
+6. Validate input/export ID set equality and one line per source report. Combine the CSV and validated export by ID to prepare DuckDB. Build BM25 from the original narrative, and optionally build local embeddings from that same narrative. Each artifact carries enough version information to reject stale derived data. See [extraction rules](data-extraction-specification.md) and [database schema](database-schema.md).
+
+## Query plan and execution
+
+The planner receives the question, supported fields, operators, metric definitions, allowed routes and coverage rules. It does not need the full corpus and receives no tools for source discovery. Pydantic validates the plan before deterministic dispatch. Planner repair is bounded to one attempt as proposed in §9.4. Treat unresolved meaning as `needs_clarification`. If a failed planner cannot establish meaning or answerability, return an operational error.
+
+| Plan element | Planned validation and use |
+| --- | --- |
+| `route` | `analytical`, `retrieval`, `hybrid` if enabled, `unsupported`, or `clarification`. `dynamic_analytics` is reserved for the optional stretch route and disabled in the baseline. |
+| `filters` | An array of validated `field`, `op`, and typed `value` constraints. Resolve categories, geography, and dates against the schema and known dataset values. Examples in the specification use `eq`, `gte`, and `lt`, with exact category membership for damaged assets. |
+| `operation` and `metric` | Report counts, known-value counts, supported sums, averages, minima and maxima, grouped aggregation, sorting, top-N, and defined percentages. Validate combinations through the metric registry. The final operator/field matrix is `TBD` under D-09. |
+| `group_by`, `sort`, and `limit` | Allow only supported groupings, sorting fields, and typed limits. Preserve all tied extrema. Top-N cutoff tie policy remains `TBD` under D-09. |
+| `retrieval_query` and `requires_explanation` | Retrieval text for qualitative execution and a flag for whether evidence synthesis is needed. Hybrid execution fetches the relevant analytical result IDs or scoped result cohort first. |
+
+### Analytical path
+
+- Compile allowlisted operations to parameterized SQL. Field and operator identifiers come from validated enums and compiler templates. Bind values separately. Load trusted prepared data and use a read-only runtime connection. Model text never executes as SQL.
+- Query the entire eligible structured cohort. Derive matching IDs and all contributor IDs from the same data and plan. Count distinct report IDs. Avoid double-counting reports with multiple damaged categories. For groups retain contributor IDs by group, and for maxima or minima retain all tied result IDs. Preserve denominator and coverage for percentages.
+- Compute aggregate values from known inputs. Keep matching, known, and unknown counts separate, and disclose incomplete extraction when it can affect the result. Average wind speed means the mean of each report's highest supported wind speed. A property damage sum covers stated per-report amounts and can include overlapping reports. An all-null metric yields no supported value, while zero matches yields a valid count of zero.
+- Render typed values, units, scope, coverage, ties and display rounding in deterministic templates. A numeric fact quoted directly from a narrative may be cited in qualitative prose. Qualitative synthesis performs no arithmetic.
+
+### Retrieval and hybrid paths
+
+- Resolve exact filters in DuckDB before ranking. Use BM25 for lexical ranking. Where enabled, score normalized embeddings with NumPy, fuse rankings with reciprocal rank fusion (provisional `k=60`), and deduplicate on report ID. Treat ranking parameters as starting configurations to validate, with `K=10` used for the proposed Recall@10 evaluation.
+- Start with one index entry per original narrative. Inspect tokenizer lengths for the selected embedding model. Split overlong input into overlapping chunks with original offsets if needed, and collapse ranked chunks to report IDs. The BM25 baseline can still operate at report granularity.
+- Provide the synthesis model with selected original narratives and IDs. Ask for structured claims linked to exact source evidence. Validate the quote belongs to the claimed report, is an exact substring, and supports the linked field or claim. Record retrieval scope. Broaden search or inspect eligible text when warranted before stating evidence was not found. A top-K miss or similarity score cannot establish dataset-wide absence.
+- If hybrid is enabled, perform analytics first. Use the winning report IDs or selected result cohort to scope qualitative evidence. Propagate ties and coverage from the analytical result. A failure in the qualitative stage may leave a validated analytical portion that can be shown with a limitation.
+- If dynamic analytics is later enabled, enumerate all eligible narratives, extract evidence-bearing candidates for the attribute, apply only supported units, and compute deterministically with coverage. A stretch route should never estimate exact totals from text search hits.
+
+## Answerability and failure handling
+
+| State | Behavior |
+| --- | --- |
+| `answerable` | Show the supported result and scope. A valid exact count of zero may have empty source and match arrays. A request for an explicitly reported subset may be answerable with a coverage caveat. |
+| `partially_answerable` | Return the supported portion and disclose what remains unknown. An exact total request with only a known subset is partial. |
+| `unanswerable` | Explain the source or capability limitation. A disabled capability is tracked separately from an inherently absent fact in evaluation. |
+| `needs_clarification` | Ask a focused question about the unresolved metric or scope. |
+| Operational error | Surface data, provider, planning, or processing failure under the API error contract. If a verified deterministic fallback can answer part or all of the question, use its supported result and disclose any limitation. |
+
+The validator checks the typed result, displayed numbers, contributor cohort, evidence kind, and report/quote attribution before a response is sent. Metadata claims use metadata provenance and may include a narrative excerpt for inspection. The API exposes safe errors and trace IDs. Prepared artifacts are checked at startup and expensive extraction runs separately. See [flow](flow.md) and [API specification](api-specification.md).
+
+## Prompt inventory
+
+| Prompt | Model role | Outputs and guardrails |
+| --- | --- | --- |
+| `prompts/extraction.md` | A | Raw candidates, exact evidence, one short summary and internal residual spans. No conversions or arithmetic. |
+| `prompts/planner.md` | A | Structured route, field/operator selections, metric, filters and any interpretation limitation. No arbitrary SQL. |
+| `prompts/synthesis.md` | A | Claims and exact quotes from the supplied context. Deterministic values may be referenced without recomputation. |
+| `prompts/benchmark_generation.md` | B | Raw annotations, eligible scope, reference plans and answerability labels without access to application predictions. |
+| `prompts/benchmark_audit.md` | C | Source-grounded `accept`, `repair`, or `reject` verdicts before exposure to predictions. |
+| `prompts/evaluation_judge.md` | C | Qualitative judgments against the frozen reference and original evidence. Deterministic scoring retains authority over numeric and schema errors. |
+
+## Evaluation and verification
+
+Run deterministic validation over all 300 exports, covering exact quotes, normalization, field and enum types, output coverage, and null semantics. Use fixed fixtures to isolate planner, SQL, tie handling, filter compliance, aggregation and response validation. Test a report without coordinates through the same API and UI entry points used in the demonstration.
+
+Generate a versioned extraction reference sample of approximately 20 reports and an initial question set of 30–40 as planned. Use distinct models A, B, and C. B generates evidence-bearing candidate labels and reference plans. Deterministic checks verify schema, quotes and IDs. C independently audits against the supplied materials. Freeze accepted cases, quarantine unresolved disagreements, then run the app and assess outputs against the frozen set. Code evaluates the reference aggregates and numerical answers. An extracted-field aggregate may only be scored as a corpus-wide reference when its eligible cohort is independently audited. Keep the development and holdout sets separate where feasible. These references are model-audited and silver-standard.
+
+Record per-field known/null support and accuracy, route/operation/filter correctness, report-level precision and recall where defined, exact arithmetic/coverage/contributor agreement, citation validity and semantic support, and the four-way answerability outcome. For fully answerable versus fully unanswerable cases treat abstention as the positive class, report recall `TP / (TP + FN)` and precision `TP / (TP + FP)`, and count operational failures separately as assessment failures. A zero-denominator metric is `N/A`. Report observed p50/p95 latency with hardware, model, and warm/cold conditions. No throughput, model capacity, latency budget, or live inference timings have been measured. Complete the local inference pilot and report unrun evaluation explicitly.
