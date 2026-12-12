@@ -41,14 +41,14 @@ flowchart TD
 | Metric registry, compiler and executor | Define supported metrics and allowed operations, bind SQL values, and compute exact results with coverage and contributors. | Operate on read-only DuckDB prepared data. Never accept model-generated SQL or count search hits as full results. |
 | Retrieval | Resolve eligible IDs, rank with BM25 or optional vector fusion, and deduplicate at report level. | Uses only report IDs and original narratives from the compatible prepared artifacts. |
 | Answer and evidence validation | Assemble typed results, enforce answerability and coverage, render analytical templates, and verify quotes and provenance. | No unsupported value or quote is forwarded. Synthesis can describe evidence but cannot calculate numeric results. |
-| Inference adapter | Wraps model/backend configuration and structured model calls. | Separates application, benchmark generator, and evaluator identities. No web/search tools or external storm evidence. |
+| Inference adapter | Wraps model/backend configuration and structured model calls. `OllamaProvider` in `backend/llm/ollama.py` implements it for extraction. | Separates application, benchmark generator, and evaluator identities. No web/search tools or external storm evidence. |
 
 ## Offline
 
 | Component | Responsibility |
 | --- | --- |
-| CSV loader and extraction runner | Parse source columns, preserve narrative text, and request raw candidates and evidence from model A. |
-| Normalizer and validators | Apply PDF-only conversion, evidence/enum validation, and report-level selection. Flag ambiguous or failed fields. |
+| CSV loader and extraction runner (`backend/ingestion/load.py`, `extract.py`) | Parse source columns, preserve narrative text, and request raw candidates and evidence from model A. |
+| Normalizer and validators (`backend/ingestion/normalize.py`) | Apply PDF-only conversion, evidence/enum validation, and report-level selection. Flag ambiguous or failed fields. |
 | Export and artifact preparation | Produce strict `records.jsonl`, validate coverage, load DuckDB and create compatible local search artifacts. |
 | Benchmark generation, audit and scoring | Use models B/C to create and audit reference cases. Freeze labels, quarantine unresolved cases, and score model A with deterministic checks and independent semantic judgments. |
 

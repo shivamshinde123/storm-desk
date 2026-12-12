@@ -54,7 +54,7 @@ The validator checks the typed result, displayed numbers, contributor cohort, ev
 
 | Prompt | Model role | Outputs and guardrails |
 | --- | --- | --- |
-| `prompts/extraction.md` | A | Raw candidates, exact evidence, one short summary and internal residual spans. No conversions or arithmetic. |
+| `prompts/extraction.md` (implemented) | A | Raw candidates, exact evidence, one short summary and internal residual spans. No conversions or arithmetic. |
 | `prompts/planner.md` | A | Structured route, field/operator selections, metric, filters and any interpretation limitation. No arbitrary SQL. |
 | `prompts/synthesis.md` | A | Claims and exact quotes from the supplied context. Deterministic values may be referenced without recomputation. |
 | `prompts/benchmark_generation.md` | B | Raw annotations, eligible scope, reference plans and answerability labels without access to application predictions. |

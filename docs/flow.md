@@ -14,7 +14,12 @@ Planning status: proposed call paths. Source: [Project specification, §§5 and 
 
 ## Offline preparation
 
-Implemented so far: `load_reports(path)` in `backend/ingestion/load.py` checks the header, parses each row into a `SourceReport`, and raises `ValueError` naming the first invalid row. `StormRecord` in `backend/schemas/storm.py` validates one export line on its own, and `validate_against_source(record, report)` then checks the report ID and exact quote substrings. No command calls them yet. The rest of this path is planned.
+Implemented so far: `load_reports(path)` in `backend/ingestion/load.py` checks the header, parses each row into a `SourceReport`, and raises `ValueError` naming the first invalid row. `StormRecord` in `backend/schemas/storm.py` validates one export line on its own, and `validate_against_source(record, report)` then checks the report ID and exact quote substrings.
+Pilot command: `uv run python -m backend.ingestion.extract [REPORT_ID ...]`, with eight default IDs. `main` → `load_reports` → `OllamaProvider.from_env` (checks the address and that the model is installed and local) → `run_reports(reports, provider, checkpoints)` → `extract_report` for each report → one JSON status line.
+
+`extract_report(report, provider, checkpoints)` builds the checkpoint identity and loads matching raw replies. For each of at most three attempts it uses the saved reply or calls `provider.chat` and saves the reply. `_read` checks the report ID, merges a correction into the earlier reply and parses `RawExtraction`. `_assess` runs `normalize_*` for each field → `StormRecord` → `validate_against_source`. If problems remain, `_correction` asks for the open fields only. The loop stops when none remain, then saves and returns an `ExtractionResult`. `ProviderError` means that inference did not run. `run_reports` yields that report without a result and continues.
+
+Issue #4 can call `run_reports` for all reports and write each `result.record`. The rest of this path is planned.
 
 Explicit ingestion command → CSV validation → model A raw extraction → typed validation → deterministic normalization → final record/evidence checks → checkpoint and strict export → DuckDB and local search preparation. Invalid model output may trigger bounded correction. If required evidence cannot be established, preserve uncertainty and failure status. Do not accept the export until every input ID is represented exactly once. See the [extraction specification](data-extraction-specification.md).
 

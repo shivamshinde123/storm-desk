@@ -125,11 +125,11 @@ NonNegative = Annotated[float, Field(ge=0)]
 Positive = Annotated[float, Field(gt=0)]
 
 
-class _Contract(BaseModel):
+class Contract(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", frozen=True, allow_inf_nan=False)
 
 
-class Extracted[T](_Contract):
+class Extracted[T](Contract):
     """A known value with its quote, or null for both. Both keys are required."""
 
     value: T | None
@@ -142,12 +142,12 @@ class Extracted[T](_Contract):
         return self
 
 
-class DamagedEvidence(_Contract):
+class DamagedEvidence(Contract):
     value: DamagedAsset
     quote: NonBlank
 
 
-class StormRecord(_Contract):
+class StormRecord(Contract):
     """One `records.jsonl` line, with exactly the scored fields."""
 
     id: NonBlank

@@ -22,6 +22,32 @@ Source: [Project specification v1.1](PROJECT_SPEC.md). Dates identify when decis
 | Check sentence count with a small abbreviation list. | It needs no dependency. A summary whose first sentence ends in an abbreviation can pass as one sentence. An unlisted abbreviation before a capital or digit can be rejected. | The extraction pilot shows either error. |
 | Accept repeated categories in `damaged`. | The assignment does not state whether two quotes for one category are allowed. Deduplication belongs to normalization. | The grader's expectation is confirmed. |
 
+## 2026-12-12 extraction and normalization (issue #3)
+
+| Decision | Rationale and trade-off | Revisit when |
+| --- | --- | --- |
+| Refuse Ollama models that run remotely, and any server address that is not loopback. | Ollama serves cloud models through the same local address. One would send supplied narratives to another host. | A hosted provider is approved under D-10. |
+| Checkpoint raw replies and assess them again on every run. | A stored result cannot hide an edit, an interruption or an outdated rule. Rule changes after the pilot do not repeat slow inference. Assessment takes milliseconds. | Assessment becomes expensive. |
+| Hash the prompt and response schema for their versions. | An edit cannot keep an old version by mistake. A wording change retires every checkpoint. | Cosmetic prompt edits become costly. |
+| One invalid candidate leaves its field null, apart from `damaged`. | The rejected candidate could be the true maximum or a conflicting count. This lowers coverage when a model misquotes. | The pilot shows many fields lost this way. |
+| Scan the narrative for stated values that the model did not list. | A missed value would otherwise be exported as absent, or a smaller one as the maximum. The scan uses fixed patterns and can cost an extra correction. | The pilot shows false alarms or misses. |
+| Correct only the fields with open problems. | In a local trial with a synthetic report, a full correction lost an event type that was right the first time, and each reply took about 150 seconds. Passed fields are not reconsidered, even if a correction would improve them. | The pilot shows passed fields that need a second look. |
+| Ask for review, and do not reject, when an event or asset quote lacks a direct keyword. | Keyword lists are incomplete, so a miss does not prove a wrong label. | The independent audit supplies better labels. |
+| Replace an invalid summary with one verbatim source sentence, flagged as failed. | A long or ungrounded summary should not discard validated fields. The record fails if no source sentence meets the limit. | The pilot shows frequent fallbacks. |
+
+These provisional rules settle details that the assignment leaves open. Confirm them with D-03 through D-06.
+
+| ID | Case | Provisional rule |
+| --- | --- | --- |
+| D-12 | Lower bounds, such as `greater than 210 mph`, `at least 10 injuries` or `larger than a golf ball` | Export the stated number and note the bound. A value stated only as an upper limit, such as `below 10 mph`, is not exported. |
+| D-13 | Several counts or dollar amounts | Use an amount whose quote says it is a total. Otherwise different amounts are ambiguous, and nothing is summed. Equal nonzero amounts in one sentence are also ambiguous. Equal amounts in different sentences count as one fact and ask for review. |
+| D-14 | One casualty described without a number | `A man drowned` counts as 1. `The guide died` or `he was pronounced dead` has no count and stays ambiguous. Several supplied reports use such wording, so confirm the grader's expectation. |
+| D-15 | Partial denials, such as `no serious injuries` | Ambiguous, not zero. |
+| D-16 | Several EF ratings | Export the one rating whose nearby wording rates the tornado, such as `EF-4 tornado` or `rated EF-4`. Otherwise ambiguous. A single distinct rating is accepted from any wording. |
+| D-17 | An unsupported hail size beside a known one | Null under D-04, even next to a clearly larger measurement, because the assignment gives no size for the descriptor. An explicit `largest` statement or an equivalent in parentheses settles it. An unsupported lower end of a range does not matter. The same rule covers wind in other units. |
+| D-18 | Costs other than damage, such as firefighting or debris removal | Not property damage. Repair and replacement costs count as damage. `No damage` does not mean zero dollars. |
+| D-19 | Hail fractions | `quarter inch` is 0.25. `quarter` without a unit is the coin, 1.00. |
+
 ## Open questions for discussion
 
 | ID | Ambiguity or tension | Working interpretation and confirmation needed |

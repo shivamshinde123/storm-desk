@@ -2,18 +2,19 @@
 
 Source-grounded storm report search and deterministic analytics.
 
-**Status: scaffold and data contracts.** The source CSV loader and the
-`records.jsonl` validation models exist. The backend still returns a placeholder
-response and the frontend is a static page. Extraction, question answering, the
-dashboard and one-command startup are not implemented yet. See [PLAN.md](PLAN.md) and
-[docs/](docs/) for the planned design.
+**Status: scaffold, data contracts and report-level extraction.** Selected
+reports can be extracted with a local model. The backend still returns a placeholder
+response and the frontend is a static page. The full 300-report export, question
+answering, the dashboard and one-command startup are not implemented yet. See
+[PLAN.md](PLAN.md) and [docs/](docs/) for the planned design.
 
 ## Prerequisites
 
 - [uv](https://docs.astral.sh/uv/) (Python 3.12 or later)
 - Node.js 22.12 or later, with npm
+- [Ollama](https://ollama.com/) with a local model, only for extraction
 
-No API keys or models are needed for the scaffold.
+No API keys are needed.
 
 ## Run locally
 
@@ -36,6 +37,28 @@ npm run dev
 
 It serves <http://localhost:5173>. The two are not connected yet.
 
+## Extract a few reports
+
+Install a model once, then run the eight default pilot reports or name your own:
+
+```sh
+ollama pull qwen2.5:7b
+APP_MODEL=qwen2.5:7b uv run python -m backend.ingestion.extract
+APP_MODEL=qwen2.5:7b uv run python -m backend.ingestion.extract SD-0001 SD-0002
+```
+
+Keep Ollama running locally before invoking the extraction command. In PowerShell,
+run `$env:APP_MODEL = "qwen2.5:7b"` before invoking `uv run`. Each report prints one line
+with its status, attempts, time and field statuses. The records, evidence and raw model
+replies are in `data/generated/extractions/`. Run the same command again to resume. The
+command exits with 1 if a report failed or is still pending. Models that Ollama runs in
+the cloud are refused, so narratives stay on this machine.
+
+`validated` means that the deterministic checks passed. It does not prove that the model
+read the report correctly, so compare the pilot records with their narratives.
+See the [pilot results](docs/data-extraction-specification.md#local-extraction-pilot)
+for observed coverage and timing.
+
 ## Check the setup
 
 ```sh
@@ -47,7 +70,7 @@ npm --prefix frontend run build
 ## Data
 
 Place the supplied assessment CSV at `data/storm_reports.csv`, creating `data/`
-if needed. The running app does not read it yet, and the tests use synthetic
-rows. Everything under `data/` is ignored by
-Git, including the CSV, the future `records.jsonl` and generated artifacts. Keep
+if needed. The extraction command reads it. The tests use synthetic rows.
+Everything under `data/` is ignored by Git, including the CSV, the future
+`records.jsonl` and generated artifacts. Keep
 credentials in an untracked `.env` file.

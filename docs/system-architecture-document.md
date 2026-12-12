@@ -54,7 +54,9 @@ The small fixed corpus allows an embedded single-table analytical store and loca
 
 ## Release compliance planning review
 
-Evidence comes from the source design and the files present at planning. The application will process supplied narratives and questions, produce records and local traces, and may use a verified free inference provider. A hosted provider would receive the prompt inputs needed for its role. No accounts, purchases, advertising, tracking, marketing email, notification permissions, or installer are in the assessment scope. The app is for an underwriter and assessment reviewer. Public distribution, regions, publisher and support contact, and provider data terms are `TBD` under [D-10](decision.md#open-questions-for-discussion). No application controls have been implemented during this documentation pass.
+Evidence comes from the source design and the files present at planning. The application will process supplied narratives and questions, produce records and local traces, and may use a verified free inference provider. A hosted provider would receive the prompt inputs needed for its role. No accounts, purchases, advertising, tracking, marketing email, notification permissions, or installer are in the assessment scope. The app is for an underwriter and assessment reviewer. Public distribution, regions, publisher and support contact, and provider data terms are `TBD` under [D-10](decision.md#open-questions-for-discussion).
+
+The implemented extraction command connects to an installed local Ollama model over loopback. It refuses cloud models and redirects and sends one narrative per model call. The public repository excludes the supplied CSV, raw replies, and generated checkpoints under `data/`. The assessment pilot uses locally installed model weights. Reassess data handling before adding any hosted inference provider.
 
 | Control | Planning classification | Evidence or action |
 | --- | --- | --- |

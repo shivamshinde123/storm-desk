@@ -1,0 +1,849 @@
+"""Check raw candidates against one narrative and normalize them.
+
+These checks establish that a quote is verbatim, that the raw value and unit stand together
+in it, and that nearby words do not contradict the field. They cannot establish that the
+model understood the report. Semantic review stays separate.
+"""
+
+import difflib
+import re
+import unicodedata
+from collections.abc import Iterator
+from decimal import Decimal
+from typing import get_args
+
+from pydantic import TypeAdapter, ValidationError
+
+from backend.schemas.extraction import (
+    AssetCandidate,
+    CountCandidate,
+    FieldResult,
+    Measurement,
+    MoneyCandidate,
+    RatingCandidate,
+    Reading,
+)
+from backend.schemas.storm import DamagedAsset, EventType, Summary
+
+KNOT_TO_MPH = Decimal("1.15")
+# The assignment authorizes exactly these three comparisons.
+HAIL_SIZE_IN = {
+    "quarter": Decimal("1.00"),
+    "golf ball": Decimal("1.75"),
+    "baseball": Decimal("2.75"),
+}
+
+type Span = tuple[int, int]
+
+# --- Numbers -----------------------------------------------------------------------------
+
+_ONES = (
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+    "fifteen sixteen seventeen eighteen nineteen".split()
+)
+_TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
+_WORDS = {word: n for n, word in enumerate(_ONES)} | {
+    word: n for n, word in zip(range(20, 100, 10), _TENS, strict=True)
+}
+_FRACTION_WORDS = {
+    "half": Decimal("0.5"),
+    "a half": Decimal("0.5"),
+    "one half": Decimal("0.5"),
+    "quarter": Decimal("0.25"),
+    "one quarter": Decimal("0.25"),
+    "three quarter": Decimal("0.75"),
+    "three quarters": Decimal("0.75"),
+}
+_DIGITS = r"(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)"
+_ANY_NUMBER = re.compile(rf"\d|\b(?:{'|'.join(_WORDS)})\b", re.I)
+
+
+def parse_number(raw: str) -> Decimal | None:
+    """Parse digits, separators, simple fractions and number words below one hundred."""
+    text = re.sub(
+        "[¼-¾⅐-⅞]",
+        lambda m: " " + unicodedata.normalize("NFKC", m[0]).replace("⁄", "/"),
+        raw,
+    )
+    text = text.strip().lower()
+    if re.fullmatch(_DIGITS, text):
+        return Decimal(text.replace(",", ""))
+    if fraction := re.fullmatch(r"(?:(\d+)[\s-]+)?(\d+)/([1-9]\d*)", text):
+        whole, top, bottom = fraction.groups()
+        return Decimal(whole or 0) + Decimal(top) / Decimal(bottom)
+    text = re.sub(r"[\s-]+", " ", text)
+    if text in _WORDS:
+        return Decimal(_WORDS[text])
+    if text in _FRACTION_WORDS:
+        return _FRACTION_WORDS[text]
+    whole, joined, part = text.partition(" and ")
+    if joined and whole in _WORDS and part in ("a half", "one half"):
+        return _WORDS[whole] + Decimal("0.5")
+    tens, _, ones = text.partition(" ")
+    if tens in _TENS and ones in _ONES[1:10]:
+        return Decimal(_WORDS[tens] + _WORDS[ones])
+    return None
+
+
+# --- Locating evidence -------------------------------------------------------------------
+
+
+def _occurrences(text: str, quote: str) -> Iterator[int]:
+    start = text.find(quote)
+    while start >= 0:
+        yield start
+        start = text.find(quote, start + 1)
+
+
+def _token(raw: str) -> str:
+    """Match raw text as a whole token. A digit may touch a unit, as in 60mph."""
+    raw = raw.strip()
+    if raw[-1].isalpha():
+        tail = ("s?" if len(raw) > 3 else "") + "(?![a-z])"
+    else:
+        tail = r"(?!\d|[.,/]\d)"
+    return rf"(?<![\w.])(?<!\d[,/]){re.escape(raw)}{tail}"
+
+
+# The source contains a replacement character where a range dash was lost.
+_DASHES = "-–—�"
+
+
+def _locate(text: str, quote: str, low: str, high: str | None, unit: str | None) -> list[Span]:
+    """Find where the quote states the value, range and unit together.
+
+    No other number may stand between the value and its unit. That catches a value paired
+    with another value's unit, and a range reported by its lower end only.
+    """
+    if not quote.strip() or not low.strip() or (high is not None and not high.strip()):
+        return []
+    pattern = _token(low)
+    if high is not None:
+        pattern += rf"(?P<range>[^\d]{{0,60}}?){_token(high)}"
+    if unit:
+        pattern += rf"(?P<gap>[^\d]{{0,25}}?){re.escape(unit.strip())}(?![a-z])"
+    spans = []
+    for match in re.finditer(pattern, quote, re.I):
+        groups = match.groupdict()
+        if _ANY_NUMBER.search(groups.get("gap") or ""):
+            continue
+        if high is not None and not re.search(
+            rf"\b(?:to|and|through)\b|[{_DASHES}]", groups["range"], re.I
+        ):
+            continue
+        spans += [(at + match.start(), at + match.end()) for at in _occurrences(text, quote)]
+    return spans
+
+
+def _sentences(text: str) -> list[str]:
+    return [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", text) if s.strip()]
+
+
+def _sentence(text: str, span: Span, previous: int = 0) -> str:
+    """Return the sentence around a span, with this many earlier sentences."""
+    breaks = [m.end() for m in re.finditer(r"(?<=[.!?])\s+|\n+", text)]
+    before = [0, *(b for b in breaks if b <= span[0])]
+    after = [b for b in breaks if b >= span[1]]
+    return text[before[max(0, len(before) - 1 - previous)] : after[0] if after else len(text)]
+
+
+_LOWER_BEFORE = re.compile(
+    r"(?:at least|(?:greater|more|larger|bigger|higher) than|over|above|exceed\w*|in excess of"
+    r"|[>≥])\s*(?:an?\s+)?\$?\s*$",
+    re.I,
+)
+_LOWER_AFTER = re.compile(r"\s*(?:plus\b|\+|or (?:more|higher|greater|larger)\b)", re.I)
+_UPPER_BEFORE = re.compile(
+    r"(?:under|below|(?:less|smaller|fewer|weaker) than|[<≤])\s*(?:an?\s+)?\$?\s*$", re.I
+)
+
+
+def _bounded(text: str, span: Span, quote: str, value: Decimal) -> Reading:
+    """Read limit wording from the narrative itself, whatever the model reported."""
+    before = text[max(0, span[0] - 30) : span[0]]
+    if _UPPER_BEFORE.search(before):
+        return Reading(
+            quote=quote, status="ambiguous", value=value, note="stated only as an upper limit"
+        )
+    lower = _LOWER_BEFORE.search(before) or _LOWER_AFTER.match(text, span[1])
+    note = "stated as a lower bound" if lower else None
+    return Reading(quote=quote, status="known", value=value, note=note)
+
+
+def _rejected(quote: str, reason: str) -> Reading:
+    return Reading(quote=quote, status="rejected", note=reason)
+
+
+def quote_problem(text: str, quote: str) -> str | None:
+    if not quote.strip():
+        return "the quote is blank"
+    if quote not in text:
+        # Point at the real wording. The model must still copy it, and it is checked again.
+        near = difflib.get_close_matches(quote, _sentences(text), n=1)
+        hint = f"; the closest sentence is {near[0]!r}" if near else ""
+        return "the quote is not an exact excerpt of the narrative" + hint
+    return None
+
+
+def _qualified(item: Measurement | CountCandidate | MoneyCandidate, reading: Reading) -> Reading:
+    """Keep a verbatim qualifier. Drop an invented one and say so."""
+    if not item.qualifier or not item.qualifier.strip():
+        return reading
+    if item.qualifier in item.quote:
+        return reading.model_copy(update={"qualifier": item.qualifier})
+    note = "; ".join(filter(None, (reading.note, "dropped a qualifier absent from the quote")))
+    return reading.model_copy(update={"note": note})
+
+
+# --- Shared outcomes ---------------------------------------------------------------------
+
+
+def _rejections(readings: list[Reading]) -> FieldResult | None:
+    """Leave the field unresolved if any candidate is invalid, since it could have won."""
+    problems = [f"{r.quote!r}: {r.note}" for r in readings if r.status == "rejected"]
+    if not problems:
+        return None
+    return FieldResult(status="failed", notes=problems, repairs=problems, candidates=readings)
+
+
+def _unlisted(readings: list[Reading], mentions: list[str]) -> FieldResult:
+    problem = (
+        f"the narrative also states {', '.join(map(repr, mentions))}, which no candidate covers; "
+        "list it, using another context if it does not belong to this field"
+    )
+    return FieldResult(status="ambiguous", notes=[problem], repairs=[problem], candidates=readings)
+
+
+def _known(reading: Reading, readings: list[Reading], note: str | None = None) -> FieldResult:
+    assert reading.value is not None
+    excluded = [
+        r
+        for r in readings
+        if r.status == "excluded" and r.value is not None and r.value > reading.value
+    ]
+    notes = [n for n in (reading.note, note) if n]
+    notes += [f"a larger value was excluded: {r.quote!r} ({r.note})" for r in excluded]
+    return FieldResult(
+        status="known",
+        value=reading.value,
+        quote=reading.quote,
+        notes=notes,
+        review=bool(excluded),
+        candidates=readings,
+    )
+
+
+def _not_stated(readings: list[Reading]) -> FieldResult:
+    # An exclusion rests on the model's judgement, so it needs confirmation.
+    excluded = [r for r in readings if r.status == "excluded" and r.value is not None]
+    return FieldResult(
+        status="not_stated",
+        notes=[f"excluded {r.quote!r}: {r.note}" for r in excluded],
+        review=bool(excluded),
+        candidates=readings,
+    )
+
+
+# --- Wind and hail -----------------------------------------------------------------------
+
+_MPH = r"mph|m\.p\.h\.|miles per hour"
+_KNOTS = r"knots?|kts?"
+_INCHES = r"inch(?:es)?|in\.?|\""
+_WIND_CONTEXT = re.compile(r"wind|gust|tornad|\bEF-?\s?[0-5]\b|microburst|downburst|squall", re.I)
+_MOTION = re.compile(
+    r"(?:travel\w*|mov(?:ing|ed)|driving|forward speed|speed limit)\s+(?:\w+\s+){0,3}$", re.I
+)
+_NOT_OBSERVED = re.compile(
+    r"\b(?:threshold|criteri\w+|forecast\w*|expected|predicted|needed|required|warned)\b", re.I
+)
+_HAIL_CONTEXT = re.compile(r"hail|\bstones?\b", re.I)
+_NOT_DIAMETER = re.compile(
+    r"\s*(?:thick|deep|per hour|of (?:hail|rain|ice|snow|water|accum))", re.I
+)
+_VAGUE_SIZE = re.compile(
+    r"(?:(?:very|extremely|large|larger|small|smaller|medium|giant|big|huge|severe|significant"
+    r"|size|sized|hail|hailstones?|stones?|to|and|or)[\s-]*)+",
+    re.I,
+)
+_RANGE_CONTINUES = re.compile(r"(?:[\s-]*siz\w*)?\s+to\s+(?!the\b)", re.I)
+_LARGEST = re.compile(r"\b(?:largest|biggest|maximum)\b", re.I)
+
+
+def _descriptor(raw: str) -> str:
+    """Canonicalize an object comparison, so 'Golf-ball sized' and 'golfballs' match."""
+    text = re.sub(r"[\s-]+", " ", raw.strip().lower())
+    text = re.sub(r"^(?:the )?(?:size of )?(?:an? )?", "", text)
+    text = re.sub(r" size[ds]?$", "", text)
+    return re.sub(r"^golfball", "golf ball", text).removesuffix("s")
+
+
+def _wind_value(raw: str, unit: str) -> Decimal | None:
+    value = parse_number(raw)
+    if value is None:
+        raise ValueError(f"{raw!r} must be only the number as written")
+    if not unit:
+        raise ValueError("raw_unit is missing")
+    if re.fullmatch(_MPH, unit, re.I):
+        return value
+    if re.fullmatch(_KNOTS, unit, re.I):
+        return value * KNOT_TO_MPH
+    return None
+
+
+def _hail_value(raw: str, unit: str) -> Decimal | None:
+    inches = re.fullmatch(_INCHES, unit, re.I)
+    value = Decimal(1) if inches and raw.strip().lower() in ("a", "an") else parse_number(raw)
+    # "quarter inch" is a fraction. Without the unit, "quarter" is the coin.
+    if (value is None or not inches) and (size := HAIL_SIZE_IN.get(_descriptor(raw))):
+        return size
+    if value is None:
+        if re.search(r"\d", raw):
+            raise ValueError(f"{raw!r} must be only the number as written")
+        return None
+    if not unit:
+        raise ValueError("raw_unit is missing")
+    if value <= 0:
+        raise ValueError("hail size must be positive")
+    return value if inches else None
+
+
+def _measurement(text: str, item: Measurement, field: str) -> tuple[Reading, Span]:
+    quote, nowhere = item.quote, (0, 0)
+    if problem := quote_problem(text, quote):
+        return _rejected(quote, problem), nowhere
+    low, high, unit = item.raw_value, item.raw_high, (item.raw_unit or "").strip()
+    # Models sometimes return "39 to 48" as one value.
+    if high is None and (
+        both := re.fullmatch(rf"\s*({_DIGITS})\s*(?:to|and|[{_DASHES}])\s*({_DIGITS})\s*", low)
+    ):
+        low, high = both.groups()
+    if field == "hail" and re.fullmatch(r"siz\w*|hail|diameter", unit, re.I):
+        unit = ""
+
+    spans = _locate(text, quote, low, high, unit or None)
+    if not spans:
+        stated = " to ".join(filter(None, (low, high)))
+        return _rejected(
+            quote,
+            f"it does not state {stated!r} together with unit {unit or None!r}; give both ends "
+            "of a range, and copy the value and unit as written",
+        ), nowhere
+
+    observed = item.context == "observed"
+    if observed:
+        context = _WIND_CONTEXT if field == "wind" else _HAIL_CONTEXT
+        spans = [s for s in spans if context.search(_sentence(text, s, previous=1))]
+        if not spans:
+            return _rejected(quote, f"the surrounding words do not describe {field}"), nowhere
+    span = spans[0]
+    if field == "hail":
+        if all(_VAGUE_SIZE.fullmatch(end.strip()) for end in (low, high) if end is not None):
+            return Reading(quote=quote, status="excluded", note="qualitative size only"), span
+        if observed and _NOT_DIAMETER.match(text, span[1]):
+            return _rejected(quote, "this is a depth or amount, not a hail diameter"), span
+        if high is None and _RANGE_CONTINUES.match(text, span[1]):
+            return _rejected(quote, "the range continues; give its upper end in raw_high"), span
+    elif observed and _MOTION.search(text[max(0, span[0] - 50) : span[0]]):
+        return _rejected(quote, "this is a speed of movement, not a wind speed"), span
+
+    convert = _wind_value if field == "wind" else _hail_value
+    try:
+        ends = [convert(end, unit) for end in (low, high) if end is not None]
+    except ValueError as error:
+        return _rejected(quote, str(error)), span
+    if not observed:
+        note = f"the model classified this as {item.context}, not an observation"
+        return Reading(quote=quote, status="excluded", value=ends[-1], note=note), span
+    if ends[-1] is None:
+        note = "no authorized conversion for this wording"
+        return Reading(quote=quote, status="unsupported", note=note), span
+    # An unconvertible lower end cannot raise the maximum.
+    value = max(end for end in ends if end is not None)
+    if field == "wind" and _NOT_OBSERVED.search(_sentence(text, span)):
+        note = "nearby wording suggests a forecast or threshold"
+        return Reading(quote=quote, status="ambiguous", value=value, note=note), span
+    return _bounded(text, span, quote, value), span
+
+
+def _wind_mentions(text: str) -> Iterator[tuple[Decimal | None, str]]:
+    for match in re.finditer(
+        rf"(?<![\w.])({_DIGITS})\s*-?\s*({_MPH}|{_KNOTS})(?![a-z])", text, re.I
+    ):
+        sentence = _sentence(text, match.span())
+        if (
+            _WIND_CONTEXT.search(sentence)
+            and not _NOT_OBSERVED.search(sentence)
+            and not _MOTION.search(text[max(0, match.start() - 50) : match.start()])
+        ):
+            yield _wind_value(match[1], match[2]), match[0]
+
+
+def _hail_mentions(text: str) -> Iterator[tuple[Decimal | None, str]]:
+    """Yield hail sizes in the narrative, with None for an unsupported comparison."""
+    words = "|".join([*_WORDS, "an"])
+    fraction = r"(?:\d+[\s-]+)?\d+/\d+"
+    inches = rf"(?<![\w./])({fraction}|{_DIGITS}|{words})[\s-]*inch(?:es)?\b"
+    for match in re.finditer(inches, text, re.I):
+        if _HAIL_CONTEXT.search(_sentence(text, match.span())) and not _NOT_DIAMETER.match(
+            text, match.end()
+        ):
+            yield parse_number(match[1]) or Decimal(1), match[0]
+    compared = (
+        r"\b([a-z]+(?:[\s-]+(?:balls?|dollars?))?)[\s-]+sized?\b(?!\s+of\b)"
+        r"|\bsizes? of (?:an? )?([a-z]+(?: balls?)?)"
+    )
+    for match in re.finditer(compared, text, re.I):
+        raw = match[1] or match[2]
+        if not _HAIL_CONTEXT.search(_sentence(text, match.span())) or _VAGUE_SIZE.fullmatch(raw):
+            continue
+        if not re.fullmatch(r"in|inch(?:es)?|the|of|expected|its|their|least|similar", raw, re.I):
+            yield HAIL_SIZE_IN.get(_descriptor(raw)), match[0]
+
+
+def normalize_maximum(text: str, items: list[Measurement], field: str) -> FieldResult:
+    """Select the largest supported wind (mph) or hail (inches) value after conversion."""
+    located = [_measurement(text, item, field) for item in items]
+    pairs = [
+        (_qualified(item, reading), span)
+        for item, (reading, span) in zip(items, located, strict=True)
+    ]
+    readings = [reading for reading, _ in pairs]
+    if rejected := _rejections(readings):
+        return rejected
+
+    listed = [r.value for r in readings if r.value is not None]
+    quoted = " ".join(r.quote for r in readings).casefold()
+    missed = [
+        mention
+        for value, mention in (_wind_mentions if field == "wind" else _hail_mentions)(text)
+        if (
+            mention.casefold() not in quoted if value is None else not listed or value > max(listed)
+        )
+    ]
+    if missed:
+        return _unlisted(readings, missed)
+
+    known = [pair for pair in pairs if pair[0].status == "known"]
+    best = max(known, key=lambda pair: pair[0].value, default=(None, None))[0]
+    blockers = []
+    for reading, span in pairs:
+        if reading.status == "unsupported":
+            # "119 m/s (266 mph)": the narrative supplies its own equivalent.
+            own = re.compile(r"[\s-]*(?:siz\w*)?\s*\([^)]*\)", re.I).match(text, span[1])
+            if not own or not any(own.start() <= at < own.end() for _, (at, _end) in known):
+                blockers.append(reading)
+        elif reading.status == "ambiguous" and (best is None or reading.value > best.value):
+            blockers.append(reading)
+    if not blockers:
+        return _known(best, readings) if best else _not_stated(readings)
+
+    # An explicit overall hail maximum settles wording that cannot be converted.
+    largest = [r for r, span in known if _LARGEST.search(_sentence(text, span))]
+    if field == "hail" and largest:
+        best = max(largest, key=lambda r: r.value)
+        return _known(best, readings, "the narrative calls this its largest size")
+    unsupported = any(b.status == "unsupported" for b in blockers)
+    return FieldResult(
+        status="unsupported_normalization" if unsupported else "ambiguous",
+        notes=[f"a possibly larger value is unresolved: {b.quote!r} ({b.note})" for b in blockers],
+        candidates=readings,
+    )
+
+
+# --- Casualties and property damage ------------------------------------------------------
+
+_TOTAL = re.compile(r"\b(?:total\w*|combined|overall|altogether|in all)\b", re.I)
+
+
+def _one_amount(text: str, readings: list[Reading]) -> FieldResult:
+    """Select a single stated amount or an explicit total. Never add components."""
+    if rejected := _rejections(readings):
+        return rejected
+    known = [r for r in readings if r.status == "known"]
+    totals = [r for r in known if _TOTAL.search(r.quote)]
+    if len({r.value for r in totals}) == 1:
+        return _known(totals[0], readings)
+    unclear = [r for r in readings if r.status == "ambiguous"]
+    if not known and not unclear:
+        return _not_stated(readings)
+    notes = [f"{r.quote!r}: {r.note}" for r in unclear]
+    if len({r.value for r in known}) > 1:
+        notes.append("different amounts are stated without one explicit total")
+    # "One died in Tucson and one in Marana" is two people. A later sentence that repeats
+    # the number usually restates it.
+    sentences = [_sentence(text, (at, at)) for r in known if r.value for at in [text.find(r.quote)]]
+    if len(set(sentences)) < len(sentences):
+        notes.append("equal amounts in one sentence may be separate components")
+    if notes:
+        return FieldResult(status="ambiguous", notes=notes, candidates=readings)
+    result = _known(known[0], readings)
+    if len(sentences) > 1:
+        note = "the same amount is stated more than once and was treated as one fact"
+        return result.model_copy(update={"notes": [*result.notes, note], "review": True})
+    return result
+
+
+_CASUALTY = {
+    "deaths": re.compile(
+        r"fatal|\bdeaths?\b(?! valley)|\bdead\b|\bdie[ds]?\b|kill|drown|perish|deceased"
+        r"|\blost (?:his|her|their) li(?:fe|ves)\b",
+        re.I,
+    ),
+    "injuries": re.compile(r"injur|\bhurt\b|wounded", re.I),
+}
+_CASUALTY_MENTION = {
+    "deaths": re.compile(
+        r"\bfatalit(?:y|ies)\b|\bdeaths?\b(?! valley)|\bdied\b|\bkilled\b|\bdrowned\b"
+        r"|\b(?:pronounced|found) dead\b",
+        re.I,
+    ),
+    "injuries": re.compile(r"\binjur(?:y|ies|ed|ing)\b", re.I),
+}
+_ZERO = ("no", "none", "zero", "0", "no one", "nobody", "without")
+_NOT_ALL = re.compile(
+    r"\b(?:serious|major|critical|severe|significant|life[\s-]threatening|other|additional"
+    r"|further|more|immediate)\b|^\s*of (?:the|these|those)\b",
+    re.I,
+)
+# Words that end the reach of a count: another count, a contrast, or a new sentence.
+_STOP = re.compile(
+    rf"\b(?:\d+|{'|'.join(w for w in _WORDS if w != 'one')}|(?<!no )one|no|several|multiple"
+    r"|but|however|although|though)\b|[.;](?:\s|$)",
+    re.I,
+)
+_PERSON = (
+    r"(?:person|man|woman|male|female|individual|boy|girl|child|teen\w*|adult|resident|driver"
+    r"|swimmer|skier|snowmobiler|hiker|worker|employee|motorist|passenger|firefighter|victim)"
+)
+_COUNTED = re.compile(
+    rf"\s+(?:{_PERSON}s?|people|men|women|children|fatalit(?:y|ies)|deaths?|injur(?:y|ies))$", re.I
+)
+_THING = re.compile(
+    r"\b(?:homes?|houses?|buildings?|structures?|vehicles?|cars?|trees?|poles?|miles?|acres?"
+    r"|barns?|feet|inches|hours?|minutes?)\b",
+    re.I,
+)
+
+
+def _count(text: str, item: CountCandidate, field: str) -> Reading:
+    quote = item.quote
+    if problem := quote_problem(text, quote):
+        return _rejected(quote, problem)
+    raw = _COUNTED.sub("", item.raw_value.strip())
+    target, other = _CASUALTY[field], _CASUALTY["injuries" if field == "deaths" else "deaths"]
+    for start, end in _locate(quote, quote, raw, None, None):
+        if raw.lower() == "one" and quote[:start].lower().endswith("no "):
+            continue
+        # The count belongs to the casualty wording after it, up to the next count, or else
+        # to the wording before it.
+        stop = _STOP.search(quote, end)
+        following = quote[end : stop.start() if stop else len(quote)]
+        if hit := target.search(following):
+            between = following[: hit.start()]
+        else:
+            earlier = [m.end() for m in _STOP.finditer(quote, 0, start)]
+            preceding = quote[earlier[-1] if earlier else 0 : start]
+            if other.search(following) or not target.search(preceding):
+                continue
+            between = ""
+        if raw.lower() in _ZERO:
+            if _NOT_ALL.search(between):
+                return Reading(quote=quote, status="ambiguous", note="denies only some casualties")
+            return Reading(quote=quote, status="known", value=Decimal(0))
+        if _THING.search(between):
+            continue
+        if re.match(rf"an?\b(?:\W+[\w-]+){{0,3}}?\W+{_PERSON}\b", quote[start:], re.I):
+            note = "counted one person described without a number"
+            return Reading(quote=quote, status="known", value=Decimal(1), note=note)
+        value = parse_number(raw)
+        if value is None:
+            if _ANY_NUMBER.search(raw):
+                return _rejected(quote, f"{raw!r} must be only the count as written")
+            return Reading(quote=quote, status="ambiguous", note=f"no exact count in {raw!r}")
+        if value != value.to_integral_value():
+            return _rejected(quote, f"{raw!r} is not a whole number of people")
+        at = text.find(quote)
+        return _bounded(text, (at + start, at + end), quote, value)
+    return _rejected(quote, f"it does not tie {raw!r} to {field}")
+
+
+def normalize_count(text: str, items: list[CountCandidate], field: str) -> FieldResult:
+    if not items and (mention := _CASUALTY_MENTION[field].search(text)):
+        return _unlisted([], [mention[0]])
+    result = _one_amount(text, [_qualified(item, _count(text, item, field)) for item in items])
+    if result.status == "known":
+        return result.model_copy(update={"value": int(result.value)})
+    return result
+
+
+_MAGNITUDE = {
+    "": 1,
+    "k": 10**3,
+    "thousand": 10**3,
+    "m": 10**6,
+    "million": 10**6,
+    "b": 10**9,
+    "billion": 10**9,
+}
+_MAGNITUDES = "thousand|million|billion|[kmb]"
+_AMOUNT = re.compile(
+    rf"(?P<sign>\$|usd)?\s*(?P<number>[\d.,]+|[a-z-]+?)\s*(?P<magnitude>{_MAGNITUDES})?"
+    r"\s*(?:plus|\+)?\s*(?P<word>dollars?|usd)?",
+    re.I,
+)
+_DAMAGE_CONTEXT = re.compile(r"damage|\bloss(?:es)?\b|replac|repair", re.I)
+
+
+def _money(text: str, item: MoneyCandidate) -> Reading:
+    quote = item.quote
+    if problem := quote_problem(text, quote):
+        return _rejected(quote, problem)
+    raw = item.raw_value.strip()
+    # A currency code in raw_unit only restates the sign in the narrative.
+    unit = re.sub(r"\$|\busd\b", "", item.raw_unit or "", flags=re.I).strip()
+    if unit.lower() in raw.lower():
+        unit = ""
+    amount = _AMOUNT.fullmatch(f"{raw} {unit}".strip())
+    number = parse_number(amount["number"]) if amount else None
+    spans = _locate(text, quote, raw, None, unit or None)
+    if amount is None or number is None or not spans:
+        return _rejected(quote, f"it does not state the amount {raw!r} with {item.raw_unit!r}")
+    start, end = spans[0]
+    if not amount["magnitude"] and re.match(rf"\s*(?:{_MAGNITUDES})\b", text[end:], re.I):
+        return _rejected(quote, "the magnitude after the number is missing from raw_unit")
+    value = number * _MAGNITUDE[(amount["magnitude"] or "").lower()]
+    if item.context == "other":
+        note = "the model classified this as a cost other than property damage"
+        return Reading(quote=quote, status="excluded", value=value, note=note)
+    if not _DAMAGE_CONTEXT.search(_sentence(text, (start, end))):
+        return _rejected(quote, "the sentence does not describe damage; use context 'other'")
+    if not (
+        amount["sign"]
+        or amount["word"]
+        or re.search(r"(?:\$|\bUSD)\s*$", text[max(0, start - 12) : start], re.I)
+        or re.match(r"\s*(?:dollars?|USD)\b", text[end:], re.I)
+    ):
+        return Reading(quote=quote, status="ambiguous", value=value, note="no currency is stated")
+    return _bounded(text, (start, end), quote, value)
+
+
+def normalize_money(text: str, items: list[MoneyCandidate]) -> FieldResult:
+    readings = [_qualified(item, _money(text, item)) for item in items]
+    result = _one_amount(text, readings)
+    if result.status == "failed":
+        return result
+    listed = [r.value for r in readings if r.value is not None]
+    missed = []
+    for match in re.finditer(rf"\$\s*({_DIGITS})\s*({_MAGNITUDES})?\b", text, re.I):
+        value = Decimal(match[1].replace(",", "")) * _MAGNITUDE[(match[2] or "").lower()]
+        if value not in listed and _DAMAGE_CONTEXT.search(_sentence(text, match.span())):
+            missed.append(match[0])
+    return _unlisted(readings, missed) if missed else result
+
+
+# --- Tornado rating ----------------------------------------------------------------------
+
+_RATING = re.compile(r"\bEF[\s-]?([0-5])\b", re.I)
+_RATES_BEFORE = re.compile(
+    r"\b(?:rat(?:ed|ing)|classified|maximum|peak|intensity)\b[^.]{0,60}$", re.I
+)
+_RATES_AFTER = re.compile(r"\s*(?:\w+\s+){0,2}tornado", re.I)
+
+
+def _rates_tornado(text: str, span: Span) -> bool:
+    return bool(
+        _RATES_AFTER.match(text, span[1])
+        or _RATES_BEFORE.search(text[max(0, span[0] - 80) : span[0]])
+    )
+
+
+def normalize_rating(text: str, items: list[RatingCandidate]) -> FieldResult:
+    """Accept one rating. Among several, only wording that rates the tornado can decide."""
+    readings, overall = [], set()
+    for item in items:
+        raw = item.raw_value.strip()
+        # Models sometimes return only the digit of a rating that the quote states in full.
+        if re.fullmatch("[0-5]", raw) and (
+            full := re.search(rf"\bEF[\s-]?{raw}\b", item.quote, re.I)
+        ):
+            raw = full[0]
+        spans = _locate(text, item.quote, raw, None, None)
+        if problem := quote_problem(text, item.quote):
+            readings.append(_rejected(item.quote, problem))
+        elif not spans:
+            readings.append(_rejected(item.quote, f"it does not state {raw!r}"))
+        elif match := _RATING.fullmatch(raw):
+            value = Decimal(match[1])
+            readings.append(Reading(quote=item.quote, status="known", value=value))
+            if any(_rates_tornado(text, span) for span in spans):
+                overall.add(value)
+        elif re.match(r"EF[\s-]?U|EF[\s-]?\d.*\d$", raw, re.I):  # EF-U, or EF-2 to EF-3
+            note = "no single rating is stated"
+            readings.append(Reading(quote=item.quote, status="ambiguous", note=note))
+        else:
+            readings.append(_rejected(item.quote, f"{raw!r} is not an EF rating"))
+    if rejected := _rejections(readings):
+        return rejected
+
+    known = [r for r in readings if r.status == "known"]
+    # Ratings inside an ambiguous candidate were listed even though none was selected.
+    listed = [r.value for r in known] + [
+        Decimal(m[1])
+        for r in readings
+        if r.status == "ambiguous"
+        for m in _RATING.finditer(r.quote)
+    ]
+    missed = {m[0] for m in _RATING.finditer(text) if not listed or Decimal(m[1]) > max(listed)}
+    if missed:
+        return _unlisted(readings, sorted(missed))
+    if not readings:
+        return _not_stated([])
+    values = {r.value for r in known}
+    decided = overall if len(values) > 1 else values
+    if len(decided) == 1:
+        winner = next(r for r in known if r.value in decided)
+        return _known(winner, readings).model_copy(update={"value": f"EF{winner.value}"})
+    notes = [f"{r.quote!r}: {r.note}" for r in readings if r.note]
+    if known:
+        notes.append("several ratings are stated and no single one clearly rates the tornado")
+    return FieldResult(status="ambiguous", notes=notes, candidates=readings)
+
+
+# --- Classifications ---------------------------------------------------------------------
+
+# Direct wording for each label. A miss asks for review. It does not prove the label wrong.
+_EVENT_WORDS: dict[str, str] = {
+    "Avalanche": r"avalanche",
+    "Blizzard": r"blizzard|(?:blowing|drifting) snow|white ?out",
+    "Coastal Flood": r"coast|\btid(?:e|al)|surge|shore",
+    "Debris Flow": r"debris flow|mud ?slide|mud ?flow|land ?slide|rock ?slide",
+    "Drought": r"drought",
+    "Dust Storm": r"dust|brown ?out|haboob",
+    "Excessive Heat": r"\bheat|temperature",
+    "Extreme Cold/Wind Chill": r"\bcold|wind chill|below zero",
+    "Flash Flood": r"flood|water|inundat",
+    "Flood": r"flood|crest|inundat|water",
+    "Hail": r"hail",
+    "Heat": r"\bheat|temperature",
+    "Heavy Rain": r"\brain",
+    "Heavy Snow": r"snow",
+    "High Wind": r"wind|gust",
+    "Ice Storm": r"\bic(?:e|ing)\b|freezing",
+    "Lightning": r"lightning|lighting strike",
+    "Rip Current": r"rip current",
+    "Strong Wind": r"wind|gust",
+    "Thunderstorm Wind": r"wind|gust|microburst|downburst",
+    "Tornado": r"tornad|\bEF-?\s?\d",
+    "Wildfire": r"fire|\bburn",
+    "Winter Storm": r"snow|\bice\b|sleet|freezing|winter",
+}
+_ASSET_WORDS: dict[str, str] = {
+    "homes": r"\b(?:homes?|houses?|residen\w+|apartments?|cabins?)\b",
+    "mobile homes": r"mobile home|manufactured|double.?wide|single.?wide",
+    "businesses": r"business|\bstores?\b|\bshops?\b|restaurant|office|commercial|warehouse|hotel"
+    r"|motel|industrial",
+    "schools": r"school|college|university",
+    "churches": r"church|chapel|temple|mosque|synagogue",
+    "farm buildings": r"\bbarns?\b|silo|farm|outbuilding|grain bin|coop\b|\bsheds?\b",
+    "vehicles": r"vehicle|\bcars?\b|truck|trailer|camper|\brvs?\b|windshield|motorcycle|\bbus",
+    "trees": r"\btrees?\b|limb|branch|timber",
+    "power lines": r"power|utility|electric|transmission|\blines?\b|\bpoles?\b",
+    "roads": r"road|highway|street|avenue|culvert|pavement|interstate",
+    "bridges": r"bridge",
+    "crops": r"crop|\bcorn\b|soybean|wheat|orchard|\bfields?\b",
+    "boats": r"boat|vessel|marina|kayak",
+    "other": r".",
+}
+assert _EVENT_WORDS.keys() == set(get_args(EventType))
+assert _ASSET_WORDS.keys() == set(get_args(DamagedAsset))
+
+_NO_DAMAGE = re.compile(
+    r"\b(?:undamaged|unharmed)\b|\b(?:no|without|not)\s+"
+    r"(?:(?!(?:but|while|however|and|or)\b)[\w-]+\s+){0,6}?damage[ds]?\b",
+    re.I,
+)
+_DAMAGE_CUE = re.compile(
+    r"damage|destroy|collapse|crush|break|brok|snap|uproot|fell|fallen|felled|downed|"
+    r"blown|torn|tore|rip|roof off|flood|burn|dented|shatter|lost", re.I
+)
+
+
+def normalize_event(text: str, label: str | None, quote: str | None) -> FieldResult:
+    if label is None:
+        note = (
+            "choose the closest allowed type, and give the exact words that show it in event_quote"
+        )
+        return FieldResult(status="ambiguous", notes=[note], repairs=[note])
+    if problem := quote_problem(text, quote or ""):
+        problem = f"event_quote {quote!r}: {problem}"
+        return FieldResult(status="failed", notes=[problem], repairs=[problem])
+    direct = re.search(_EVENT_WORDS[label], quote, re.I)
+    notes = [] if direct else [f"the quote has no direct wording for {label}"]
+    return FieldResult(status="known", value=label, quote=quote, notes=notes, review=not direct)
+
+
+def normalize_damaged(
+    text: str, items: list[AssetCandidate], no_damage_quote: str | None
+) -> tuple[FieldResult, list[AssetCandidate]]:
+    """Return the field outcome and the first valid evidence for each category."""
+    problems, notes = [], []
+    kept: dict[str, AssetCandidate] = {}
+    for item in items:
+        words = re.compile(_ASSET_WORDS[item.category], re.I)
+        problem = quote_problem(text, item.quote)
+        denial = _NO_DAMAGE.search(item.quote)
+        if not problem and denial:
+            earlier = item.quote[: denial.start()]
+            if not words.search(earlier) or not _DAMAGE_CUE.search(earlier):
+                problem = "the quote denies damage"
+        if problem:
+            problems.append(f"{item.category} {item.quote!r}: {problem}")
+        elif item.category not in kept:
+            kept[item.category] = item
+            if not words.search(item.quote):
+                notes.append(f"{item.quote!r} has no direct wording for {item.category}")
+    if no_damage_quote is not None and (
+        quote_problem(text, no_damage_quote) or not _NO_DAMAGE.search(no_damage_quote)
+    ):
+        problems.append(f"no_damage_quote {no_damage_quote!r} is not an exact denial of damage")
+        no_damage_quote = None
+    if kept:
+        status = "partial" if problems else "known"
+    elif problems:
+        status = "failed"
+    else:
+        status = "explicit_none" if no_damage_quote else "not_stated"
+    result = FieldResult(
+        status=status,
+        quote=no_damage_quote,
+        notes=problems + notes,
+        review=bool(notes),
+        repairs=problems,
+    )
+    return result, list(kept.values())
+
+
+# --- Summary -----------------------------------------------------------------------------
+
+_SUMMARY = TypeAdapter(Summary)
+
+
+def _summary_problem(text: str, summary: str) -> str | None:
+    try:
+        _SUMMARY.validate_python(summary)
+    except ValidationError as error:
+        return error.errors()[0]["msg"]
+    stated = set(re.findall(_DIGITS, text))
+    if invented := [figure for figure in re.findall(_DIGITS, summary) if figure not in stated]:
+        return f"it states figures that the narrative does not: {', '.join(invented)}"
+    return None
+
+
+def normalize_summary(text: str, summary: str) -> FieldResult:
+    """Accept the model's sentence, or fall back to one verbatim sentence and report failure."""
+    problem = _summary_problem(text, summary)
+    if not problem:
+        return FieldResult(status="known", value=summary)
+    fallback = next((s for s in _sentences(text) if not _summary_problem(text, s)), None)
+    notes = [problem] + (["exported a verbatim source sentence instead"] if fallback else [])
+    return FieldResult(status="failed", value=fallback, notes=notes, repairs=[problem])

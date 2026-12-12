@@ -1,6 +1,6 @@
 # Storm Desk data extraction specification
 
-Planning status: proposed. Source: [Project specification, §§2 and 4–6](PROJECT_SPEC.md#4-data-contracts-and-storage). `data/storm_reports.csv` supplies event facts. The specification describes the assignment PDF rules for evidence, schema and conversions. Input and output validation applies across all 300 reports.
+Status: loading, extraction, normalization and checkpoints are implemented. The full-corpus run, export file and artifacts are planned (issue #4). Source: [Project specification, §§2 and 4–6](PROJECT_SPEC.md#4-data-contracts-and-storage). `data/storm_reports.csv` supplies event facts. The specification describes the assignment PDF rules for evidence, schema and conversions. Input and output validation applies across all 300 reports.
 
 ```mermaid
 flowchart LR
@@ -31,6 +31,12 @@ Implemented in `backend/ingestion/load.py`. The header must hold exactly the eig
 3. Normalize in Python. Allow a bounded correction retry for repairable errors. The source proposes two extraction repair attempts after the first call. Preserve unresolved field reasons and any validated candidates. Use structural nulls only for unresolved fields in an otherwise valid final record. If a structurally valid export cannot be produced for an ID, fail export acceptance and disclose that defect.
 4. Checkpoint accepted records, keying reuse on the narrative hash and model, prompt and schema versions, and prevent an entry from being attributed to another report. Use bounded concurrency and backoff within provider quotas. Keep raw candidates and repair provenance in an optional audit sidecar.
 
+### Implemented extraction runner
+
+`backend/ingestion/extract.py` sends one report ID and narrative with `prompts/extraction.md`. The reply must match `RawExtraction` in `backend/schemas/extraction.py`, including the same report ID. A reply with problems gets a correction request that lists them, at most twice. The correction returns only the fields with open problems, which are merged into the earlier reply, so a field that passed cannot change. If no reply was usable yet, the whole object is requested again. The outcome with a usable record and the fewest problems is kept. An invalid candidate leaves its whole field unresolved, because it could have been the largest value. Invalid residual excerpts are dropped and flagged without a retry.
+
+Each report has one checkpoint file in `data/generated/extractions/`. Its name and contents carry the report ID, narrative SHA-256, model identity (name, digest and decoding options), prompt hash and response schema hash. Each raw reply is saved with an atomic file replacement, so an interrupted repair resumes. Only a matching identity and its raw replies are read back. The replies pass through every check again, so the stored result is for inspection and is never trusted. A changed normalization rule therefore applies without new inference, unless it finds a problem and attempts remain.
+
 ## Normalization rules
 
 | Field | Deterministic policy |
@@ -43,7 +49,44 @@ Implemented in `backend/ingestion/load.py`. The header must hold exactly the eig
 | `event_type` | Choose the closest supported primary reported event. Preserve relevant facts about additional events as residual spans. Flag ambiguities where appropriate. |
 | `damaged` | Use supported asset categories with evidence. Deduplicate categories as appropriate and use the supported `other` grouping when warranted. An empty array is proposed when no asset category is supported. Preserve explicit no damage, unknown, and failure internally. |
 
+### Implemented field outcomes
+
+`backend/ingestion/normalize.py` returns one `FieldResult` per field, with the exact value, the quote, every candidate, and notes.
+
+| Field status | Meaning | Exported value |
+| --- | --- | --- |
+| `known` | One supported value, including an explicit zero | Value and quote |
+| `not_stated` | No candidate, and no contrary wording found. A missing event type is `ambiguous` instead. | Null, or `[]` |
+| `explicit_none` | `damaged` only. The narrative denies damage. | `[]` |
+| `ambiguous` | The wording gives no single supported value, or states one that the model did not list | Null |
+| `unsupported_normalization` | The maximum may be a size or unit without an authorized conversion | Null |
+| `partial` | Some damage pairs or optional residual excerpts were rejected. | The valid damage pairs. Residual text stays internal. |
+| `failed` | Evidence was still invalid after the last attempt | Null. `summary` uses a verbatim source sentence if one fits. |
+
+The record status is `failed` without a usable record, `partial` if any field is unresolved, `review_required` if checks could not confirm a model judgement, and otherwise `validated`. A report whose inference did not run is pending and has no result. `validated` covers deterministic checks only.
+
+The checks establish that a quote is verbatim, that its value and unit stand together without another number between them, that a range has both ends, and that nearby words fit the field. Examples are a casualty word tied to that count, a hail sentence for a hail size, and damage wording for a dollar amount. The narrative is also scanned for larger wind, hail, rating and dollar values, and for casualty wording, that the model did not list. These are keyword rules. They can miss unusual wording and they do not prove meaning.
+
 Use exact normalization precision and apply an explicit policy only at display. Rounding, unresolved hail maxima, empty damage representation, and ambiguous combinations are tracked in [D-03 through D-06](decision.md#open-questions-for-discussion).
+
+### Local extraction pilot
+
+The issue #3 pilot ran on CPU with local Ollama `qwen2.5:7b` (digest prefix `845dbda0ea48`) and cloud inference disabled. Run the extraction command with the selected IDs to reproduce it.
+
+| Report | Status | Attempts | Processing seconds |
+| --- | --- | ---: | ---: |
+| `SD-0001` | Partial | 3 | 278.6 |
+| `SD-0002` | Validated | 1 | 56.3 |
+| `SD-0004` | Partial | 3 | 188.9 |
+| `SD-0033` | Validated | 3 | 178.2 |
+| `SD-0038` | Partial | 3 | 190.0 |
+| `SD-0044` | Partial | 3 | 64.9 |
+| `SD-0117` | Partial | 3 | 124.4 |
+| `SD-0281` | Validated | 2 | 73.7 |
+
+All eight reports yielded structurally valid records. A replay of the saved replies through the reviewed code validated every exported quote against its source. Thirteen targeted checks matched the selected source facts and normalization rules, including wind maxima, explicit zero, a stated dollar amount, and unsupported and explicitly resolved hail sizes. These checks cover selected fields only. The model omitted damaged assets and sometimes left the event type unresolved or supplied invalid quotes and non-monetary phrases as damage amounts.
+
+Report processing took 19 minutes 15 seconds in total. At the mean pilot rate, a sequential 300-report run would take about 12 hours. This is an extrapolation from eight selected reports. Measure a faster configuration and check evidence quality before committing to a full-corpus run.
 
 ## Export contract
 

@@ -1,17 +1,19 @@
 # Storm Desk environment configuration
 
-Planning status: proposed. Source: [Project specification, §§5.4, 7.1, 12.1 and 13–15](PROJECT_SPEC.md#13-technology-stack-and-repository-structure). `TBD` identifies choices without confirmed names, defaults or limits. The only environment variable names explicitly specified are the three model identities. Define additional setting names only as implementation needs them.
+Status: the extraction settings below are implemented. Other settings are proposed. Source: [Project specification, §§5.4, 7.1, 12.1 and 13–15](PROJECT_SPEC.md#13-technology-stack-and-repository-structure). `TBD` identifies choices without confirmed names, defaults or limits. The only environment variable names explicitly specified are the three model identities. Values come from the process environment, and no `.env` file is loaded yet. Define additional setting names only as implementation needs them.
 
 | Setting | Planned configuration | Default or status |
 | --- | --- | --- |
-| `APP_MODEL` | Model A for application extraction, planning and synthesis | `TBD` after the local/free pilot |
+| `APP_MODEL` | Model A for application extraction, planning and synthesis. Extraction needs an installed local Ollama model, such as `qwen2.5:7b`. | Required, no default. Final choice `TBD` after the pilot. |
+| `OLLAMA_BASE_URL` | Ollama address. The adapter accepts loopback HTTP or HTTPS and refuses redirects. | `http://127.0.0.1:11434` |
+| `OLLAMA_TIMEOUT_SECONDS` | Limit for one model call | `900`, since CPU inference is slow |
 | `BENCHMARK_MODEL` | Model B for reference annotation and question generation | `TBD`, distinct from A and C |
 | `EVALUATOR_MODEL` | Model C for independent audit and qualitative judging | `TBD`, distinct from A and B |
-| Inference provider and endpoint | Local Ollama or verified free inference API | Local preferred for pilot. Exact provider and endpoint `TBD`. |
+| Inference provider | Local Ollama for extraction, without tools. Remote Ollama models are refused. | Implemented in `backend/llm/ollama.py` |
 | Provider credential | Only necessary for configured providers that require one | No committed value. Name `TBD` if needed. |
 | Data and export paths | Source CSV and strict JSONL | Proposed `data/storm_reports.csv` and `data/records.jsonl` |
-| Derived artifact location | DuckDB, indexes, optional audit and extraction cache | Proposed `data/generated/`. Exact filenames `TBD`. |
-| Extraction retry and concurrency | Bounded repair and transient provider backoff. Checkpoint accepted outputs. | Proposed two correction attempts after initial extraction. Concurrency and timeouts `TBD` after the pilot. |
+| Derived artifact location | DuckDB, indexes, optional audit and extraction cache | Extraction checkpoints use `data/generated/extractions/<report ID>.<key>.json`. Other filenames `TBD`. |
+| Extraction retry and concurrency | Run reports sequentially. Checkpoint model replies and revalidate on load. | Two corrections after the first call. A provider failure leaves the report pending, and a rerun resumes it. |
 | Planner repair and request limits | Bound repair, input length, response, and execution. | Proposed one planner repair. Limits and provider backoff `TBD`. |
 | Search configuration | BM25 baseline, optional embedding model and rank fusion | Proposed RRF constant `k=60` if enabled. Model, runtime top-K, and embedding tokenizer/chunk settings `TBD`. |
 | Route capabilities | Analytical, retrieval, unsupported and clarification as baseline. Hybrid is a P1 proposal pending D-02. | Dynamic analytics disabled in baseline. Exact configuration mechanism `TBD`. |
