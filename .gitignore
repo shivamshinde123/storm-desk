@@ -11,6 +11,7 @@
 # Dependencies and build output
 .venv/
 __pycache__/
+.pytest_cache/
 node_modules/
 dist/
 *.tsbuildinfo

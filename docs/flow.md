@@ -14,6 +14,8 @@ Planning status: proposed call paths. Source: [Project specification, §§5 and 
 
 ## Offline preparation
 
+Implemented so far: `load_reports(path)` in `backend/ingestion/load.py` checks the header, parses each row into a `SourceReport`, and raises `ValueError` naming the first invalid row. `StormRecord` in `backend/schemas/storm.py` validates one export line on its own, and `validate_against_source(record, report)` then checks the report ID and exact quote substrings. No command calls them yet. The rest of this path is planned.
+
 Explicit ingestion command → CSV validation → model A raw extraction → typed validation → deterministic normalization → final record/evidence checks → checkpoint and strict export → DuckDB and local search preparation. Invalid model output may trigger bounded correction. If required evidence cannot be established, preserve uncertainty and failure status. Do not accept the export until every input ID is represented exactly once. See the [extraction specification](data-extraction-specification.md).
 
 ## Question request
