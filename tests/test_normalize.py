@@ -1,0 +1,524 @@
+"""Deterministic evidence checks and normalization. All narratives are synthetic."""
+
+from decimal import Decimal
+
+import pytest
+
+from backend.ingestion.normalize import (
+    normalize_count,
+    normalize_damaged,
+    normalize_event,
+    normalize_maximum,
+    normalize_money,
+    normalize_rating,
+    normalize_summary,
+    parse_number,
+)
+from backend.schemas.extraction import (
+    AssetCandidate,
+    CountCandidate,
+    Measurement,
+    MoneyCandidate,
+    RatingCandidate,
+)
+
+
+def measure(quote, low, high=None, unit=None, context="observed", qualifier=None):
+    return Measurement(
+        quote=quote,
+        raw_value=low,
+        raw_high=high,
+        raw_unit=unit,
+        qualifier=qualifier,
+        context=context,
+    )
+
+
+def wind(text, *items):
+    return normalize_maximum(text, [measure(*item) for item in items], "wind")
+
+
+def hail(text, *items):
+    return normalize_maximum(text, [measure(*item) for item in items], "hail")
+
+
+def count(text, field, *items):
+    candidates = [CountCandidate(quote=q, raw_value=r, qualifier=None) for q, r in items]
+    return normalize_count(text, candidates, field)
+
+
+def money(text, *items):
+    return normalize_money(
+        text,
+        [
+            MoneyCandidate(quote=q, raw_value=r, raw_unit=u, qualifier=None, context=c)
+            for q, r, u, c in items
+        ],
+    )
+
+
+def rating(text, *items):
+    return normalize_rating(text, [RatingCandidate(quote=q, raw_value=r) for q, r in items])
+
+
+@pytest.mark.parametrize(
+    ("raw", "value"),
+    [
+        ("1,234.50", "1234.50"),
+        ("1 3/4", "1.75"),
+        ("2½", "2.5"),
+        ("twenty-five", "25"),
+        ("one-half", "0.5"),
+        ("two and a half", "2.5"),
+        ("12,34", None),
+        ("1/0", None),
+        ("several", None),
+        ("nan", None),
+        ("-5", None),
+    ],
+)
+def test_parses_only_unambiguous_numbers(raw, value):
+    assert parse_number(raw) == (None if value is None else Decimal(value))
+
+
+def test_points_a_misquote_at_the_real_sentence():
+    text = "A gust hit. No injuries or damage were reported."
+    result = count(text, "injuries", ("No injuries were reported", "No"))
+    assert result.status == "failed"
+    assert "'No injuries or damage were reported.'" in result.repairs[0]
+
+
+# --- Wind
+
+
+@pytest.mark.parametrize(
+    ("text", "item", "value"),
+    [
+        ("Gusts hit 60 knots.", ("60 knots", "60", None, "knots"), "69.00"),
+        ("A 67kt gust.", ("67kt gust", "67", None, "kt"), "77.05"),
+        ("Winds of 39 to 48 KTS.", ("39 to 48 KTS", "39", "48", "KTS"), "55.20"),
+        ("Winds of 39 to 48 knots.", ("39 to 48 knots", "39 to 48", None, "knots"), "55.20"),
+        ("Winds hit 60 miles per hour.", ("60 miles per hour", "60", None, "miles per hour"), "60"),
+        ("Wind 20\ufffd25 mph.", ("20\ufffd25 mph", "20", "25", "mph"), "25"),
+    ],
+)
+def test_converts_wind_exactly(text, item, value):
+    result = wind(text, item)
+    assert (result.status, result.value, result.quote) == ("known", Decimal(value), item[0])
+
+
+def test_compares_wind_after_conversion():
+    text = "One gust was 65 mph. Another gust was 60 knots."
+    result = wind(text, ("65 mph", "65", None, "mph"), ("60 knots", "60", None, "knots"))
+    assert (result.value, result.quote) == (Decimal("69.00"), "60 knots")
+    assert [c.value for c in result.candidates] == [65, 69]
+
+
+@pytest.mark.parametrize(
+    ("text", "item", "problem"),
+    [
+        ("Gust of 65 mph.", ("gust of 65 mph", "65", None, "mph"), "not an exact excerpt"),
+        ("Gust of 65 mph.", ("Gust of 65 mph", "56", None, "mph"), "does not state"),
+        ("Gust of 165 mph.", ("Gust of 165 mph", "65", None, "mph"), "does not state"),
+        ("Gust of 48 knots.", ("Gust of 48 knots", "48", None, "mph"), "does not state"),
+        ("Gusts 65 mph and 50 knots.", ("65 mph and 50 knots", "65", None, "knots"), "does not"),
+        ("Winds of 55-60 mph.", ("55-60 mph", "55", None, "mph"), "both ends"),
+        ("Gusts 79 mph, 50 mph.", ("79 mph, 50 mph", "79", "50", "mph"), "does not state"),
+        ("Gust of 65 mph.", ("Gust of 65", "65", None, None), "raw_unit is missing"),
+        ("The car hit a tree at 65 mph.", ("at 65 mph", "65", None, "mph"), "do not describe wind"),
+        ("The storm, moving at 45 mph, had wind.", ("at 45 mph", "45", None, "mph"), "movement"),
+    ],
+)
+def test_rejects_wind_that_the_quote_does_not_support(text, item, problem):
+    result = wind(text, item)
+    assert (result.status, result.value) == ("failed", None)
+    assert problem in result.repairs[0]
+
+
+def test_one_invalid_candidate_leaves_the_maximum_unresolved():
+    text = "Gusts of 50 mph and 60 mph."
+    result = wind(text, ("50 mph", "50", None, "mph"), ("70 mph", "70", None, "mph"))
+    assert (result.status, result.value) == ("failed", None)
+    assert result.candidates[0].value == 50
+
+
+def test_requires_a_larger_unlisted_wind_to_be_addressed():
+    text = "A gust of 50 mph. Later a gust of 60 knots."
+    result = wind(text, ("50 mph", "50", None, "mph"))
+    assert (result.status, result.value) == ("ambiguous", None)
+    assert "60 knots" in result.repairs[0]
+
+
+def test_excludes_forecasts_and_thresholds():
+    text = "A gust reached 50 mph. The forecast was for 80 mph."
+    observed = ("50 mph", "50", None, "mph")
+    result = wind(text, observed, ("80 mph", "80", None, "mph", "forecast"))
+    assert (result.status, result.value, result.review) == ("known", 50, True)
+    # If the model calls it observed, the wording keeps it from winning silently.
+    assert wind(text, observed, ("80 mph", "80", None, "mph")).status == "ambiguous"
+
+
+def test_keeps_limit_wording_from_the_narrative():
+    lower = wind("Winds were greater than 210 mph.", ("210 mph", "210", None, "mph"))
+    assert (lower.value, lower.notes) == (210, ["stated as a lower bound"])
+    upper = wind("Winds stayed below 10 mph.", ("10 mph", "10", None, "mph"))
+    assert (upper.status, upper.value) == ("ambiguous", None)
+
+
+def test_keeps_only_a_verbatim_qualifier():
+    text = "An estimated 60 mph gust."
+    quote = "estimated 60 mph gust"
+    kept = wind(text, (quote, "60", None, "mph", "observed", "estimated"))
+    assert kept.candidates[0].qualifier == "estimated"
+    dropped = wind(text, (quote, "60", None, "mph", "observed", "measured"))
+    assert dropped.candidates[0].qualifier is None
+    assert "dropped a qualifier" in dropped.notes[0]
+    wrong_case = wind(text, (quote, "60", None, "mph", "observed", "Estimated"))
+    assert wrong_case.candidates[0].qualifier is None
+
+
+def test_an_unsupported_unit_needs_the_narratives_own_equivalent():
+    own = "A wind of 50 m/s (112 mph)."
+    items = [("50 m/s", "50", None, "m/s"), ("112 mph", "112", None, "mph")]
+    assert wind(own, *items).value == 112
+    apart = "A wind of 50 m/s. Another wind of 112 mph."
+    assert wind(apart, *items).status == "unsupported_normalization"
+
+
+# --- Hail
+
+
+@pytest.mark.parametrize(
+    ("text", "item", "value"),
+    [
+        ("Quarter-sized hail fell.", ("Quarter-sized hail", "Quarter", None, None), "1.00"),
+        ("Hail like golfballs fell.", ("golfballs", "golfballs", None, None), "1.75"),
+        ("Golf-ball size hail.", ("Golf-ball size", "Golf-ball", None, "size"), "1.75"),
+        ("Hail the size of baseballs.", ("size of baseballs", "baseballs", None, None), "2.75"),
+        ("Hail was 1 3/4 inches wide.", ("1 3/4 inches", "1 3/4", None, "inches"), "1.75"),
+        ("Hail of quarter inch size.", ("quarter inch", "quarter", None, "inch"), "0.25"),
+        (
+            "Hail ran from two inches in diameter to as large as six inches.",
+            ("two inches in diameter to as large as six inches", "two", "six", "inches"),
+            "6",
+        ),
+        (
+            "Hail from golf ball size to 3.50 inches.",
+            ("golf ball size to 3.50 inches", "golf ball", "3.50", "inches"),
+            "3.50",
+        ),
+        # An unsupported lower end cannot raise the maximum.
+        ("Dime to quarter size hail.", ("Dime to quarter size", "Dime", "quarter", None), "1.00"),
+    ],
+)
+def test_normalizes_supported_hail(text, item, value):
+    result = hail(text, item)
+    assert (result.status, result.value) == ("known", Decimal(value))
+
+
+@pytest.mark.parametrize(
+    ("text", "item"),
+    [
+        ("Hail from golf ball to DVD-size.", ("golf ball to DVD-size", "golf ball", "DVD", None)),
+        ("Ping pong ball size hail.", ("Ping pong ball size", "Ping pong ball", None, None)),
+        ("Hail was 30 mm wide.", ("30 mm", "30", None, "mm")),
+    ],
+)
+def test_invents_no_hail_conversion(text, item):
+    result = hail(text, item)
+    assert (result.status, result.value, result.quote) == ("unsupported_normalization", None, None)
+    assert item[0] in result.notes[0]
+
+
+def test_unsupported_hail_hides_a_smaller_known_maximum():
+    text = "Quarter size hail. Later, tennis ball size hail."
+    result = hail(
+        text,
+        ("Quarter size hail", "Quarter", None, None),
+        ("tennis ball size hail", "tennis ball", None, None),
+    )
+    assert (result.status, result.value) == ("unsupported_normalization", None)
+    assert result.candidates[0].value == 1
+
+
+def test_an_explicit_largest_size_settles_unsupported_hail():
+    text = "Marble size hail fell. The largest stone was about the size of a quarter."
+    result = hail(
+        text,
+        ("Marble size hail", "Marble", None, None),
+        ("The largest stone was about the size of a quarter", "quarter", None, None),
+    )
+    assert (result.status, result.value) == ("known", 1)
+
+
+@pytest.mark.parametrize(
+    ("text", "item", "problem"),
+    [
+        ("Visibility was a quarter mile.", ("a quarter mile", "quarter", None, None), "hail"),
+        ("Hail piled an inch thick.", ("an inch thick", "an", None, "inch"), "depth"),
+        ("Golf ball to DVD-size hail.", ("Golf ball", "Golf ball", None, None), "range continues"),
+        ("Hail was 0 inches.", ("0 inches", "0", None, "inches"), "positive"),
+        ("Hail was 2 wide.", ("2 wide", "2", None, None), "raw_unit is missing"),
+    ],
+)
+def test_rejects_measurements_that_are_not_hail_sizes(text, item, problem):
+    result = hail(text, item)
+    assert result.status == "failed"
+    assert problem in result.repairs[0]
+
+
+def test_vague_hail_wording_is_not_a_size():
+    text = "Giant hail fell. One stone measured 5.5 inches."
+    result = hail(text, ("Giant hail", "Giant", None, None), ("5.5 inches", "5.5", None, "inches"))
+    assert (result.status, result.value) == ("known", Decimal("5.5"))
+
+
+def test_unlisted_hail_wording_is_not_reported_as_absent():
+    assert hail("Half dollar size hail fell.").status == "ambiguous"
+    assert hail("Hail up to the size of ping pongs fell.").status == "ambiguous"
+    assert hail("Snow was 3 inches deep.").status == "not_stated"
+
+
+# --- Casualties
+
+
+@pytest.mark.parametrize(
+    ("text", "deaths", "injuries"),
+    [
+        ("No injuries were reported.", None, 0),
+        ("No fatalities were reported.", 0, None),
+        ("No damages, injuries, or fatalities were received.", 0, 0),
+        ("No one was injured.", None, 0),
+    ],
+)
+def test_zero_needs_a_denial_of_that_field(text, deaths, injuries):
+    for field, expected in (("deaths", deaths), ("injuries", injuries)):
+        result = count(text, field, (text, "No"))
+        assert result.status == ("failed" if expected is None else "known")
+        assert (result.value, type(result.value)) == (expected, type(expected))
+
+
+@pytest.mark.parametrize("field", ["deaths", "injuries"])
+def test_silence_is_not_zero(field):
+    result = count("A barn was damaged.", field)
+    assert (result.status, result.value) == ("not_stated", None)
+
+
+def test_a_mentioned_casualty_is_not_reported_as_absent():
+    result = count("Two people were injured.", "injuries")
+    assert result.status == "ambiguous"
+    assert "injured" in result.repairs[0]
+
+
+def test_ties_each_count_to_its_own_field():
+    text = "It caused 2 fatalities and one injury."
+    assert count(text, "deaths", (text, "2")).value == 2
+    assert count(text, "injuries", (text, "one")).value == 1
+    assert count(text, "deaths", (text, "one")).status == "failed"
+    assert count(text, "injuries", (text, "2")).status == "failed"
+    mixed = "There were no fatalities, but seven people were injured."
+    assert count(mixed, "injuries", (mixed, "no")).status == "failed"
+    assert count(mixed, "injuries", (mixed, "seven people")).value == 7
+
+
+@pytest.mark.parametrize(
+    ("text", "field", "raw"),
+    [
+        ("Two damaged homes.", "injuries", "Two"),
+        ("Two homes fell on and injured residents.", "injuries", "Two"),
+        ("No one was injured.", "injuries", "one"),
+        ("Three were injured.", "injuries", "four"),
+    ],
+)
+def test_rejects_counts_of_something_else(text, field, raw):
+    assert count(text, field, (text, raw)).status == "failed"
+
+
+@pytest.mark.parametrize(
+    ("text", "field", "raw"),
+    [
+        ("Several people were injured.", "injuries", "Several"),
+        ("The guide died.", "deaths", "The guide"),
+        ("None of the injuries were life-threatening.", "injuries", "None"),
+        ("No serious injuries were reported.", "injuries", "No"),
+    ],
+)
+def test_inexact_casualties_stay_ambiguous(text, field, raw):
+    result = count(text, field, (text, raw))
+    assert (result.status, result.value) == ("ambiguous", None)
+    assert result.candidates[0].quote == text
+
+
+def test_counts_one_described_person():
+    result = count("A young man drowned.", "deaths", ("A young man drowned", "A"))
+    assert (result.status, result.value) == ("known", 1)
+
+
+def test_uses_a_stated_total_and_never_adds_components():
+    parts = "One person died at a farm. Two people died in town."
+    items = [("One person died", "One"), ("Two people died", "Two")]
+    result = count(parts, "deaths", *items)
+    assert (result.status, result.value) == ("ambiguous", None)
+    total = parts + " There were a total of 3 fatalities."
+    assert count(total, "deaths", *items, ("a total of 3 fatalities", "3")).value == 3
+
+
+def test_equal_counts_in_one_sentence_may_be_separate_people():
+    text = "Heat caused the death of one person in East and one person in West."
+    items = [("death of one person in East", "one"), (text, "one")]
+    assert count(text, "deaths", *items).status == "ambiguous"
+    repeated = "Two people died. Officials confirmed the two deaths."
+    result = count(repeated, "deaths", ("Two people died", "Two"), ("the two deaths", "two"))
+    assert (result.value, result.review) == (2, True)
+
+
+# --- Property damage
+
+
+@pytest.mark.parametrize(
+    ("text", "item", "value"),
+    [
+        ("Damage was $29,813.00.", ("$29,813.00", "$29,813.00", None), "29813.00"),
+        ("Damage was $2.65 million.", ("$2.65 million", "2.65", "million"), "2650000.00"),
+        ("Damage was $ 5.1M.", ("$ 5.1M", "5.1M", None), "5100000.0"),
+        ("Damage was $500 thousand.", ("$500 thousand", "$500 thousand", "thousand"), "500000"),
+        ("Damage was two million dollars.", ("two million dollars", "two", "million"), "2000000"),
+        ("Damage was USD 250.", ("USD 250", "250", "USD"), "250"),
+        ("Damage was 250 USD.", ("250 USD", "250", "USD"), "250"),
+        ("There was $0 in damage.", ("$0 in damage", "$0", None), "0"),
+    ],
+)
+def test_parses_stated_damage(text, item, value):
+    result = money(text, (*item, "property_damage"))
+    assert (result.status, result.value) == ("known", Decimal(value))
+
+
+@pytest.mark.parametrize(
+    ("text", "item", "problem"),
+    [
+        ("Damage was $2 million.", ("$2 million", "2", None), "magnitude"),
+        ("Damage was $2 million.", ("$2 million", "2", "billion"), "does not state"),
+        ("Fighting the fire cost $2 million.", ("$2 million", "2", "million"), "describe damage"),
+        ("It damaged 12 homes.", ("damaged 12 homes", "homes", None), "does not state"),
+    ],
+)
+def test_rejects_unsupported_damage(text, item, problem):
+    result = money(text, (*item, "property_damage"))
+    assert result.status == "failed"
+    assert problem in result.repairs[0]
+
+
+def test_flags_damage_without_currency_or_a_single_total():
+    text = "Damage may exceed 5 million."
+    assert money(text, ("5 million", "5", "million", "property_damage")).status == "ambiguous"
+    parts = "Road damage was $1 million. Bridge damage was $2 million."
+    items = [(f"${n} million", str(n), "million", "property_damage") for n in (1, 2)]
+    assert money(parts, *items).status == "ambiguous"
+
+
+def test_requests_an_unlisted_smaller_damage_amount():
+    text = "Road damage was $2 million. Bridge damage was $1 million."
+    result = money(text, ("$2 million", "2", "million", "property_damage"))
+    assert result.status == "ambiguous"
+    assert "$1 million" in result.repairs[0]
+
+
+def test_excludes_costs_that_are_not_damage():
+    text = "Debris removal cost $3 million. Replacing the bridge cost $2 million."
+    result = money(
+        text,
+        ("$3 million", "3", "million", "other"),
+        ("$2 million", "2", "million", "property_damage"),
+    )
+    assert (result.value, result.review) == (2_000_000, True)
+
+
+def test_no_damage_is_not_zero_dollars():
+    assert money("No damage was reported.").status == "not_stated"
+
+
+# --- Rating
+
+
+@pytest.mark.parametrize("raw", ["EF-2", "EF 2", "EF2", "ef2"])
+def test_canonicalizes_a_rating(raw):
+    for value in (raw, "2"):
+        result = rating(f"An {raw} tornado.", (f"An {raw} tornado", value))
+        assert (result.status, result.value) == ("known", "EF2")
+
+
+def test_only_wording_about_the_tornado_settles_several_ratings():
+    text = "An EF-3 tornado formed. It produced EF-1 damage in town."
+    items = [("EF-1 damage", "EF-1"), ("An EF-3 tornado", "EF-3")]
+    assert rating(text, *items).value == "EF3"
+    damage = [("EF-1 damage", "EF-1"), ("EF-3 damage", "EF-3")]
+    assert rating("EF-1 damage, then EF-3 damage.", *damage).status == "ambiguous"
+    two = "An EF-1 tornado formed. An EF-2 tornado followed."
+    assert rating(two, ("EF-1", "EF-1"), ("EF-2", "EF-2")).status == "ambiguous"
+
+
+def test_never_infers_a_rating():
+    assert rating("A tornado with 120 mph winds.").status == "not_stated"
+    assert rating("A tornado rated EF-U.", ("rated EF-U", "EF-U")).status == "ambiguous"
+    assert rating("An F2 tornado.", ("An F2 tornado", "F2")).status == "failed"
+    assert rating("An EF-2 tornado.").status == "ambiguous"
+
+
+# --- Classifications and summary
+
+
+def test_flags_an_event_without_direct_wording():
+    text = "A tornado hit. Trees fell."
+    assert not normalize_event(text, "Tornado", "A tornado hit").review
+    assert normalize_event(text, "Thunderstorm Wind", "Trees fell").review
+    assert normalize_event(text, "Tornado", None).status == "failed"
+    assert normalize_event(text, None, None).status == "ambiguous"
+
+
+def test_deduplicates_damage_and_keeps_valid_evidence():
+    text = "Two barns fell. A barn burned. Oaks fell."
+    result, assets = normalize_damaged(
+        text,
+        [
+            AssetCandidate(quote="Two barns fell", category="farm buildings"),
+            AssetCandidate(quote="A barn burned", category="farm buildings"),
+            AssetCandidate(quote="Oaks fell", category="trees"),
+            AssetCandidate(quote="A house fell", category="homes"),
+        ],
+        None,
+    )
+    assert [(a.category, a.quote) for a in assets] == [
+        ("farm buildings", "Two barns fell"),
+        ("trees", "Oaks fell"),
+    ]
+    assert (result.status, result.review) == ("partial", True)
+
+
+def test_separates_no_damage_from_unknown_damage():
+    text = "No damage to homes was reported."
+    assert normalize_damaged(text, [], text)[0].status == "explicit_none"
+    assert normalize_damaged(text, [], None)[0].status == "not_stated"
+    denied = AssetCandidate(quote="No damage to homes", category="homes")
+    assert normalize_damaged(text, [denied], None)[0].status == "failed"
+
+
+@pytest.mark.parametrize("text", ["The barn was undamaged.", "The barn was not damaged."])
+def test_rejects_asset_evidence_that_explicitly_denies_damage(text):
+    denied = AssetCandidate(quote=text, category="farm buildings")
+    result, assets = normalize_damaged(text, [denied], None)
+    assert (result.status, assets) == ("failed", [])
+
+
+def test_keeps_positive_asset_evidence_next_to_an_unrelated_denial():
+    text = "No injuries were reported, but hail damaged the barn."
+    asset = AssetCandidate(quote=text, category="farm buildings")
+    result, assets = normalize_damaged(text, [asset], None)
+    assert (result.status, assets) == ("known", [asset])
+
+
+def test_checks_summary_figures_and_falls_back_to_the_source():
+    text = "Gusts reached 48 knots in town. Trees fell."
+    assert normalize_summary(text, "Gusts of 48 knots felled trees.").status == "known"
+    converted = normalize_summary(text, "Gusts of 55.2 mph felled trees.")
+    assert (converted.status, converted.value) == ("failed", "Gusts reached 48 knots in town.")
+    assert "55.2" in converted.repairs[0]
