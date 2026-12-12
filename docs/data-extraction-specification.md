@@ -41,9 +41,9 @@ Each report has one checkpoint file in `data/generated/extractions/`. Its name a
 
 | Field | Deterministic policy |
 | --- | --- |
-| `hail_size_in` | Parse explicit inch values, fractions and ranges. The only comparison mappings are quarter = `1.00`, golf ball = `1.75`, and baseball = `2.75` inches. Normalize aliases without adding mapping entries. An unsupported comparison remains textual unless that narrative gives a supported dimension or resolves the descriptor. Select the maximum supported value with its quote. If an unsupported candidate may exceed it, the proposed policy exports a null maximum and retains the exact residual language and known smaller candidates internally. |
+| `hail_size_in` | Parse explicit inch values, fractions and ranges. The only comparison mappings are quarter = `1.00`, golf ball = `1.75`, and baseball = `2.75` inches. Normalize aliases without adding mapping entries. An unsupported comparison remains textual unless that narrative gives a supported dimension or resolves the descriptor. Select the maximum supported value with its quote. If an unsupported size is also stated, export the largest convertible size for review. Export null if the text itself shows larger hail than that size ([D-17](decision.md)). Keep the exact residual language and every candidate internally. |
 | `wind_speed_mph` | Normalize mph variants and convert knot aliases using `mph = knots × 1.15` exactly. Use the upper endpoint of a supported range and compare eligible measurements after conversion. Distinguish actual observations from forecasts, thresholds, and unrelated quantities. Preserve estimated, measured, reported, or lower-bound wording. Do not derive wind speed from a rating. |
-| `deaths`, `injuries` | Parse explicit counts or unambiguous number words. Zero requires evidence specific to the field. An unquantified description such as `several` has a null exact count. Preserve known qualitative context internally. |
+| `deaths`, `injuries` | Parse explicit counts or unambiguous number words. Zero requires evidence specific to the field. One clearly described death, such as `the guide died`, counts as 1. Flag counts newly supported by this rule for review ([D-14](decision.md)). An unquantified description such as `several` has a null exact count. Preserve known qualitative context internally. |
 | `property_damage_usd` | Parse explicit monetary damage amounts, including source-supported magnitude words and separators. Prefer a stated total. Do not sum overlapping or repeated amounts or infer money from damage severity, asset counts, or insurance concepts. Ambiguous totals stay flagged. |
 | `tornado_rating` | Canonicalize forms such as `EF-2` or `EF 2` to `EF2` when supported by the report. Do not derive a rating from damage or wind. Flag unresolved multi-rating cases. |
 | `event_type` | Choose the closest supported primary reported event. Preserve relevant facts about additional events as residual spans. Flag ambiguities where appropriate. |
@@ -59,7 +59,7 @@ Each report has one checkpoint file in `data/generated/extractions/`. Its name a
 | `not_stated` | No candidate, and no contrary wording found. A missing event type is `ambiguous` instead. | Null, or `[]` |
 | `explicit_none` | `damaged` only. The narrative denies damage. | `[]` |
 | `ambiguous` | The wording gives no single supported value, or states one that the model did not list | Null |
-| `unsupported_normalization` | The maximum may be a size or unit without an authorized conversion | Null |
+| `unsupported_normalization` | No size is convertible, or the text shows that an unconvertible one is larger. For wind, any unresolved unit. | Null |
 | `partial` | Some damage pairs or optional residual excerpts were rejected. | The valid damage pairs. Residual text stays internal. |
 | `failed` | Evidence was still invalid after the last attempt | Null. `summary` uses a verbatim source sentence if one fits. |
 
@@ -71,7 +71,7 @@ Use exact normalization precision and apply an explicit policy only at display. 
 
 ### Local extraction pilot
 
-The issue #3 pilot ran on CPU with local Ollama `qwen2.5:7b` (digest prefix `845dbda0ea48`) and cloud inference disabled. Run the extraction command with the selected IDs to reproduce it.
+The issue #3 pilot ran on CPU with local Ollama `qwen2.5:7b` (digest prefix `845dbda0ea48`) and cloud inference disabled. It preceded the follow-up changes to D-14 and D-17. Run the extraction command with the selected IDs to evaluate the current rules.
 
 | Report | Status | Attempts | Processing seconds |
 | --- | --- | ---: | ---: |
