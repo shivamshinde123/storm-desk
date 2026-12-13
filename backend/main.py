@@ -26,8 +26,9 @@ from backend.schemas.api import (
     Problem,
     Question,
     ReportDetail,
+    ReportRow,
 )
-from backend.workflow.ask import EvidenceError, ask
+from backend.workflow.ask import PLOTTABLE, EvidenceError, ask
 from backend.workflow.planner import PlanError
 
 log = logging.getLogger(__name__)
@@ -133,8 +134,7 @@ def health(response: Response) -> Health:
 @app.get("/dataset")
 def dataset(data: Data) -> Dataset:
     count, first, last, located = data.connection.execute(
-        "SELECT count(*), min(date), max(date), count(*) FILTER"
-        " (lat BETWEEN -90 AND 90 AND lon BETWEEN -180 AND 180) FROM storm_reports"
+        f"SELECT count(*), min(date), max(date), count(*) FILTER ({PLOTTABLE}) FROM storm_reports"
     ).fetchone()
     statuses = data.connection.execute(
         "SELECT coalesce(extraction_status, 'unknown') AS status, count(*)"
@@ -159,6 +159,32 @@ SCALARS = (
     "wind_speed_mph",
     "tornado_rating",
 )
+MEASUREMENTS = ("property_damage_usd", "hail_size_in", "wind_speed_mph")
+
+
+@app.get("/reports")
+def reports(data: Data) -> list[ReportRow]:
+    """Return every report for the table. 300 short rows need no pages or filters."""
+    place = ("id", "state", "county", "date")
+    rows = data.connection.execute(
+        f"SELECT {', '.join((*place, *SCALARS))}, field_status,"
+        f" CASE WHEN {PLOTTABLE} THEN lat END AS lat, CASE WHEN {PLOTTABLE} THEN lon END AS lon"
+        " FROM storm_reports ORDER BY id"
+    )
+    names = [column[0] for column in rows.description]
+    table = []
+    for row in rows.fetchall():
+        fields = dict(zip(names, row, strict=True))
+        status = json.loads(fields.pop("field_status") or "{}")
+        for name in MEASUREMENTS:
+            fields[name] = None if fields[name] is None else float(fields[name])
+        unsettled = [
+            name
+            for name in SCALARS
+            if fields[name] is None and status.get(name, "not_stated") != "not_stated"
+        ]
+        table.append(ReportRow(**fields, unsettled=unsettled))
+    return table
 
 
 @app.get("/reports/{report_id}", responses={404: {"model": Failure}})
@@ -169,7 +195,7 @@ def report(report_id: str, data: Data) -> ReportDetail:
         raise HTTPException(404, "No supplied report has this ID.")
     fields = dict(zip((column[0] for column in result.description), row, strict=True))
     quotes = json.loads(fields["field_evidence"])
-    for name in ("property_damage_usd", "hail_size_in", "wind_speed_mph"):
+    for name in MEASUREMENTS:
         fields[name] = None if fields[name] is None else float(fields[name])
     source = ("id", "state", "county", "date", "time", "lat", "lon", "original_text")
     return ReportDetail(
