@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { blocks, highlight, label, show, spent } from "./text.ts";
+import { blocks, highlight, label, show } from "./text.ts";
 
 const marked = (text: string, quotes: string[]) =>
   highlight(text, quotes).map((part) => (part.quoted ? `[${part.text}]` : part.text)).join("");
@@ -31,12 +31,4 @@ test("shows values with units, and dates without a time zone shift", () => {
   assert.equal(show("date", "2025-03-01"), "Mar 1, 2025");
   assert.equal(label("wind_speed_mph"), "Wind");
   assert.equal(label("county"), "County");
-});
-
-test("tells what a question cost, and what is not known about it", () => {
-  assert.equal(spent(null), "");
-  assert.equal(spent({ usd: 0, complete: true }), "");
-  assert.equal(spent({ usd: 0.0003028, complete: true }), "Paid credits used: $0.0003.");
-  assert.match(spent({ usd: 0.00002, complete: false }), /at least \$0\.00002\. .*full cost/);
-  assert.match(spent({ usd: 0, complete: false }), /may have been used/);
 });

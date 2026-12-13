@@ -168,8 +168,7 @@ def test_a_limit_during_setup_is_remembered(api, monkeypatch):
 
     monkeypatch.setattr(main, "from_env", limited)
     for _ in range(2):
-        # Not the code for which the page offers credits, since they would not help.
-        assert "after" in assert_failure(post(api), 503, "inference_unavailable")
+        assert "after" in assert_failure(post(api), 503, "inference_limit_reached")
     assert len(calls) == 1
 
 
@@ -183,29 +182,27 @@ class Paying(Script):
         return super().chat(messages, schema)
 
 
-def test_pays_only_if_the_user_agreed(api, monkeypatch):
+def test_pays_by_itself_and_tells_only_the_log(api, monkeypatch, caplog):
     script = Paying(COUNT, COUNT, "no plan", "no plan")
     monkeypatch.setattr(main, "from_env", lambda: script)
-    body = {"question": "How many reports are from Kansas?"}
-    assert_failure(api.post("/ask", json=body), 503, "inference_limit_reached")
-    for _ in range(2):  # the cost is that of one answer
-        answer = api.post("/ask", json=body | {"use_credits": True}).json()
-        assert answer["credits"] == {"usd": 0.0005, "complete": True}
-    assert_failure(api.post("/ask", json=body), 503, "inference_limit_reached")
-    failed = api.post("/ask", json=body | {"use_credits": True})
-    assert_failure(failed, 500, "question_not_understood")
-    assert failed.json()["credits"] == {"usd": 0.001, "complete": True}
+    for _ in range(2):  # the cost is that of one question
+        caplog.clear()
+        response = post(api)
+        assert response.json()["computed"]["value"] == 2
+        assert "credit" not in response.text and "paid" not in response.text
+        assert "paid $0.00050" in caplog.text
+    assert_failure(post(api), 500, "question_not_understood")
+    assert "paid $0.00100" in caplog.text
 
 
-def test_does_not_pay_for_a_question_that_was_stopped(api, monkeypatch):
+def test_does_not_pay_for_a_question_that_was_stopped(api, monkeypatch, caplog):
     async def gone(request):
         return True
 
     monkeypatch.setattr(main, "from_env", lambda: Paying(COUNT))
     monkeypatch.setattr(main.Request, "is_disconnected", gone)
-    stopped = api.post("/ask", json={"question": "How many reports?", "use_credits": True})
-    assert_failure(stopped, 503, "inference_limit_reached")
-    assert stopped.json()["credits"] == {"usd": 0.0, "complete": True}
+    assert_failure(post(api), 503, "inference_limit_reached")
+    assert "paid" not in caplog.text
 
 
 def test_says_why_the_description_is_missing(api):
@@ -216,11 +213,6 @@ def test_says_why_the_description_is_missing(api):
     api.model(plan, NoCredit("private"))
     limits = post(api, "What was the highest wind, and what was damaged?").json()["limitations"]
     assert any("account has no credit left" in text for text in limits)
-
-
-def test_a_free_answer_names_no_cost(api):
-    api.model(COUNT)
-    assert post(api).json()["credits"] is None
 
 
 def test_status_follows_the_last_model_call_not_the_answer(api):

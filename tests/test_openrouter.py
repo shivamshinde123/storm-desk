@@ -11,7 +11,7 @@ import pytest
 
 from backend.llm import openrouter
 from backend.llm.ollama import LimitReached, NoCredit, ProviderError
-from backend.llm.openrouter import MAX_PRICE, OpenRouterProvider
+from backend.llm.openrouter import MAX_PRICE, PAID_MODEL, OpenRouterProvider
 from backend.llm.provider import from_env
 
 MODEL = "maker/model:free"
@@ -191,7 +191,7 @@ def test_a_lasting_short_limit_is_a_limit_too(server, headers, wait):
     assert provider.chat([], {}) == "{}"  # tried again at once
 
 
-def test_pays_only_at_the_free_limit_and_with_consent(server):
+def test_pays_claude_haiku_only_at_the_free_limit(server):
     provider = connect(server)
     paid = copy(provider)
     paid.may_pay = lambda: True
@@ -201,8 +201,9 @@ def test_pays_only_at_the_free_limit_and_with_consent(server):
     done = DONE | {"usage": {"cost": 0.0004}}
     server.replies = [(429, reset, {}), (200, {}, done), (200, {}, done)]
     paid.chat([], {})
-    assert server.body["model"] == MODEL.removesuffix(":free")
-    assert server.body["provider"] == {"require_parameters": True, "max_price": MAX_PRICE}
+    assert server.body["model"] == PAID_MODEL == "anthropic/claude-haiku-5.5"
+    assert server.body["provider"] == {"require_parameters": True, "max_price": MAX_PRICE["haiku"]}
+    assert not {"temperature", "seed"} & server.body.keys()
     assert server.body["plugins"] == [{"id": "web", "enabled": False}]
     paid.chat([], {})  # the free model is not asked again
     assert paid.spent == pytest.approx(0.0008)
@@ -265,6 +266,42 @@ def test_stops_paying_when_the_user_stops(server):
     with pytest.raises(ProviderError, match="stopped"):
         provider.chat([], {})
     assert len(server.keys) == 3 and provider.settled
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "anthropic/claude-opus-5.5", "anthropic/claude-fable-5.2", "maker/model",
+        "anthropic/claude-haiku-5.5:online", "~anthropic/claude-haiku-latest",
+    ],
+)  # fmt: skip
+def test_refuses_any_other_paid_model(server, name):
+    with pytest.raises(ProviderError, match="Claude Haiku or Sonnet"):
+        OpenRouterProvider(MODEL, "secret", 5, server.url, paid_model=name)
+
+
+def test_the_configuration_can_choose_sonnet_or_never_pay(server, monkeypatch):
+    monkeypatch.setattr(openrouter.OpenRouterProvider.__init__, "__defaults__", (
+        server.url, "", PAID_MODEL,
+    ))  # fmt: skip
+    monkeypatch.setenv("APP_MODEL", MODEL)
+    monkeypatch.setenv("EMBED_MODEL", "maker/embed:free")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "secret")
+    monkeypatch.setenv("PAID_MODEL", "anthropic/claude-sonnet-5.5")
+    limit = (429, {"Retry-After": "3600"}, {})
+    provider = OpenRouterProvider.from_env()
+    provider.may_pay = lambda: True
+    server.replies = [limit, (200, {}, DONE)]
+    provider.chat([], {})
+    assert server.body["model"] == "anthropic/claude-sonnet-5.5"
+    assert server.body["provider"]["max_price"] == MAX_PRICE["sonnet"]
+    monkeypatch.setenv("PAID_MODEL", "none")
+    provider = OpenRouterProvider.from_env()
+    provider.may_pay = lambda: True
+    server.replies = [limit]
+    for send in (lambda: provider.chat([], {}), lambda: provider.embed(["a"])):
+        with pytest.raises(LimitReached):
+            send()
 
 
 def test_a_paid_search_caps_the_fees(server):
@@ -352,6 +389,7 @@ def test_chooses_the_configured_provider(monkeypatch, settings, message):
 def test_never_shows_a_malformed_key(monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "openrouter")
     monkeypatch.setenv("APP_MODEL", MODEL)
+    monkeypatch.setenv("EMBED_MODEL", "maker/embed:free")
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-secret\nrest")
     with pytest.raises(ProviderError) as caught:
         from_env()

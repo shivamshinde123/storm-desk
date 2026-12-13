@@ -16,7 +16,7 @@ Use JSON over synchronous HTTP. Resource paths are unversioned for the local ass
 
 ## `POST /ask`
 
-Request body contains `question`, a string of 1 to 1,000 characters after trimming, and optionally `history`. The request is for one question. `use_credits` is optional too, see [paid credits](#paid-credits). Other fields, invalid JSON, and blank or longer questions return 422 before a model is used. A question needs at most four model calls and one embedding call, and a follow-up at most two more model calls, and each has the provider timeout from the [configuration](environment-config-reference.md). There is no shorter total limit, so a client should show progress. ID sets and evidence are complete and not paginated, for up to 300 reports.
+Request body contains `question`, a string of 1 to 1,000 characters after trimming, and optionally `history`. The request is for one question. Other fields, invalid JSON, and blank or longer questions return 422 before a model is used. A question needs at most four model calls and one embedding call, and a follow-up at most two more model calls, and each has the provider timeout from the [configuration](environment-config-reference.md). There is no shorter total limit, so a client should show progress. ID sets and evidence are complete and not paginated, for up to 300 reports.
 
 ```json
 {
@@ -53,13 +53,12 @@ For a follow-up, `history` holds up to five earlier turns, oldest first. Each ha
 | `map_points` | Objects with `report_id`, `lat`, and `lon` for the subset of matching IDs with a valid coordinate pair from the same prepared data. |
 | `limitations` | Array of plain-language scope, coverage, unsupported capability, or uncertainty explanations. |
 | `trace_id` | Diagnostic request identifier. |
-| `credits` | `usd` is the sum of the costs that OpenRouter reported for this answer, 0 if free requests were enough. `complete` is `false` if it did not report the cost of every paid request. `null` without `use_credits`. |
 
 An evidence reference contains `report_id`, `field_or_claim`, `quote`, and `evidence_kind` (`narrative` or `metadata`). Narrative evidence has a nonempty exact quote. Metadata evidence identifies the metadata field or claim and may have a null quote. Offsets are not sent, since the viewer can find an exact quote in the narrative. A displayed value is backed by relevant complete contributors and evidence, or an explicit valid empty result. When no supporting fact is returned, sources may be empty.
 
-### Paid credits
+### Paid model
 
-`use_credits` is `false` by default. With `true`, a request that meets the free limit of OpenRouter is sent again to the paid version of the same model. Free requests still come first. Send `true` only after the user agreed, as the page does after `inference_limit_reached`. Each paid request sets a maximum price of $0.20 per million input tokens and $0.60 per million output tokens, and allows no fixed fee. A paid request is repeated only if it was refused with 429, since another failure can cost something. Errors return `credits` too. If the client closes the connection, no further paid request is sent, but one that is running can still cost something. With Ollama the field has no effect.
+When the free limit of OpenRouter is reached, the request goes to `PAID_MODEL`, by default `anthropic/claude-haiku-5.5`. The caller is not asked and the response does not mention it. The server log holds the cost that OpenRouter reported. Free requests still come first. Each paid request sets a maximum price, $0.20 per million input tokens and $0.60 per million output tokens for Haiku, and allows no fixed fee. It is repeated only if it was refused with 429, since another failure can cost something. If the client closes the connection, no further paid request is sent, but one that is running can still cost something. This does not apply to Ollama.
 
 ### Computed result
 
@@ -115,8 +114,7 @@ Illustrative contract example using the wind value and quote documented for SD-0
   "match_scope": "exact",
   "map_points": [{"report_id": "SD-0001", "lat": 37.0264, "lon": -89.7649}],
   "limitations": [],
-  "trace_id": "example-ask-001",
-  "credits": null
+  "trace_id": "example-ask-001"
 }
 ```
 
@@ -145,7 +143,7 @@ Example `/health` data response when report access is ready and inference is una
 | 200 | A completed answerability response, report/dataset resource, or health data ready result. Zero matches and genuine abstention are completed outcomes. |
 | 404 | Unknown report ID with data ready. |
 | 422 | Invalid request body or field value. |
-| 503 | `data_not_ready`: prepared data is missing or stale. `inference_unavailable`: the model cannot be reached or refused the request. `inference_limit_reached`: the provider still refuses requests after the retries because of a rate limit. The message says when to try again, in the local time of the server, or `in a few minutes` if the provider names no time. If this happens while the provider is set up, the code is `inference_unavailable`, since paid credits do not help then. `no_credit`: with `use_credits`, the OpenRouter account has no credit left. |
+| 503 | `data_not_ready`: prepared data is missing or stale. `inference_unavailable`: the model cannot be reached or refused the request. `inference_limit_reached`: the provider still refuses requests after the retries because of a rate limit. The message says when to try again, in the local time of the server, or `in a few minutes` if the provider names no time. With a [paid model](#paid-model) this happens only if the limit is met while the provider is set up. `no_credit`: the free limit is reached and the OpenRouter account has no credit left. |
 | 500 | `question_not_understood`: no valid plan after one repair. `evidence_not_verified`: no quote passed the checks, also if the model then withdrew its quotes. `internal_error`: anything else. |
 
 404 uses the code `not_found`, 405 `method_not_allowed` and 422 `invalid_request`. Every error except the health response has the same envelope. Paths and provider replies go only to the server log, under the same trace ID. For example, an unavailable planner returns:

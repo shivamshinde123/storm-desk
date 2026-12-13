@@ -24,20 +24,23 @@ commands below read it with `uv run --env-file .env`.
 | --- | --- | --- |
 | Setup | An [API key](https://openrouter.ai/settings/keys) | `ollama pull qwen2.5:7b`, and Ollama running |
 | One report, on a 16 GB laptop | About 4 seconds | About a minute or more |
-| One question | 3 to 14 seconds | 15 to 130 seconds |
+| One question | 3 to 14 seconds, or 1 to 6 with Claude Haiku | 15 to 130 seconds |
 | Report text and questions | Sent to OpenRouter and the model's provider, which may keep them or train on them | Stay on this machine |
 | Limits | 20 requests a minute, and 50 a day, or 1,000 a day after buying $10 of credit once | None |
 
-Only OpenRouter models with an ID ending in `:free` can be set. Each request sets a maximum
-token price of zero and turns off web search, which costs extra if an account enables it by
-default. Do not use an account that enforces the web plugin with "Prevent overrides", since that
-setting wins over the request. The model must support structured outputs.
-If the daily limit is used up, the page says when to try again and asks whether to use
-your paid OpenRouter credits. Nothing is spent without a yes. After a yes, the paid version of the
-same model answers, but only while free requests are refused, and each answer shows what it cost.
-Test questions cost less than $0.001 each. `Turn off` or a reload ends it and stops a running question. Extraction and the command
-line never use credits. Free
-models need the free-model training option in your [privacy settings](https://openrouter.ai/settings/privacy).
+`APP_MODEL` must be a free OpenRouter model, with an ID ending in `:free` and support for structured
+outputs. Free models need the free-model training option in your
+[privacy settings](https://openrouter.ai/settings/privacy). Free requests set a maximum price of zero.
+
+**When the free limit is reached, questions switch to paid Claude Haiku 5.5 by themselves.** This
+spends the credit of your OpenRouter account, and the page does not show it. A test question cost
+about $0.0005, and the server log shows the cost of each one. Set `PAID_MODEL=none` in `.env` to
+never pay, or name another Claude Haiku or Sonnet model. Other models are refused. You can also set
+a spending limit for the key at OpenRouter. Extracting reports never uses credits.
+
+Web search is turned off for every request, which costs extra if an account enables it by default.
+Do not use an account that enforces the web plugin with "Prevent overrides", since that setting wins
+over the request.
 Models that Ollama runs in the cloud are refused.
 
 ## Run locally
