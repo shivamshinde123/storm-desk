@@ -2,22 +2,50 @@
 
 Status: implemented in `frontend/src/`. Source: [Project specification, §11.2](PROJECT_SPEC.md#112-single-page-dashboard). Target user: an underwriter exploring the supplied reports. The [API result contract](api-specification.md#post-ask) defines matching IDs, evidence, map points, and answer states.
 
+## Visual design
+
+The look follows the [reference that the project owner chose](https://styles.refero.design/style/e9fff87a-63ce-4c19-840f-98233db62f58): warm, flat and quiet, like paper. The name, mark and layout are Storm Desk's own. The values are at the top of `frontend/src/styles.css`.
+
+| Part | Rule |
+| --- | --- |
+| Surfaces | Cream canvas `#faf8f5`, white cards and fields, `#e8e6e1` for soft fills, 1 pixel borders `#d1d1cd`. One faint shadow, on the question box, the loading card and the map buttons. |
+| Text | Inter, installed with the page. 12, 14 and 16 pixels in weights 400 and 500. Only the name on the start page is larger. |
+| Teal `#016a71` | Only for evidence that the answer uses, the selection, the focus and hover on evidence. Before the first answer, pins are gray. |
+| Shapes | Round buttons and report IDs, 16 pixel corners for cards, 12 for smaller ones. |
+
+The reference uses `#92918b` for hint text and `#d1d1cd` around fields. Both are too weak to read or see easily, so hints are `#72706b` (4.6:1 or more) and the question box has a `#92918b` border (3:1). Errors have an icon and a dark border instead of a new color.
+
 ## Desktop layout
+
+Before the first question, the question box is the center of the page:
 
 ```text
 +-----------------------------------------------------------------------+
-| Storm Desk                                    300 reports, date range |
-+----------------------------------------+------------------------------+
-| Questions           [New conversation] | Map      (o) used  ( ) match |
-| Suggested questions, or the turns:     | Countries and US states      |
-|   question, "Understood as"            |                              |
-|   result with units and scope          |                              |
-|   limits                               |                              |
-|   > sources                            |                              |
-| Your question                          |                              |
-| [                            ] [ Ask ] | 9 of 10 ... to plot          |
-+----------------------------------------+------------------------------+
-| Matching reports (10)                              (o) used ( ) match |
+|                             Storm Desk                                |
+|                     300 supplied reports, dates                       |
+|              [ Ask a question about the storm reports  (^)]           |
+|                > example questions                                    |
+| Map                                                                   |
+| [ all reports with coordinates                                      ] |
+| All supplied reports (300)                                            |
+| [ table                                                             ] |
++-----------------------------------------------------------------------+
+```
+
+Then the conversation and the map stand side by side:
+
+```text
++-----------------------------------------------------------------------+
+| Storm Desk                                300 supplied reports, dates |
+| Questions       [New conversation] | Map       (o) used  ( ) match    |
+|                    ( the question )| +------------------------------+ |
+| "Understood as"                    | | Countries and US states      | |
+| result with units and scope        | |                              | |
+| limits                             | |                              | |
+| (> 3 sources)                      | |                              | |
+| [ Ask a follow-up ...          (^)]| +------------------------------+ |
+|                                    | 9 of 10 ... to plot              |
+| Matching reports (10)                             (o) used  ( ) match |
 | ID  State  County  Date  Event  Wind  Hail  Damage  Injuries  Deaths  |
 | ...                                              Previous 1-25  Next  |
 +-----------------------------------------------------------------------+
@@ -57,7 +85,7 @@ flowchart TD
 
 | State | UI behavior | Proposed text |
 | --- | --- | --- |
-| Initial | Show the labeled question field, suggested questions and dataset coverage when ready. | `Ask a question about the supplied storm reports.` |
+| Initial | Show the labeled question field, suggested questions and dataset coverage when ready. | `Ask a question about the storm reports` |
 | Loading | Keep the question visible and announce that a question is being processed. | `Checking the supplied reports…` |
 | Answerable | Show scoped answer, sources, matching table and valid pins. Identify an exact result or a ranked hit list. | `Ranked matches. Other relevant reports may exist.` |
 | Partial | Show the supported portion and explain the missing portion with known/eligible coverage where available. | `2 of 4 matching reports state a damage amount.` |

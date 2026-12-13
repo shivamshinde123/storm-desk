@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { type Evidence, getReport, type Report } from "./api";
+import { Failure } from "./Failure";
 import { highlight, label, missing, show } from "./text";
 
 const VALUES = [
@@ -70,12 +71,7 @@ export function ReportViewer({ id, cited, onClose }: Props) {
         </button>
       </div>
       {error ? (
-        <div role="alert" className="error">
-          <p>{error}</p>
-          <button type="button" onClick={() => setAttempt(attempt + 1)}>
-            Try again
-          </button>
-        </div>
+        <Failure message={error} onRetry={() => setAttempt(attempt + 1)} />
       ) : report ? (
         <Detail report={report} cited={cited} />
       ) : (

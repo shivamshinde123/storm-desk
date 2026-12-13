@@ -92,7 +92,7 @@ function writeNames(map: L.Map, names: Name[], layer: L.LayerGroup) {
   const view = map.getBounds();
   for (const { text, at, degrees, state } of names) {
     if (state !== undefined && state !== zoom >= STATE_ZOOM) continue;
-    if (degrees * pixels < text.length * 6.5 || !view.contains(at)) continue;
+    if (degrees * pixels < text.length * 7 || !view.contains(at)) continue;
     const label = document.createElement("span");
     label.textContent = text;
     const icon = L.divIcon({ className: "place", html: label, iconSize: [0, 0] });
