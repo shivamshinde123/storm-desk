@@ -150,6 +150,30 @@ def test_says_when_a_used_up_limit_ends(api):
     assert "after 07:00 PM on December 13." in message
 
 
+def test_pays_only_if_the_user_agreed(api, monkeypatch):
+    class Paying(Script):
+        credits = False
+
+        def chat(self, messages, schema):
+            if not self.credits:
+                raise LimitReached("private", 0)
+            self.spent += 0.0005
+            return super().chat(messages, schema)
+
+    script = Paying(COUNT, COUNT)
+    monkeypatch.setattr(main, "from_env", lambda: script)
+    body = {"question": "How many reports are from Kansas?"}
+    assert_failure(api.post("/ask", json=body), 503, "inference_limit_reached")
+    for _ in range(2):  # the cost is that of one answer
+        assert api.post("/ask", json=body | {"use_credits": True}).json()["credits_usd"] == 0.0005
+    assert_failure(api.post("/ask", json=body), 503, "inference_limit_reached")
+
+
+def test_a_free_answer_names_no_cost(api):
+    api.model(COUNT)
+    assert post(api).json()["credits_usd"] is None
+
+
 def test_status_follows_the_last_model_call_not_the_answer(api):
     plan = PLAN | {
         "route": "hybrid", "operation": "maximum", "metric": "wind_speed_mph",

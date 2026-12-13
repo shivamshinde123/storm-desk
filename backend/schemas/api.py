@@ -26,6 +26,7 @@ class Turn(Contract):
 class Question(Contract):
     question: QuestionText
     history: Annotated[list[Turn], Field(max_length=MAX_TURNS)] = []  # oldest first
+    use_credits: bool = False  # pay if the free limit is reached; only the user may decide this
 
 
 class ReportDetail(StormRecord):

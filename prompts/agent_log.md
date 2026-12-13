@@ -121,3 +121,11 @@ Claude Code Opus 5.5 High implemented this issue directly in the project thread.
 > - Why do I see the error when I click on any question? It says the "model is not available" error basically.
 
 The error came from OpenRouter: the 1,000 free requests of the day were used up, mostly by earlier test runs.
+
+## GitHub issue #28 · Ask before using paid credits
+
+Claude Code Opus 5.5 High implemented this issue directly in the project thread.
+
+> If the free credits are completed then ask the question if projects should use the paid credits
+
+It was checked in Chrome with the real, used-up free limit: the page asked, `No` spent nothing, and three paid questions cost $0.0012 together.

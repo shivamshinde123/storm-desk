@@ -3,14 +3,15 @@
 import json
 import threading
 import time
+from copy import copy
 from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
 from backend.llm import openrouter
-from backend.llm.ollama import LimitReached, ProviderError
-from backend.llm.openrouter import OpenRouterProvider
+from backend.llm.ollama import LimitReached, NoCredit, ProviderError
+from backend.llm.openrouter import MAX_PRICE, OpenRouterProvider
 from backend.llm.provider import from_env
 
 MODEL = "maker/model:free"
@@ -178,6 +179,48 @@ def test_stops_sending_until_the_daily_limit_resets(server):
         provider.chat([], {})
     assert blocked.value.until == pytest.approx(int(reset) / 1000, abs=1)
     assert len(server.replies) == 1 and len(server.keys) == 2  # the listing and one attempt
+
+
+def test_pays_only_at_the_free_limit_and_with_consent(server):
+    provider = connect(server)
+    paid = copy(provider)
+    paid.credits = True
+    paid.chat([], {})
+    assert (server.body["model"], paid.spent) == (MODEL, 0.0)  # free requests come first
+    reset = {"X-RateLimit-Reset": str(int((time.time() + 3600) * 1000))}
+    done = DONE | {"usage": {"cost": 0.0004}}
+    server.replies = [(429, reset, {}), (200, {}, done), (200, {}, done)]
+    paid.chat([], {})
+    assert server.body["model"] == MODEL.removesuffix(":free")
+    assert server.body["provider"] == {"require_parameters": True, "max_price": MAX_PRICE}
+    assert server.body["plugins"] == [{"id": "web", "enabled": False}]
+    paid.chat([], {})  # the free model is not asked again
+    assert paid.spent == pytest.approx(0.0008)
+    with pytest.raises(LimitReached):  # the other questions still may not pay
+        provider.chat([], {})
+    assert (len(server.keys), provider.spent) == (5, 0.0)
+
+
+@pytest.mark.parametrize(
+    ("status", "headers", "kind"),
+    [(402, {}, NoCredit), (429, {"Retry-After": "3600"}, ProviderError)],
+)
+def test_a_refused_payment_is_not_a_free_limit(server, status, headers, kind):
+    provider = connect(server)
+    provider.credits = True
+    server.replies = [(429, {"Retry-After": "3600"}, {}), (status, headers, {})]
+    with pytest.raises(ProviderError) as refused:
+        provider.chat([], {})
+    assert type(refused.value) is kind
+
+
+def test_assumes_the_highest_price_without_a_cost(server):
+    provider = connect(server)
+    provider.credits = True
+    usage = {"prompt_tokens": 1_000_000, "completion_tokens": 1_000_000}
+    server.replies = [(429, {"Retry-After": "3600"}, {}), (200, {}, DONE | {"usage": usage})]
+    provider.chat([], {})
+    assert provider.spent == pytest.approx(0.8)
 
 
 def test_retries_a_dropped_connection_but_not_a_timeout(server, monkeypatch):

@@ -1,5 +1,5 @@
 import type { Answer, Evidence } from "./api";
-import { blocks, label } from "./text";
+import { blocks, cost, label } from "./text";
 
 const REPORT_ID = /\b([A-Z]+-\d+)\b/;
 const STATUS = {
@@ -71,6 +71,9 @@ export function Exchange({ asked, answer, onOpen }: Props) {
             ))}
           </ul>
         </div>
+      )}
+      {!!answer.credits_usd && (
+        <p className="note">Paid credits used for this answer: {cost(answer.credits_usd)}</p>
       )}
       {sources.length > 0 && (
         <details>

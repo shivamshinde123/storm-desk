@@ -70,3 +70,4 @@ class Answer(Contract):
     map_points: list[MapPoint]
     limitations: list[str]
     trace_id: str
+    credits_usd: float | None = None  # spent on this answer; null unless the user allowed it

@@ -13,7 +13,7 @@ Status: the extraction settings below are implemented. Other settings are propos
 | `OLLAMA_TIMEOUT_SECONDS` | Limit for one model call | `900`, since CPU inference is slow |
 | `BENCHMARK_MODEL` | Model B for reference annotation and question generation | `TBD`, distinct from A and C |
 | `EVALUATOR_MODEL` | Model C for independent audit and qualitative judging | `TBD`, distinct from A and B |
-| Inference provider | Local Ollama or OpenRouter free models, without tools. Remote Ollama models and paid OpenRouter models are refused. | Implemented in `backend/llm/` |
+| Inference provider | Local Ollama or OpenRouter free models, without tools. Remote Ollama models and paid OpenRouter models are refused. If the user agrees in the page, the paid version of `APP_MODEL` and `EMBED_MODEL` answers while the free limit is used up. No setting turns this on. | Implemented in `backend/llm/` |
 | Data and export paths | Source CSV and strict JSONL | `data/storm_reports.csv` and `data/records.jsonl`. Override with `--source` and `--export`. |
 | Derived artifact location | DuckDB, indexes, optional audit and extraction cache | Extraction checkpoints use `data/generated/extractions/<report ID>.<key>.json`. Prepared data uses `data/generated/prepared/`. Override with `--checkpoints` and `--prepared`. |
 | Extraction retry and concurrency | Run reports sequentially. Checkpoint model replies and revalidate on load. | Two corrections after the first call. A provider failure leaves the report pending, and a rerun resumes it. |

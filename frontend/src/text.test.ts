@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { blocks, highlight, label, show } from "./text.ts";
+import { blocks, cost, highlight, label, show } from "./text.ts";
 
 const marked = (text: string, quotes: string[]) =>
   highlight(text, quotes).map((part) => (part.quoted ? `[${part.text}]` : part.text)).join("");
@@ -31,4 +31,6 @@ test("shows values with units, and dates without a time zone shift", () => {
   assert.equal(show("date", "2025-03-01"), "Mar 1, 2025");
   assert.equal(label("wind_speed_mph"), "Wind");
   assert.equal(label("county"), "County");
+  assert.equal(cost(0.00062), "$0.0006");
+  assert.equal(cost(0.00002), "less than $0.0001");
 });

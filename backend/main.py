@@ -6,6 +6,7 @@ import logging
 import uuid
 from collections.abc import AsyncIterator, Iterator, Mapping
 from contextlib import asynccontextmanager
+from copy import copy
 from threading import Lock, Thread
 from typing import Annotated, Any
 
@@ -16,7 +17,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from backend import store
 from backend.ingestion.extract import Provider
-from backend.llm.ollama import LimitReached, Message, ProviderError
+from backend.llm.ollama import LimitReached, Message, NoCredit, ProviderError
 from backend.llm.provider import from_env
 from backend.schemas.answer import Answer
 from backend.schemas.api import (
@@ -48,6 +49,12 @@ class Watched:
     def __getattr__(self, name: str) -> Any:
         return getattr(self._provider, name)
 
+    def with_credits(self) -> "Watched":
+        """Return a copy for one question that may pay. A local model has nothing to pay."""
+        provider = copy(self._provider)
+        provider.credits, provider.spent = True, 0.0
+        return Watched(provider, self._inference)
+
     def chat(self, messages: list[Message], schema: dict[str, Any]) -> str:
         try:
             reply = self._provider.chat(messages, schema)
@@ -63,11 +70,11 @@ class Inference:
 
     def __init__(self) -> None:
         self.status: InferenceStatus = "unknown"
-        self._provider: Provider | None = None
+        self._provider: Watched | None = None
         self._lock = Lock()
         self._check: Thread | None = None
 
-    def provider(self) -> Provider:
+    def provider(self) -> Watched:
         """Return the provider, or raise ProviderError. A failure is tried again next time."""
         with self._lock:
             if self._provider is None:
@@ -210,7 +217,12 @@ def report(report_id: str, data: Data) -> ReportDetail:
 
 @app.post("/ask")
 def answer(body: Question, data: Data, request: Request) -> Answer:
-    return ask(body.question, data, inference.provider(), trace_id(request), body.history)
+    provider = inference.provider()
+    if not body.use_credits:
+        return ask(body.question, data, provider, trace_id(request), body.history)
+    provider = provider.with_credits()
+    result = ask(body.question, data, provider, trace_id(request), body.history)
+    return result.model_copy(update={"credits_usd": provider.spent})
 
 
 # --- Errors ------------------------------------------------------------------------------
@@ -246,6 +258,12 @@ FAILURES = {
         503,
         "inference_unavailable",
         "The question could not be processed. Try again when the model is available.",
+    ),
+    NoCredit: (
+        503,
+        "no_credit",
+        "The OpenRouter account has no credit left. Add credit there, or wait for the free"
+        " requests.",
     ),
     PlanError: (
         500,

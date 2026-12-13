@@ -5,7 +5,7 @@ The following are proposed choices for the fixed 300-report dataset and local as
 | Layer | Proposed choice | Reason and fallback |
 | --- | --- | --- |
 | Ingestion and runtime | Python, standard CSV or Pandas, `Decimal`, Pydantic | Python handles source parsing, exact conversion and typed contracts. Standard CSV is sufficient for this corpus. Pandas is an option for profiling or ingest. |
-| Inference | OpenRouter free models or local Ollama, both called with `urllib` | The hosted model is many times faster than a laptop CPU. Ollama keeps all text on the machine and has no quota. |
+| Inference | OpenRouter free models (paid only if the user agrees) or local Ollama, both called with `urllib` | The hosted model is many times faster than a laptop CPU. Ollama keeps all text on the machine and has no quota. |
 | Workflow | Plain Python dispatch with one validated LLM planner (`backend/workflow/ask.py`) | The flow is a plan, one branch and at most one repair per model call. LangGraph was proposed for this and would add a dependency without a step that needs it. |
 | Structured analytics | DuckDB with a parameterized Python compiler | Embedded scans and grouped SQL cover the corpus. The runtime uses a read-only connection. SQLGlot applies only to any future raw-SQL extension outside the baseline. |
 | Lexical retrieval | BM25 in standard Python (`backend/retrieval/lexical.py`) | Supports transparent exact-term ranking over filtered narratives without a dependency. BM25 alone is the timebox fallback for text search. |

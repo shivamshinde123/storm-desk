@@ -27,6 +27,10 @@ export function show(field: string, value: string | number): string {
   return text;
 }
 
+/** A small amount of money. Most answers cost a fraction of a cent. */
+export const cost = (usd: number) =>
+  usd < 0.0001 ? "less than $0.0001" : `$${usd.toFixed(4)}`;
+
 /** Why a value is empty. A value that could not be settled is not one that the text lacks. */
 export const missing = (settled: boolean) => (settled ? "Not reported" : "Unclear");
 

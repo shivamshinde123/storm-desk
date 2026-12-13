@@ -31,6 +31,10 @@ class LimitReached(ProviderError):
         self.until = until  # seconds since 1970
 
 
+class NoCredit(ProviderError):
+    """The provider's account has no credit left."""
+
+
 def checked_vectors(vectors: Any, count: int) -> list[list[float]]:
     """Return the vectors at length 1, or raise ProviderError unless all can be compared."""
     try:
