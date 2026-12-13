@@ -23,6 +23,13 @@ MODELS = [
     },
     {"id": "maker/loose:free", "supported_parameters": ["response_format"]},
 ]
+USED_UP = {
+    "error": {
+        "code": 429,
+        "message": "Rate limit exceeded: free-models-per-day-high-balance. ",
+        "metadata": {"limit_source": "openrouter_free_tier_daily"},
+    }
+}
 DONE = {"choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}]}
 
 
@@ -172,7 +179,7 @@ def test_reads_a_date_as_the_end_of_the_wait(server):
 def test_stops_sending_until_the_daily_limit_resets(server):
     provider = connect(server)
     reset = str(int((time.time() + 3600) * 1000))
-    server.replies = [(429, {"X-RateLimit-Reset": reset}, {}), (200, {}, DONE)]
+    server.replies = [(429, {"X-RateLimit-Reset": reset}, USED_UP), (200, {}, DONE)]
     with pytest.raises(ProviderError, match="HTTP 429"):
         provider.chat([], {})
     with pytest.raises(LimitReached, match="still in force") as blocked:
@@ -184,7 +191,7 @@ def test_stops_sending_until_the_daily_limit_resets(server):
 @pytest.mark.parametrize(("headers", "wait"), [({"Retry-After": "60"}, 60), ({}, None)])
 def test_a_lasting_short_limit_is_a_limit_too(server, headers, wait):
     provider = connect(server)
-    server.replies = [(429, headers, {})] * openrouter.ATTEMPTS + [(200, {}, DONE)]
+    server.replies = [(429, headers, USED_UP)] * openrouter.ATTEMPTS + [(200, {}, DONE)]
     with pytest.raises(LimitReached) as reached:
         provider.chat([], {})
     assert reached.value.until == (wait and pytest.approx(time.time() + wait, abs=5))
@@ -199,7 +206,7 @@ def test_pays_claude_haiku_only_at_the_free_limit(server):
     assert (server.body["model"], paid.spent) == (MODEL, 0.0)  # free requests come first
     reset = {"X-RateLimit-Reset": str(int((time.time() + 3600) * 1000))}
     done = DONE | {"usage": {"cost": 0.0004}}
-    server.replies = [(429, reset, {}), (200, {}, done), (200, {}, done)]
+    server.replies = [(429, reset, USED_UP), (200, {}, done), (200, {}, done)]
     paid.chat([], {})
     assert server.body["model"] == PAID_MODEL == "anthropic/claude-haiku-5.5"
     assert server.body["provider"] == {"require_parameters": True, "max_price": MAX_PRICE["haiku"]}
@@ -219,7 +226,7 @@ def test_pays_claude_haiku_only_at_the_free_limit(server):
 def test_a_refused_payment_is_not_a_free_limit(server, status, headers, kind):
     provider = connect(server)
     provider.may_pay = lambda: True
-    server.replies = [(429, {"Retry-After": "3600"}, {}), (status, headers, {})]
+    server.replies = [(429, {"Retry-After": "3600"}, USED_UP), (status, headers, {})]
     with pytest.raises(ProviderError) as refused:
         provider.chat([], {})
     assert type(refused.value) is kind
@@ -235,34 +242,46 @@ LATE = {"error": {"code": 502, "message": "cut off"}}
         ((200, {}, LATE | {"usage": {"cost": 0.0004}}), 0.0004, True),
         ((200, {}, LATE), 0.0, False),
         ((503, {}, {}), 0.0, False),
+        ((429, {}, {"error": {"code": 429}, "usage": {"cost": 0.0004}}), 0.0004, True),
+        ((429, {}, {"error": {"code": 429}, "id": "gen-1"}), 0.0, False),
         ((200, {}, {"choices": []}), 0.0, False),
     ],
 )
 def test_a_failed_paid_request_is_counted_and_not_repeated(server, reply, spent, settled):
     provider = connect(server)
     provider.may_pay = lambda: True
-    server.replies = [(429, {"Retry-After": "3600"}, {}), reply]
+    server.replies = [(429, {"Retry-After": "3600"}, USED_UP), reply]
     with pytest.raises(ProviderError):
         provider.chat([], {})
     assert (provider.spent, provider.settled) == (spent, settled)
     assert len(server.keys) == 3  # the listing, the free request and one paid request
 
 
-def test_a_429_after_the_start_does_not_lead_to_payment(server):
+@pytest.mark.parametrize(
+    "busy",
+    [
+        (429, {"Retry-After": "3600"}, {"error": {"message": "Provider returned error"}}),
+        (429, {}, USED_UP | {"id": "gen-1"}),  # accepted, and failed later
+        (200, {}, {"error": {"code": 429, "message": "late"}}),
+    ],
+)
+def test_only_a_used_up_free_limit_leads_to_payment(server, busy):
     provider = connect(server)
     provider.may_pay = lambda: True
-    server.replies = [(200, {}, {"error": {"code": 429, "message": "late"}})]
+    server.replies = [busy]
     with pytest.raises(ProviderError) as failed:
         provider.chat([], {})
     assert type(failed.value) is ProviderError
     assert server.body["model"] == MODEL
+    server.replies = [(200, {}, DONE)]
+    assert provider.chat([], {}) == "{}"  # nothing was remembered
 
 
 def test_stops_paying_when_the_user_stops(server):
     provider = connect(server)
     answers = [True, True, False]  # before the fallback, the first paid request and its retry
     provider.may_pay = lambda: answers.pop(0)
-    server.replies = [(429, {"Retry-After": "3600"}, {}), (429, {"Retry-After": "1"}, {})]
+    server.replies = [(429, {"Retry-After": "3600"}, USED_UP), (429, {"Retry-After": "1"}, {})]
     with pytest.raises(ProviderError, match="stopped"):
         provider.chat([], {})
     assert len(server.keys) == 3 and provider.settled
@@ -288,7 +307,7 @@ def test_the_configuration_can_choose_sonnet_or_never_pay(server, monkeypatch):
     monkeypatch.setenv("EMBED_MODEL", "maker/embed:free")
     monkeypatch.setenv("OPENROUTER_API_KEY", "secret")
     monkeypatch.setenv("PAID_MODEL", "anthropic/claude-sonnet-5.5")
-    limit = (429, {"Retry-After": "3600"}, {})
+    limit = (429, {"Retry-After": "3600"}, USED_UP)
     provider = OpenRouterProvider.from_env()
     provider.may_pay = lambda: True
     server.replies = [limit, (200, {}, DONE)]
@@ -308,7 +327,7 @@ def test_a_paid_search_caps_the_fees(server):
     provider = OpenRouterProvider(MODEL, "secret", 5, server.url, "maker/embed:free")
     provider.may_pay = lambda: True
     reply = {"data": [{"index": 0, "embedding": [1, 0]}], "usage": {"cost": 0.0001}}
-    server.replies = [(429, {"Retry-After": "3600"}, {}), (200, {}, reply)]
+    server.replies = [(429, {"Retry-After": "3600"}, USED_UP), (200, {}, reply)]
     provider.embed(["a"])
     assert (server.body["model"], provider.spent) == ("maker/embed", 0.0001)
     assert server.body["provider"]["max_price"] == {"prompt": 0.2, "request": 0}

@@ -58,7 +58,7 @@ An evidence reference contains `report_id`, `field_or_claim`, `quote`, and `evid
 
 ### Paid model
 
-When the free limit of OpenRouter is reached, the request goes to `PAID_MODEL`, by default `anthropic/claude-haiku-5.5`. The caller is not asked and the response does not mention it. The server log holds the cost that OpenRouter reported. Free requests still come first. Each paid request sets a maximum price, $0.20 per million input tokens and $0.60 per million output tokens for Haiku, and allows no fixed fee. It is repeated only if it was refused with 429, since another failure can cost something. If the client closes the connection, no further paid request is sent, but one that is running can still cost something. This does not apply to Ollama.
+When the free limit of OpenRouter is reached, the request goes to `PAID_MODEL`, by default `anthropic/claude-haiku-5.5`. The caller is not asked and the response does not mention it. The server log holds the cost that OpenRouter reported, and the command line prints it to standard error. A provider that is only busy does not lead to payment. Free requests still come first. Each paid request sets a maximum price, $0.20 per million input tokens and $0.60 per million output tokens for Haiku, and allows no fixed fee. It is repeated only if it was refused with 429, since another failure can cost something. If the client closes the connection, no further paid request is sent, but one that is running can still cost something. This does not apply to Ollama.
 
 ### Computed result
 
@@ -143,7 +143,7 @@ Example `/health` data response when report access is ready and inference is una
 | 200 | A completed answerability response, report/dataset resource, or health data ready result. Zero matches and genuine abstention are completed outcomes. |
 | 404 | Unknown report ID with data ready. |
 | 422 | Invalid request body or field value. |
-| 503 | `data_not_ready`: prepared data is missing or stale. `inference_unavailable`: the model cannot be reached or refused the request. `inference_limit_reached`: the provider still refuses requests after the retries because of a rate limit. The message says when to try again, in the local time of the server, or `in a few minutes` if the provider names no time. With a [paid model](#paid-model) this happens only if the limit is met while the provider is set up. `no_credit`: the free limit is reached and the OpenRouter account has no credit left. |
+| 503 | `data_not_ready`: prepared data is missing or stale. `inference_unavailable`: the model cannot be reached or refused the request. `inference_limit_reached`: the provider still refuses requests after the retries because of a rate limit. The message says when to try again, in the local time of the server, or `in a few minutes` if the provider names no time. With a [paid model](#paid-model) this happens only if the limit is met while the provider is set up. An account without credit is `inference_unavailable`, and only the server log names the cause. |
 | 500 | `question_not_understood`: no valid plan after one repair. `evidence_not_verified`: no quote passed the checks, also if the model then withdrew its quotes. `internal_error`: anything else. |
 
 404 uses the code `not_found`, 405 `method_not_allowed` and 422 `invalid_request`. Every error except the health response has the same envelope. Paths and provider replies go only to the server log, under the same trace ID. For example, an unavailable planner returns:

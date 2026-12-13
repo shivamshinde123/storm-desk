@@ -34,7 +34,7 @@ outputs. Free models need the free-model training option in your
 
 **When the free limit is reached, questions switch to paid Claude Haiku 5.5 by themselves.** This
 spends the credit of your OpenRouter account, and the page does not show it. A test question cost
-about $0.0005, and the server log shows the cost of each one. Set `PAID_MODEL=none` in `.env` to
+about $0.0005, and the server log or the command line shows the cost of each one. Set `PAID_MODEL=none` in `.env` to
 never pay, or name another Claude Haiku or Sonnet model. Other models are refused. You can also set
 a spending limit for the key at OpenRouter. Extracting reports never uses credits.
 

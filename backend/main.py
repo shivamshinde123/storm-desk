@@ -20,7 +20,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from backend import store
 from backend.ingestion.extract import Provider
-from backend.llm.ollama import LimitReached, Message, NoCredit, ProviderError
+from backend.llm.ollama import LimitReached, Message, ProviderError
 from backend.llm.provider import from_env
 from backend.schemas.answer import Answer
 from backend.schemas.api import (
@@ -33,7 +33,7 @@ from backend.schemas.api import (
     ReportDetail,
     ReportRow,
 )
-from backend.workflow.ask import PLOTTABLE, EvidenceError, ask
+from backend.workflow.ask import PLOTTABLE, EvidenceError, ask, paid
 from backend.workflow.planner import PlanError
 
 log = logging.getLogger(__name__)
@@ -231,9 +231,8 @@ def answer(body: Question, data: Data, request: Request) -> Answer:
     try:
         return ask(body.question, data, provider, trace_id(request), body.history)
     finally:
-        if provider.spent or not provider.settled:
-            least = "" if provider.settled else "at least "
-            log.warning("%s: paid %s$%.5f", trace_id(request), least, provider.spent)
+        if cost := paid(provider):
+            log.warning("%s: %s", trace_id(request), cost)
 
 
 # --- Errors ------------------------------------------------------------------------------
@@ -271,12 +270,6 @@ FAILURES = {
         "inference_unavailable",
         "The question could not be processed. Try again when the model is available.",
     ),
-    NoCredit: (
-        503,
-        "no_credit",
-        "The OpenRouter account has no credit left. Add credit there, or wait for the free"
-        " requests.",
-    ),
     PlanError: (
         500,
         "question_not_understood",
@@ -311,7 +304,7 @@ def limit_reached(request: Request, error: LimitReached) -> JSONResponse:
         end = dt.datetime.fromtimestamp(math.ceil((error.until - 1) / 60) * 60).astimezone()
         when = f"after {end:%I:%M %p} ({end:%Z}) on {end:%B} {end.day}"
     message = (
-        "The free request limit of the model is reached. Try questions again"
+        "The request limit of the model is reached. Try questions again"
         f" {when}. You can still read the reports."
     )
     return failure(request, 503, "inference_limit_reached", message)
