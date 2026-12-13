@@ -130,4 +130,4 @@ Claude Code Opus 5.5 High implemented this issue directly in the project thread.
 
 > If the free credits are completed then ask the question if projects should use the paid credits
 
-It was checked in Chrome with the real, used-up free limit: the page asked, `No` spent nothing, and three paid questions cost $0.0012 together.
+It was checked in Chrome with the real, used-up free limit: the page asked, `No` spent nothing, and each of five paid questions cost less than $0.0005.
