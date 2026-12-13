@@ -223,7 +223,7 @@ def test_a_question_is_kept_only_if_both_readings_agree():
 
     def check(category, one, two, relevant=None):
         question = Proposal(question="How many?", meaning=one)
-        return benchmark._check(category, question, two, ROWS, relevant)
+        return benchmark._check(category, question, two, (ROWS, ROWS), relevant)
 
     assert check("calculation", meaning(asked=asked), meaning(asked=asked))["result"]["value"] == 5
     whole = meaning(asked=asked, complete=True)
@@ -240,10 +240,29 @@ def test_a_question_is_kept_only_if_both_readings_agree():
     assert (found["relevant"], found["disputed"]) == (["R2"], ["R1", "R3"])
 
 
+def test_a_dispute_blocks_only_the_questions_that_it_changes():
+    def result(asked, complete=False):
+        views = tuple(
+            {"R1": row("R1", event_type=kind), "R2": row("R2", event_type="Hail", deaths=1)}
+            for kind in ("High Wind", "Strong Wind")
+        )
+        one, two = meaning(asked=asked, complete=complete), meaning(asked=asked)
+        return benchmark._agreed_result(one, two, views)[1]
+
+    assert result(intent("count", None, [("event_type", "eq", "Hail")])).value == 1
+    with pytest.raises(ValueError, match="models dispute"):
+        result(intent("count", None, [("event_type", "eq", "High Wind")]))
+    assert result(MOST, complete=True).value == 1  # a maximum is never incomplete
+    with pytest.raises(ValueError, match="insists"):
+        result(SUM, complete=True)
+
+
 def test_labels_survive_the_file_and_a_later_change_is_refused(tmp_path, monkeypatch):
     monkeypatch.setattr(benchmark, "WORK", tmp_path)
     settled = row("R1", deaths=2, wind_speed_mph=Decimal("59.80"), injuries=UNSETTLED)
-    benchmark._write(benchmark.LABELS, [benchmark.label_json("R1", settled, settled)])
+    read = [row("R1", injuries=3, deaths=9), row("R1")]
+    benchmark._write(benchmark.LABELS, [benchmark.label_json("R1", settled, settled, read)])
+    assert [benchmark.load_rows([REPORT], n)["R1"]["injuries"] for n in (0, 1)] == [3, None]
     back = benchmark.load_rows([REPORT])["R1"]
     assert (back["deaths"], back["wind_speed_mph"]) == (2, Decimal("59.8"))
     assert back["injuries"] is UNSETTLED

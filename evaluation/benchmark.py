@@ -44,6 +44,9 @@ from evaluation.reference import UNSETTLED, Outcome, Row, Unsettled
 log = logging.getLogger(__name__)
 LABELS, QUESTIONS, QUARANTINE = "labels.jsonl", "questions.jsonl", "quarantine.jsonl"
 FROZEN = "frozen.json"
+# Every label as B reads it where the models disagree, and the same with C.
+# ponytail: a result that only a mix of both could change is missed; that takes several disputes.
+type Views = tuple[dict[str, Row], dict[str, Row]]
 LABEL_BATCH, SCAN_BATCH, WORKERS = 10, 50, 2
 
 # How many questions B writes, and how many of those that pass are kept.
@@ -129,7 +132,7 @@ def _hint(row: Row, other: Row) -> str:
 
 
 def make_labels(reports: Sequence[SourceReport], b: Model, c: Model) -> dict[str, Any]:
-    """Return the settled labels per report, and how often the models agreed at first."""
+    """Return the settled labels, those agreed at first, and the last reading of each model."""
     texts = {report.id: report.text for report in reports}
 
     def both(batch: Sequence[SourceReport], hints: tuple[dict, dict] = ({}, {})) -> list[Labels]:
@@ -160,7 +163,7 @@ def make_labels(reports: Sequence[SourceReport], b: Model, c: Model) -> dict[str
     log.info("labelled %d reports again after a disagreement", len(second))
     again_agreed = {key: reference.agree(*pair) for key, pair in second.items()}
     settled = {k: reference.repaired(row, again_agreed.get(k, row)) for k, row in agreed.items()}
-    return {"settled": settled, "first": agreed}
+    return {"settled": settled, "first": agreed, "read": first | second}
 
 
 # --- Questions ---------------------------------------------------------------------------
@@ -217,29 +220,43 @@ def outcome_json(outcome: Outcome) -> dict[str, Any]:
     }
 
 
-def _agreed_result(one: Meaning, two: Meaning, rows: dict[str, Row]) -> tuple[Intent, Outcome]:
-    """Return the result of a question, or raise ValueError or Unsettled with the reason."""
+def _insists(meaning: Meaning) -> bool:
+    """Only a total or an average can be incomplete. The highest known value is just that."""
+    adds = meaning.intent and meaning.intent.operation in ("sum", "average")
+    return bool(adds and meaning.insists_on_complete)
+
+
+def _agreed_result(one: Meaning, two: Meaning, views: Views) -> tuple[Intent, Outcome]:
+    """Return the result of a question, or raise ValueError or Unsettled with the reason.
+
+    It must be the same for both readings of the question and with the labels of either model.
+    """
     if not one.intent or not two.intent:
         raise ValueError("one model gave no calculation")
     if any(reference.needs_denials(meaning.intent) for meaning in (one, two)):
         raise ValueError("the labels do not tell which reports deny damage")
-    results = [reference.calculate(meaning.intent, rows) for meaning in (one, two)]
+    of_one, of_two = (
+        [reference.calculate(meaning.intent, rows) for rows in views] for meaning in (one, two)
+    )
+    if not (reference.same(*of_one) and reference.same(*of_two)):
+        raise ValueError("the result depends on a label that the models dispute")
+    results = [of_one[0], of_two[0]]
     if not reference.same(*results):
         raise ValueError("the two readings give different results")
     if not results[0].matching:
         raise ValueError("no report matches")
-    if one.insists_on_complete != two.insists_on_complete:
+    if _insists(one) != _insists(two):
         raise ValueError("the models disagree on whether the question insists on completeness")
-    gaps = [(result.missing, result.undetermined) for result in results]
-    if one.insists_on_complete and gaps[0] != gaps[1]:
+    gaps = {(result.missing, result.undetermined) for result in (*of_one, *of_two)}
+    if _insists(one) and len(gaps) > 1:
         raise ValueError("the two readings cover different reports")
     return one.intent, results[0]
 
 
-def _calculated(question: str, one: Meaning, two: Meaning, rows: dict[str, Row]) -> dict[str, Any]:
-    intent, outcome = _agreed_result(one, two, rows)
+def _calculated(question: str, one: Meaning, two: Meaning, views: Views) -> dict[str, Any]:
+    intent, outcome = _agreed_result(one, two, views)
     known = outcome.value is not None or outcome.groups
-    partial = one.insists_on_complete and known and (outcome.missing or outcome.undetermined)
+    partial = _insists(one) and known and (outcome.missing or outcome.undetermined)
     status = "partially_answerable" if partial else "answerable" if known else "unanswerable"
     return {
         "question": question,
@@ -250,7 +267,7 @@ def _calculated(question: str, one: Meaning, two: Meaning, rows: dict[str, Row])
 
 
 def make_questions(
-    reports: Sequence[SourceReport], rows: dict[str, Row], b: Model, c: Model
+    reports: Sequence[SourceReport], views: Views, b: Model, c: Model
 ) -> tuple[list[dict], list[dict]]:
     """Return the accepted questions and the rejected ones with a reason."""
     about = meaning_prompt(reports)
@@ -286,7 +303,7 @@ def make_questions(
                 raise ValueError("the auditor skipped a question of this group")
             if texts.index(proposal.question) != n:
                 raise ValueError("repeated question")
-            case |= _check(category, proposal, audit, rows, relevant.get(n))
+            case |= _check(category, proposal, audit, views, relevant.get(n))
         except (Unsettled, ValueError, ArithmeticError, TypeError) as error:
             reason = f"unsettled label: {error}" if isinstance(error, Unsettled) else str(error)
             rejected.append(case | {"reason": reason})
@@ -302,7 +319,7 @@ def _check(
     category: str,
     proposal: Proposal,
     audit: Meaning,
-    rows: dict[str, Row],
+    views: Views,
     relevant: tuple[set[str], set[str]] | None,
 ) -> dict[str, Any]:
     """Return the reference of one question, or raise with the reason against it."""
@@ -310,7 +327,7 @@ def _check(
         kind = "both" if category == "both" else "calculation"
         if audit.kind != kind:
             raise ValueError(f"the auditor reads it as {audit.kind}")
-        return _calculated(proposal.question, proposal.meaning, audit, rows)
+        return _calculated(proposal.question, proposal.meaning, audit, views)
     if category == "ambiguous":
         if audit.kind != "ambiguous":
             raise ValueError(f"the auditor reads it as {audit.kind}")
@@ -344,7 +361,7 @@ def _told(case: dict) -> str:
 
 
 def make_follow_ups(
-    questions: Sequence[dict], reports: Sequence[SourceReport], rows: dict[str, Row],
+    questions: Sequence[dict], reports: Sequence[SourceReport], views: Views,
     b: Model, c: Model,
 ) -> tuple[list[dict], list[dict]]:  # fmt: skip
     about = meaning_prompt(reports)
@@ -399,7 +416,7 @@ def make_follow_ups(
                     else:
                         if audit.kind != "calculation":
                             raise ValueError(f"the auditor reads it as {audit.kind}")
-                        case |= _calculated(item.follow_up, item.meaning, audit, rows)
+                        case |= _calculated(item.follow_up, item.meaning, audit, views)
                 except (Unsettled, ValueError, ArithmeticError, TypeError) as error:
                     rejected.append(case | {"reason": f"{type(error).__name__}: {error}"})
                     continue
@@ -423,27 +440,50 @@ def read_lines(name: str) -> list[dict]:
     return [json.loads(line) for line in (WORK / name).read_text("utf-8").splitlines()]
 
 
-def label_json(report_id: str, row: Row, first: Row) -> dict[str, Any]:
+def label_json(report_id: str, row: Row, first: Row, read: Sequence[Row]) -> dict[str, Any]:
+    """Keep the agreed labels, and what each model says where they differ."""
     return {
         "id": report_id,
         "values": {n: _plain(row[n]) for n in reference.SCALARS if row[n] is not UNSETTLED},
         "damaged": {a: v for a, v in row["damaged"].items() if v is not UNSETTLED},
         "disputed": reference.disputed(row),
         "disputed_at_first": reference.disputed(first),
+        "read": [
+            {
+                "values": {
+                    n: _plain(one[n])
+                    for n in reference.SCALARS
+                    if row[n] is UNSETTLED and one[n] is not UNSETTLED
+                },
+                "damaged": {
+                    a: one["damaged"][a]
+                    for a, v in row["damaged"].items()
+                    if v is UNSETTLED and one["damaged"][a] is not UNSETTLED
+                },
+            }
+            for one in read
+        ],
     }
 
 
-def load_rows(reports: Sequence[SourceReport]) -> dict[str, Row]:
-    """Read the frozen labels back. A report that was not labelled is unsettled."""
+def load_rows(reports: Sequence[SourceReport], model: int | None = None) -> dict[str, Row]:
+    """Read the labels back. A report that was not labelled is unsettled.
+
+    With `model`, 0 for B or 1 for C, its reading fills in what the two dispute.
+    """
     labels = {item["id"]: item for item in read_lines(LABELS)}
+    empty: dict[str, Any] = {"values": {}, "damaged": {}, "read": [{}, {}]}
     rows = {}
     for report in reports:
-        item = labels.get(report.id, {"values": {}, "damaged": {}})
+        item = labels.get(report.id, empty)
+        own = {} if model is None else item["read"][model]
+        values = item["values"] | own.get("values", {})
+        damaged = item["damaged"] | own.get("damaged", {})
         row = reference.metadata(report)
         for name in reference.SCALARS:
-            value = item["values"].get(name, UNSETTLED)
+            value = values.get(name, UNSETTLED)
             row[name] = reference.number(value) if isinstance(value, float) else value
-        row["damaged"] = {a: item["damaged"].get(a, UNSETTLED) for a in reference.ASSETS}
+        row["damaged"] = {a: damaged.get(a, UNSETTLED) for a in reference.ASSETS}
         rows[report.id] = row
     return rows
 
@@ -476,14 +516,15 @@ def main(argv: list[str] | None = None) -> int:
         reports = load_reports(SOURCE)[: args.sample]
         labels = make_labels(reports, b, c)
         WORK.mkdir(parents=True, exist_ok=True)
-        settled, first = labels["settled"], labels["first"]
-        _write(LABELS, (label_json(key, row, first[key]) for key, row in settled.items()))
+        settled, first, read = labels["settled"], labels["first"], labels["read"]
+        lines = (label_json(key, row, first[key], read[key]) for key, row in settled.items())
+        _write(LABELS, lines)
         if args.sample:
             print(f"{len(settled)} reports labelled in {WORK / LABELS}")
             return 0
-        rows = load_rows(reports)
-        questions, rejected = make_questions(reports, rows, b, c)
-        follow_ups, more = make_follow_ups(questions, reports, rows, b, c)
+        views = load_rows(reports, 0), load_rows(reports, 1)
+        questions, rejected = make_questions(reports, views, b, c)
+        follow_ups, more = make_follow_ups(questions, reports, views, b, c)
         kept = Counter(case["category"] for case in [*questions, *follow_ups])
         if empty := {*ASK, "clear", "ask_back"} - kept.keys():
             raise ValueError(f"no question was accepted for {', '.join(sorted(empty))}")
