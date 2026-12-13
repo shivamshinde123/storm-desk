@@ -44,7 +44,7 @@ from evaluation.reference import UNSETTLED, Outcome, Row, Unsettled
 log = logging.getLogger(__name__)
 LABELS, QUESTIONS, QUARANTINE = "labels.jsonl", "questions.jsonl", "quarantine.jsonl"
 FROZEN = "frozen.json"
-LABEL_BATCH, SCAN_BATCH, WORKERS = 5, 50, 3
+LABEL_BATCH, SCAN_BATCH, WORKERS = 10, 50, 4
 
 # How many questions B writes, and how many of those that pass are kept.
 ASK = {

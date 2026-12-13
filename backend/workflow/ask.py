@@ -510,6 +510,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         with store.open_prepared(args.prepared, args.source, args.export) as prepared:
             provider = from_env()
+            provider.may_pay = lambda: True  # like the page, at the free limit
             for number, question in enumerate(args.question, 1):
                 answer = ask(question, prepared, provider, history=history[-MAX_TURNS:])
                 print(json.dumps(answer.model_dump(mode="json"), indent=2, ensure_ascii=False))

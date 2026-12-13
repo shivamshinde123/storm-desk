@@ -67,7 +67,6 @@ flowchart TD
 | Unanswerable | Show the limitation, with any actual evidence available. | `The supplied reports do not contain insurer claim payments.` |
 | Needs clarification | Show the question of the app as a question, not as an answer, and keep the input focused. A short reply is enough, since it is sent as a follow-up. | `Should “worst” mean damage, casualties, or wind speed?` |
 | Processing or dependency error | Show a safe error message and an available retry action. Maintain access to report detail when the data is ready. | `The question could not be processed. Try again.` |
-| Free limit used up | Say when it ends and ask whether to spend credits, as a question and not as an error. `Yes` sends the question again. `No` puts it back in the field. While credits are on, say so below the field with a way to turn them off, and show the cost below each paid answer or failure. Turning credits off stops a running question. | `Use your paid OpenRouter credits instead?` |
 | Missing coordinates | Show the plotted versus matching count. Retain all matching rows. | `0 of 3 matching reports have coordinates to plot.` |
 | Map error | Show an inline fallback where the map would be. Keep the table and report viewer available. | `The map could not be displayed. Open reports from the table.` |
 

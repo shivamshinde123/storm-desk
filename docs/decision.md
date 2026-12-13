@@ -93,7 +93,7 @@ These rules settle details that the assignment leaves open. They are provisional
 | Offer OpenRouter free models next to Ollama, as the owner asked. Ollama stays the default. | CPU inference needed over a minute per report and up to two per question. A free hosted model took about 4 seconds per report and 3–14 per question. Report text and questions are sent only after someone sets `LLM_PROVIDER`. | The reports may not leave the machine. |
 | Use `nvidia/nemotron-3.5-super-vl:free`. | Of the free models on 2026-12-13 it is the only one tested that enforces a JSON schema and can answer without reasoning first. On the 15-report sample every measured value matched the local model, and it found six event types that the local model left empty. | OpenRouter withdraws it, or the evaluation favors another. |
 | Accept that the provider may keep prompts or train on them. | OpenRouter refuses this model if such providers are excluded. The owner was told before providing the key. The specification allows verified free tiers. | Reports become confidential. Use Ollama then. |
-| Refuse paid models, set a maximum token price of zero and turn off web search on every request. | The owner's key can spend credit. A wrong model ID or an account default must not cost money, and web search would break the source-only rule. | Superseded in part by issue #28: the user can allow credits for a question. |
+| Refuse paid models, set a maximum token price of zero and turn off web search on every request. | The owner's key can spend credit. A wrong model ID or an account default must not cost money, and web search would break the source-only rule. | Superseded in part by issue #30: questions can use a paid Claude model. |
 | Wait out short rate limits, but stop at the daily limit. | The per-minute limit clears within a minute. The daily one can take hours, and a rerun resumes from the checkpoints. | Requests run in parallel. |
 
 ## 2026-12-13 search by meaning (issue #17)
@@ -168,14 +168,27 @@ These rules settle details that the assignment leaves open. They are provisional
 | Show only costs that OpenRouter reports, also for failed questions, and say if one is missing. | An estimate could be wrong in both directions. | Never. |
 | Show the cost of each answer, and set no total limit. | A question cost $0.0003 to $0.0005 in tests. A spending limit can be set for the key at OpenRouter. | Costs become noticeable. |
 
+## 2026-12-13 paid Claude model without a question (issue #30)
+
+These replace the decisions of issue #28 about the question, the notice and the paid version of the same model.
+
+| Decision | Rationale and trade-off | Revisit when |
+| --- | --- | --- |
+| Pay by itself at the free limit, and show nothing on the page. | The project owner asked for it. Anyone who runs the app with a funded key spends money without seeing it on the page, so the README says it in bold and the log holds each cost. | Others run the app with their own key. |
+| Allow only Claude Haiku and Sonnet as the paid model, with Haiku 5.5 by default. | The project owner named these two and excluded Opus and Fable. Haiku 5.5 answered ten test questions in 1 to 6 seconds for about $0.0005 each. Sonnet 5.5 costs 20 times as much. | The evaluation shows that Haiku understands too few questions. |
+| Keep the free model for free requests. | OpenRouter has no free Claude model. Answers can therefore come from two models on one day. | Every question should use Claude. |
+| Pay for the embedding of a question with the same embedding model. | Anthropic has no embedding model, and vectors of two models cannot be compared. One costs $0.0000001. | Never. |
+| Never pay for extraction. | Records must come from one model, and 300 reports are more than one question. | The export is made again. |
+| Offer `PAID_MODEL=none`. | The assignment asks for free tools, so the app must also work without payment. | Never. |
+
 ## 2026-12-13 evaluation (issue #8)
 
 | Decision | Rationale and trade-off | Revisit when |
 | --- | --- | --- |
 | Let models B and C label and read everything without seeing each other, instead of C checking B's answers. | A checker tends to accept what it is shown. Two separate results that agree are stronger evidence. It costs twice the requests. | The free limit is too low for it. |
 | Label all 300 reports, not a sample of 20 to 50. | A question about all reports has no reference if only some are labelled. | The data grows. |
-| Use models of Meta and Google for B and C, and NVIDIA's for the app. | Models of one developer can share mistakes. Code checks each reply and sends errors back, since not every version enforces a schema. | They are withdrawn. |
-| Run the evaluation with paid credits, up to a limit given with `--credits`. | The project owner chose it on 2026-12-13, when the free requests of the day were used up. Without the option nothing is paid. Both commands also work with free models, so the assignment can be repeated for free. Meta's newest model has only a free version, so its predecessor was used. | Never. |
+| Use Claude Sonnet 5.5 as B and Claude Haiku 4.5 as C. | The project owner allows only paid Claude Haiku and Sonnet models, and the free requests were used up. Trials with Meta's `muse-ember` and Google's `gemma-4-31b-it` were stopped for that reason. Both models are from one developer, and so is the model that answers at the free limit, so they may share mistakes that their agreement cannot show. | Independent models are allowed. |
+| Run the evaluation with paid credits, up to a limit given with `--credits`. | The project owner approved up to $4 for it on 2026-12-13. Without the option nothing is paid. Free models can still be set. | Never. |
 | Calculate references in `evaluation/reference.py`, without the app's normalization or SQL. | One mistake cannot hide on both sides. The conversions are written twice. | Never. |
 | Leave out a question whose result depends on a disputed label. | Its expected number would be a guess. Questions over all reports are affected most. | People check the disputed labels. |
 | Leave out "did not damage" and shares of damage by group. | The labels do not record that a report denies damage, only that it names none. | Such questions matter. |

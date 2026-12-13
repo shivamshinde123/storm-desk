@@ -1,6 +1,6 @@
 """What the two reference models return, and the client that asks them.
 
-B and C are other models than the app's, from other developers. They see the supplied reports
+B and C are other models than the app's. They see the supplied reports
 and these contracts, never the app's output while references are made.
 """
 
@@ -16,7 +16,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from backend.llm.ollama import LimitReached, Message, NoCredit, ProviderError
-from backend.llm.openrouter import OpenRouterProvider
+from backend.llm.openrouter import PAID_MODELS, OpenRouterProvider
 from backend.schemas.storm import DamagedAsset, EventType, TornadoRating
 
 log = logging.getLogger(__name__)
@@ -164,21 +164,28 @@ class RecordVerdicts(Reply):
 class Model(OpenRouterProvider):
     """A reference model. Its replies are kept, so a rerun asks only what is new."""
 
-    # The free models of other developers promise JSON, but not a given schema.
     needs = "response_format"
     free_only = False  # but without --credits, a paid request is refused
-    # Meta's newest model cannot answer without thinking first.
-    options = {"temperature": 0, "max_tokens": 16384, "reasoning": {"effort": "low"}}
+    options = {"max_tokens": 16384, "reasoning": {"effort": "low"}}  # Sonnet always thinks
+    max_price = {"prompt": 2.5, "completion": 12, "request": 0}
 
     @classmethod
     def named(cls, variable: str) -> "Model":
-        if variable == "EVALUATOR_MODEL" and cls is Model:
-            cls = Evaluator
         model, key = os.environ.get(variable, "").strip(), os.environ.get("OPENROUTER_API_KEY", "")
         others = {"APP_MODEL", "BENCHMARK_MODEL", "EVALUATOR_MODEL"} - {variable}
         if not model or model in {os.environ.get(name, "").strip() for name in others}:
             raise ProviderError(f"set {variable} to a model that has no other role")
-        return cls(model, key.strip(), 300)
+        if not model.endswith(":free") and not PAID_MODELS.fullmatch(model):
+            raise ProviderError(f"{variable} must be free, or a Claude Haiku or Sonnet model")
+        return cls(model, key.strip(), 300, paid_model="")
+
+    def _post(self, path: str, body: dict[str, Any], paid: Any, prices: Any) -> dict[str, Any]:
+        if self._model.endswith(":free"):
+            return super()._post(path, body, paid, prices)
+        if not self.may_pay():
+            raise LimitReached("the dollars given with --credits are spent", None)
+        provider = body["provider"] | {"max_price": self.max_price}
+        return self._request(path, body | {"provider": provider}, True)
 
     def ask[T: Reply](self, system: str, user: str, form: type[T]) -> T:
         """Return a checked reply. Invalid ones are sent back, at most twice."""
@@ -235,12 +242,6 @@ class Model(OpenRouterProvider):
 
     def _format(self, schema: dict[str, Any]) -> dict[str, Any]:
         return {"type": "json_object"}
-
-
-class Evaluator(Model):
-    """Model C answers at once. Gemma's thinking often filled the whole limit with no reply."""
-
-    options = Model.options | {"reasoning": {"enabled": False}}
 
 
 def _bare(text: str) -> str:

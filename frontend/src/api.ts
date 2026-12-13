@@ -9,8 +9,6 @@ export type Evidence = {
 
 export type MapPoint = { report_id: string; lat: number; lon: number };
 
-export type Credits = { usd: number; complete: boolean };
-
 export type Answer = {
   question: string;
   status: "answerable" | "partially_answerable" | "unanswerable" | "needs_clarification";
@@ -23,7 +21,6 @@ export type Answer = {
   map_points: MapPoint[];
   limitations: string[];
   trace_id: string;
-  credits: Credits | null;
 };
 
 export type Turn = { question: string; answer: string };
@@ -68,8 +65,6 @@ export type Report = {
   field_status: Record<string, string>;
 };
 
-export type RequestError = Error & { code?: string; credits?: Credits | null };
-
 export type Dataset = {
   report_count: number;
   first_date: string;
@@ -85,11 +80,7 @@ async function call<T>(path: string, failed: string, init?: RequestInit): Promis
   } catch {
     // No connection, or a reply that does not come from the API.
   }
-  // The API explains its own failures.
-  throw Object.assign(new Error(body?.error?.message ?? failed), {
-    code: body?.error?.code,
-    credits: body?.credits,
-  });
+  throw new Error(body?.error?.message ?? failed); // the API explains its own failures
 }
 
 export const getDataset = () =>
@@ -101,15 +92,10 @@ export const getReports = () =>
 export const getReport = (id: string) =>
   call<Report>(`/reports/${encodeURIComponent(id)}`, "This report could not be loaded.");
 
-export const postQuestion = (
-  question: string,
-  history: Turn[],
-  useCredits: boolean,
-  signal: AbortSignal,
-) =>
+export const postQuestion = (question: string, history: Turn[], signal: AbortSignal) =>
   call<Answer>("/ask", "The question could not be processed. Try again.", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question, history, use_credits: useCredits }),
+    body: JSON.stringify({ question, history }),
     signal,
   });

@@ -56,11 +56,6 @@ class MapPoint(Contract):
     lon: float
 
 
-class Credits(Contract):
-    usd: float  # the sum of the costs that OpenRouter reported
-    complete: bool  # whether it reported the cost of every paid request
-
-
 class Answer(Contract):
     question: NonBlank  # the complete one that was answered, also for a follow-up
     status: Status
@@ -75,4 +70,3 @@ class Answer(Contract):
     map_points: list[MapPoint]
     limitations: list[str]
     trace_id: str
-    credits: Credits | None = None  # null unless the user allowed paid credits

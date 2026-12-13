@@ -234,21 +234,6 @@ section {
   color: var(--danger);
 }
 
-/* A question about money, not a fault */
-.credits {
-  display: grid;
-  gap: 0.625rem;
-  padding: 0.75rem 1rem;
-  border-radius: var(--radius);
-  background: var(--accent-soft);
-}
-
-.credits div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
 section > .note + .empty,
 section > .note + .error {
   margin-top: 0.5rem;
@@ -493,11 +478,7 @@ textarea:focus-visible {
   outline-offset: 0;
 }
 
-form .note:not(:empty) {
-  margin-top: 0.5rem;
-}
-
-form div button {
+form button {
   min-height: 2.625rem;
   padding-inline: 1.25rem;
 }
