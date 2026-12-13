@@ -1,12 +1,13 @@
 """Export the scored records and prepare the local data that the app reads.
 
 Extract or resume, then export and prepare:  uv run python -m backend.ingestion.prepare
-Prepare from an existing export, no model:   ... prepare --from-export
+Prepare from an existing export,            ... prepare --from-export
 Check what is published, changing nothing:   ... prepare --check
 """
 
 import argparse
 import json
+import os
 import sqlite3
 import sys
 from collections import Counter
@@ -19,7 +20,7 @@ import duckdb
 from pydantic import BaseModel, ValidationError
 
 from backend import store
-from backend.ingestion.extract import CHECKPOINTS, describe, run_reports, write_atomic
+from backend.ingestion.extract import CHECKPOINTS, Provider, describe, run_reports, write_atomic
 from backend.ingestion.load import load_reports
 from backend.llm.ollama import ProviderError
 from backend.llm.provider import from_env
@@ -144,8 +145,11 @@ def prepare(
     export: Path = store.EXPORT,
     directory: Path = store.PREPARED,
     expected: int = CORPUS_SIZE,
+    provider: Provider | None = None,
 ) -> dict[str, Any]:
     """Validate everything, build new files, publish them and return their summary.
+
+    A provider with an embedding model also adds vectors for the search by meaning.
 
     With `results`, publish the export and its audit too. Without, read the existing ones.
     Nothing published changes until all checks pass and the new files are complete. The
@@ -153,7 +157,7 @@ def prepare(
     `open_prepared` refuses, and a rerun repairs it. Invalid input raises ValueError.
     """
     with write_lock(directory):  # held from reading the inputs until old builds are gone
-        return _prepare(results, source, export, directory, expected)
+        return _prepare(results, source, export, directory, expected, provider)
 
 
 def _prepare(
@@ -162,6 +166,7 @@ def _prepare(
     export: Path,
     directory: Path,
     expected: int,
+    provider: Provider | None,
 ) -> dict[str, Any]:
     source_sha256 = store.file_hash(source)  # first, so that a later edit makes the set stale
     reports = load_corpus(source, expected)
@@ -178,8 +183,18 @@ def _prepare(
     if results is not None and len(audits) != len(reports):
         raise ValueError("the source CSV changed during extraction; run again")
 
+    # Raises if the configured model cannot be used, before anything is written.
+    embeds = provider is not None and bool(provider.embedding_model)
+    vectors = provider.embed([report.text for report in reports]) if embeds else ()
     manifest = store.build(
-        directory, reports, records, audits, source_sha256, store.bytes_hash(export_data)
+        directory,
+        reports,
+        records,
+        audits,
+        source_sha256,
+        store.bytes_hash(export_data),
+        provider.embedding if embeds else None,
+        vectors,
     )
     if results is not None:
         write_atomic(audit, audit_data)
@@ -209,13 +224,15 @@ def summarize(prepared: store.Prepared) -> dict[str, Any]:
     }
 
 
-def _extract(source: Path, checkpoints: Path, expected: int) -> list[ExtractionResult] | None:
+def _extract(
+    source: Path, checkpoints: Path, expected: int, provider: Provider
+) -> list[ExtractionResult] | None:
     """Extract every report, or disclose what is unfinished and return None."""
     reports = load_corpus(source, expected)
     results: list[ExtractionResult] = []
     unfinished: dict[str, list[str]] = {"failed": [], "pending": []}
     statuses: Counter[str] = Counter()
-    for run in run_reports(reports, from_env(), checkpoints):
+    for run in run_reports(reports, provider, checkpoints):
         line = describe(run)
         print(json.dumps(line), flush=True)
         statuses[line["status"]] += 1
@@ -233,7 +250,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Export records and prepare local data.")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
-        "--from-export", action="store_true", help="validate the existing export; no inference"
+        "--from-export", action="store_true", help="validate the existing export; no extraction"
     )
     mode.add_argument("--check", action="store_true", help="check the published set; no changes")
     parser.add_argument("--source", type=Path, default=store.SOURCE)
@@ -250,9 +267,11 @@ def main(argv: list[str] | None = None) -> int:
             if summary["reports"] != args.expected_reports:
                 raise ValueError(f"the published set does not hold {args.expected_reports} reports")
         else:
-            results = None
+            results = provider = None
+            if not args.from_export or os.environ.get("EMBED_MODEL", "").strip():
+                provider = from_env()
             if not args.from_export:
-                results = _extract(args.source, args.checkpoints, args.expected_reports)
+                results = _extract(args.source, args.checkpoints, args.expected_reports, provider)
                 if results is None:
                     return 1
             summary = prepare(
@@ -261,6 +280,7 @@ def main(argv: list[str] | None = None) -> int:
                 export=args.export,
                 directory=args.prepared,
                 expected=args.expected_reports,
+                provider=provider,
             )
         print(json.dumps({"published": True, **summary}))
     except (OSError, ValueError, ProviderError, duckdb.Error, store.ArtifactError) as error:

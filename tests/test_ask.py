@@ -127,6 +127,7 @@ class Script:
     """Return these replies in order. An exception is raised instead."""
 
     identity = "fake/model@1"
+    embedding_model = ""
 
     def __init__(self, *replies):
         self.replies, self.messages = list(replies), []

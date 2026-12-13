@@ -37,7 +37,7 @@ erDiagram
     }
 ```
 
-The diagram models per-report relationships across files and indexes. `CSV_REPORT`, `JSONL_RECORD`, `SEARCH_ENTRY`, and `AUDIT_RECORD` are logical entries. The export and CSV each join to the DuckDB table by `id`. The audit cardinality denotes one optional per-report audit entry, which may carry several attempts. The index can contain more than one entry per ID if semantic chunking is needed.
+The diagram models per-report relationships across files and indexes. `CSV_REPORT`, `JSONL_RECORD`, `SEARCH_ENTRY`, and `AUDIT_RECORD` are logical entries. The export and CSV each join to the DuckDB table by `id`. The audit cardinality denotes one optional per-report audit entry, which may carry several attempts. Each index and the embedding table hold one entry per ID.
 
 ## Column contract
 
@@ -78,6 +78,7 @@ Preparation checks ID set equality, typed values, exact evidence and artifact co
 | File | Content |
 | --- | --- |
 | `<build>.duckdb` | The `storm_reports` table |
+| `<build>.duckdb`, table `report_embeddings` | `id` and `embedding FLOAT[]`, one row per report. Exists only if `EMBED_MODEL` was set. The manifest names the model in `embedding_model`, or holds null. |
 | `<build>.bm25.json` | Term counts and lengths per report |
 | `manifest.json` | The current build name, report count, build version, and SHA-256 of the CSV, the export, the table file and the index file |
 | `extraction_audit.jsonl` | Extraction status and provenance from the last complete run |

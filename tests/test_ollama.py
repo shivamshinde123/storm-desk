@@ -1,7 +1,10 @@
 """Local model adapter, exercised against a stub server on this machine."""
 
+import http.client
+import io
 import json
 import threading
+import urllib.error
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -62,6 +65,23 @@ def test_sends_a_schema_constrained_request_without_tools(server):
     assert "tools" not in server.body
 
 
+def test_embeds_with_an_installed_model_only(server):
+    provider = OllamaProvider("local:7b", server.url, 5, "local:7b")
+    assert provider.embedding == "ollama/local:7b@abc"
+    server.reply = {"embeddings": [[3.0, 4.0]]}
+    assert provider.embed(["hail"]) == [[0.6, 0.8]]
+    assert server.body == {"model": "local:7b", "input": ["hail"], "truncate": False}
+    for name, problem in (
+        ("hosted:cloud", "does not run locally"),
+        ("other", "not installed"),
+        ("", "EMBED_MODEL"),
+    ):
+        provider = OllamaProvider("local:7b", server.url, 5, name)
+        assert provider.embedding is None  # questions still work
+        with pytest.raises(ProviderError, match=problem):
+            provider.embed(["hail"])
+
+
 @pytest.mark.parametrize(
     ("model", "message"),
     [
@@ -102,6 +122,21 @@ def test_reports_provider_failures(server, status, reply, message):
     provider = OllamaProvider("local:7b", server.url, 5)
     server.status, server.reply = status, reply
     with pytest.raises(ProviderError, match=message):
+        provider.chat([], {})
+
+
+def test_reports_an_error_reply_that_is_cut_off(server, monkeypatch):
+    provider = OllamaProvider("local:7b", server.url, 5)
+
+    class CutOff(io.BytesIO):
+        def read(self, *args):
+            raise http.client.IncompleteRead(b"")
+
+    def fail(*args, **kwargs):
+        raise urllib.error.HTTPError(server.url, 500, "error", {}, CutOff())
+
+    monkeypatch.setattr(provider._opener, "open", fail)
+    with pytest.raises(ProviderError, match="request failed"):
         provider.chat([], {})
 
 

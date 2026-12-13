@@ -4,7 +4,7 @@ Source-grounded storm report search and deterministic analytics.
 
 **Status: extraction, prepared local data and question answering from the command line.**
 Reports can be extracted with a hosted or local model, exported, and loaded into DuckDB and a search
-index. Questions are answered over that data. The full 300-report run has not been completed.
+index. Questions are answered over that data. All 300 reports have been extracted once with the hosted model.
 The backend still returns a placeholder response and the frontend is a static page. The
 question API, the dashboard and one-command startup are not implemented yet. See
 [PLAN.md](PLAN.md) and [docs/](docs/) for the planned design.
@@ -82,15 +82,15 @@ for observed coverage and timing.
 uv run --env-file .env python -m backend.ingestion.prepare
 ```
 
-This extracts all 300 reports: about 25 minutes at the measured OpenRouter rate, or many
-hours with Ollama on a CPU. A report needs one to three requests, so the free limit of 50 a
-day without credit is not enough for one day. It reuses finished
+This extracts all 300 reports: about 20 minutes with OpenRouter, or many
+hours with Ollama on a CPU. The full run needed 406 requests, so it
+takes several days within the free limit of 50 a day without credit. It reuses finished
 checkpoints, so stop it at any time and run it again. It publishes `data/records.jsonl` and
 `data/generated/prepared/` only when every report has a valid record. Otherwise it lists the
 failed and pending IDs and exits with 1. The last line also counts partial records and
 unresolved fields.
 
-If you already have the CSV and `data/records.jsonl`, no model is needed:
+If you already have the CSV and `data/records.jsonl`, no extraction is needed:
 
 ```sh
 uv run python -m backend.ingestion.prepare --from-export
@@ -100,6 +100,23 @@ uv run python -m backend.ingestion.prepare --check
 The first command validates the export and rebuilds the data. The second only checks what is
 published. Run `--from-export` again after changing the CSV, the export, `backend/store.py` or
 `backend/retrieval/lexical.py`. Older data is refused until then.
+
+### Search by meaning (optional)
+
+Text search matches words. Set `EMBED_MODEL` in `.env` to also find reports that say the same
+thing in other words, then rebuild the data. 300 reports take about 5
+seconds with OpenRouter and a minute with Ollama.
+
+```sh
+uv run --env-file .env python -m backend.ingestion.prepare --from-export
+```
+
+- OpenRouter: `nvidia/nemotron-3.5-embed-1b:free`
+- Ollama: `nomic-embed-text`, after `ollama pull nomic-embed-text`
+
+Questions need the same `EMBED_MODEL`. Without it, or if it fails, the app picks reports by
+words alone and says so in the answer, unless it read every eligible report anyway. On four reworded test queries, word search found 12 of 37
+relevant reports and the combined search found 23.
 
 ## Ask a question
 

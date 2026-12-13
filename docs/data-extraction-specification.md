@@ -1,6 +1,6 @@
 # Storm Desk data extraction specification
 
-Status: loading, extraction, normalization, checkpoints, the validated export and artifact preparation are implemented. The full-corpus run has not been completed. Source: [Project specification, §§2 and 4–6](PROJECT_SPEC.md#4-data-contracts-and-storage). `data/storm_reports.csv` supplies event facts. The specification describes the assignment PDF rules for evidence, schema and conversions. Input and output validation applies across all 300 reports.
+Status: loading, extraction, normalization, checkpoints, the validated export and artifact preparation are implemented. The full 300-report run is [recorded below](#full-run-on-2026-12-13). Source: [Project specification, §§2 and 4–6](PROJECT_SPEC.md#4-data-contracts-and-storage). `data/storm_reports.csv` supplies event facts. The specification describes the assignment PDF rules for evidence, schema and conversions. Input and output validation applies across all 300 reports.
 
 ```mermaid
 flowchart LR
@@ -109,6 +109,22 @@ The faster compact models left supported target fields unresolved. The four-requ
 
 `nvidia/nemotron-3.5-super-vl:free` on OpenRouter extracted the same 15 reports in 65 seconds, one at a time, with five validated, five review required and five partial. Every wind, hail, casualty and dollar value matched the local 7B result. It filled six event types that the 7B model left empty, and found the damaged house in `SD-0001` and the RVs in `SD-0038`. This compares two models on 15 reports and does not measure accuracy.
 
+### Full run on 2026-12-13
+
+`nvidia/nemotron-3.5-super-vl:free` extracted all 300 reports in 19.4 minutes with 406 requests. None failed or stayed pending. The export passed the schema, ID and exact-quote checks: 198 records are validated, 44 need review and 58 are partial.
+
+| Field | Reports with a value | Unresolved |
+| --- | ---: | ---: |
+| Event type | 279 | 21 |
+| Deaths | 30 | 4 |
+| Injuries | 28 | 7 |
+| Property damage | 10 | 1 |
+| Hail size | 20 | 5 |
+| Wind speed | 102 | 3 |
+| Tornado rating | 36 | 5 |
+
+Most other reports do not state the value. Comparing all casualty, damage, hail and rating values and the 15 highest winds with their quotes showed no wrong value. A word search for missed values found that six wildfire reports state only a cost (`it had cost $ 5.0M`), which D-18 does not count as damage. It also found vague casualties, such as `multiple injuries`, which stay unresolved. This was not an independent evaluation, which is issue #8.
+
 ## Export contract
 
 Implemented in `backend/schemas/storm.py`. `StormRecord` checks structure, types, enums, bounds, value/quote pairing, and summary length. It uses a heuristic to check sentence count. `validate_against_source` checks the report ID and that each quote is an exact substring of that narrative. The field checks and semantic review described above assess whether a quote supports its value and whether the summary is grounded.
@@ -122,7 +138,7 @@ Write one serialized JSON object per line with exactly `id`, `event_type`, `deat
 | Command | Effect |
 | --- | --- |
 | `python -m backend.ingestion.prepare` | Extract every report, reusing compatible checkpoints. Publish the export, the audit and the artifacts only if every report has a usable record. |
-| `... --from-export` | Validate the existing CSV and `records.jsonl`, then rebuild the artifacts. No model is needed and the export is not changed. |
+| `... --from-export` | Validate the existing CSV and `records.jsonl`, then rebuild the artifacts. The export is not changed. A model is needed only if `EMBED_MODEL` is set. |
 | `... --check` | Open the published set and print its contents. Nothing changes. |
 
 `read_export` checks the exact bytes to be published in both write modes. It rejects invalid JSON, repeated or extra keys, `NaN`, blank lines, duplicate, unknown or missing IDs, and any quote that is not an exact substring of that report's own narrative. It cannot show that a hand-edited value agrees with its quote.

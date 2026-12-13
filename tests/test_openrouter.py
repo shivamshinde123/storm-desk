@@ -80,6 +80,37 @@ def test_sends_a_free_schema_constrained_request_without_tools(server):
     assert not {"tools", "models"} & server.body.keys()
 
 
+def test_embeds_in_batches_and_restores_the_order(server, monkeypatch):
+    monkeypatch.setattr(openrouter, "EMBEDDING_BATCH", 2)
+    provider = OpenRouterProvider(MODEL, "secret", 5, server.url, "maker/embed:free")
+    assert provider.embedding == "openrouter/maker/embed:free"
+    second, first = {"index": 1, "embedding": [0, 2]}, {"index": 0, "embedding": [1, 0]}
+    server.replies = [(200, {}, {"data": [second, first]}), (200, {}, {"data": [first]})]
+    assert provider.embed(["a", "b", "c"]) == [[1, 0], [0, 1], [1, 0]]
+    assert server.body["input"] == ["c"]
+    assert server.body["provider"]["max_price"] == {"prompt": 0}
+    for items in ([first], [first, second, first]):
+        server.replies = [(200, {}, {"data": items})]
+        with pytest.raises(ProviderError, match="incomplete"):
+            provider.embed(["a", "b"])
+
+
+def test_a_long_limit_on_embeddings_does_not_block_answers(server):
+    provider = OpenRouterProvider(MODEL, "secret", 5, server.url, "maker/embed:free")
+    server.replies = [(429, {"Retry-After": "3600"}, {}), (200, {}, DONE)]
+    with pytest.raises(ProviderError, match="HTTP 429"):
+        provider.embed(["a"])
+    assert provider.chat([], {}) == "{}"
+
+
+def test_refuses_a_paid_or_missing_embedding_model(server):
+    for name in ("maker/embed", ""):
+        provider = OpenRouterProvider(MODEL, "secret", 5, server.url, name)
+        assert provider.chat([], {}) == "{}" and provider.embedding is None
+        with pytest.raises(ProviderError, match="EMBED_MODEL"):
+            provider.embed(["a"])
+
+
 @pytest.mark.parametrize(
     ("model", "message"),
     [
@@ -111,7 +142,7 @@ def test_never_sends_the_key_to_a_redirect_target(server):
         ((200, {}, {"error": {"message": "no code"}}), 2),
         ((200, {}, {"choices": [{"error": {"code": 502}, "finish_reason": "error"}]}), 2),
         ((429, {"Retry-After": "nan"}, {}), 2),
-        ((429, {"Retry-After": "Mon, 01 Jan 1900 00:00:00 -0000", "X-RateLimit-Reset": "0"}, {}), 1),
+        ((429, {"Retry-After": "Mon, 1 Jan 1900 00:00:00 -0000", "X-RateLimit-Reset": "0"}, {}), 1),
     ],
 )
 def test_waits_out_temporary_failures(server, failure, wait):

@@ -6,6 +6,7 @@ Status: the extraction settings below are implemented. Other settings are propos
 | --- | --- | --- |
 | `LLM_PROVIDER` | `ollama` or `openrouter` | `ollama`, so sending text to a host is opt-in |
 | `APP_MODEL` | Model A for application extraction, planning and synthesis. With OpenRouter, an ID that ends in `:free` and supports structured outputs. With Ollama, an installed local model. | Required, no default. Tested with `nvidia/nemotron-3.5-super-vl:free` and `qwen2.5:7b`. |
+| `EMBED_MODEL` | Optional model for the search by meaning, from the same provider. Used during preparation and for each text search. | None, so search uses words alone. Tested with `nvidia/nemotron-3.5-embed-1b:free` and `nomic-embed-text`. |
 | `OPENROUTER_API_KEY` | Key for OpenRouter | Required for that provider. Never printed or committed. |
 | `OPENROUTER_TIMEOUT_SECONDS` | Limit for one hosted request | `120` |
 | `OLLAMA_BASE_URL` | Ollama address. The adapter accepts loopback HTTP or HTTPS and refuses redirects. | `http://127.0.0.1:11434` |
@@ -17,7 +18,7 @@ Status: the extraction settings below are implemented. Other settings are propos
 | Derived artifact location | DuckDB, indexes, optional audit and extraction cache | Extraction checkpoints use `data/generated/extractions/<report ID>.<key>.json`. Prepared data uses `data/generated/prepared/`. Override with `--checkpoints` and `--prepared`. |
 | Extraction retry and concurrency | Run reports sequentially. Checkpoint model replies and revalidate on load. | Two corrections after the first call. A provider failure leaves the report pending, and a rerun resumes it. |
 | Planner repair and request limits | Bound repair, input length, response, and execution. | One planner repair and one synthesis repair. Synthesis reads at most 8,000 characters of narrative. OpenRouter requests are tried up to five times after a rate limit or outage, with waits of at most 90 seconds. Input length `TBD`. |
-| Search configuration | BM25 baseline, optional embedding model and rank fusion | BM25 uses `k1=1.5`, `b=0.75` and 10 results by default. Proposed RRF constant `k=60` if enabled. Model, runtime top-K, and embedding tokenizer/chunk settings `TBD`. |
+| Search configuration | BM25 baseline, optional embedding model and rank fusion | BM25 uses `k1=1.5`, `b=0.75` and 10 results by default. With `EMBED_MODEL`, the 10 nearest reports are fused with it by reciprocal rank, `k=60`. Reports are embedded whole: the longest has 4,495 characters, within the limit of both tested models. |
 | Route capabilities | Analytical, retrieval, hybrid, unsupported and clarification are enabled. | Fixed in the plan schema, without a setting. Dynamic analytics is not implemented. |
 | Rounding and precision | Exact assignment conversion first, display rounding later | The answer text shows up to two decimal places, rounded half up, with trailing zeros trimmed. `computed` is not rounded. Grader tolerance `TBD`. |
 | Logs and traces | Local Python logs and JSONL traces for diagnosis or evaluation | Paths and local retention `TBD`. Redact credentials and sensitive diagnostics. |
