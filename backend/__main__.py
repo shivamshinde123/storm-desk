@@ -7,6 +7,8 @@ import os
 import shutil
 import subprocess
 import sys
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 
 import uvicorn
@@ -32,10 +34,12 @@ def prepare_data() -> bool:
             print(f"error: {path} is missing. The README says how to get it.", file=sys.stderr)
             return False
     print("Preparing the data ...", flush=True)
-    if prepare.main(["--from-export"]) == 0:
-        return True
+    with redirect_stdout(StringIO()):  # a long summary, while errors go to stderr
+        if prepare.main(["--from-export"]) == 0:
+            return True
     if os.environ.get("EMBED_MODEL", "").strip():
-        print("To start without the search by meaning, remove EMBED_MODEL from .env.", file=sys.stderr)
+        hint = "To start without the search by meaning, remove EMBED_MODEL from .env."
+        print(hint, file=sys.stderr)
     return False
 
 
@@ -47,7 +51,9 @@ def build_page() -> bool:
         return False
     print("Building the page ...", flush=True)
     for command in (["install", "--no-audit", "--no-fund"], ["run", "build"]):
-        if subprocess.run([npm, *command], cwd=FRONTEND, stdout=subprocess.DEVNULL).returncode:
+        done = subprocess.run([npm, *command], cwd=FRONTEND, capture_output=True)
+        if done.returncode:
+            print((done.stdout + done.stderr).decode(errors="replace"), file=sys.stderr)
             print(f"error: npm {' '.join(command)} failed", file=sys.stderr)
             return False
     return True
