@@ -1,6 +1,6 @@
 # Storm Desk component map
 
-The runtime and preparation parts are implemented, and the evaluation is proposed. See the related documents for file ownership and execution order. [Project specification, §§3, 7–9 and 13.2](PROJECT_SPEC.md#3-architecture-and-scope), [File layout](file-folder-structure.md), [Flow](flow.md)
+The runtime, preparation and evaluation parts are implemented. See the related documents for file ownership and execution order. [Project specification, §§3, 7–9 and 13.2](PROJECT_SPEC.md#3-architecture-and-scope), [File layout](file-folder-structure.md), [Flow](flow.md)
 
 ```mermaid
 flowchart TD

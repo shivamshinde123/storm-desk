@@ -195,6 +195,9 @@ These replace the decisions of issue #28 about the question, the notice and the 
 | Leave out a question whose result depends on a disputed label. | Its expected number would be a guess. Questions over all reports are affected most. | People check the disputed labels. |
 | Leave out "did not damage" and shares of damage by group. | The labels do not record that a report denies damage, only that it names none. | Such questions matter. |
 | Leave out calculations that match no report. | Two wrong readings also agree on "nothing". Tests cover empty results. | Never. |
+| Drop a question only if a disputed label changes its result. | The models dispute 46 event types, often between neighbors such as High Wind and Strong Wind. Dropping every question that looks at the event type left no combined question. Changed before the app answered anything. | Never. |
+| Send the input type with every embedding request. | The free endpoint treats each text as a query and the paid one does not. Recall of the search by meaning was 0.177 instead of 0.885 while credits were used. Embedding the reports as documents instead gave no better ranking (0.875), so the stored vectors stay valid. | Another embedding model is used. |
+| Publish the first run next to the run after the fixes. | Only the first one is blind. | Never. |
 | Keep the benchmark and answers in `data/evaluation/`, outside Git, and publish the numbers. | They contain words of the supplied reports. | The supplier allows publication. |
 
 ## Open questions for discussion

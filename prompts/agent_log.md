@@ -143,3 +143,17 @@ Claude Code Opus 5.5 High implemented this issue directly in the project thread.
 It was read as: the free model answers first, and at its limit a paid Claude Haiku takes over. There is no free Claude model.
 
 GPT-6.2 Sol High reported six findings. Five were fixed: a busy provider was taken for the free limit and led to payment, a request that failed after it was accepted could be paid for twice and its cost lost, the page still named an empty account, the command line did not show what it paid, and the documents did not say which Claude names are accepted. One was kept as documented in the README: an account that enforces the web plugin can still be charged for it.
+
+## GitHub issue #8 · Evaluation
+
+Claude Code Opus 5.5 High implemented this issue directly in the project thread.
+
+> yes, start with the evaluation
+
+> don't wait, use paid credits
+
+The first plan used free models of other makers. After the instruction in issue #30 to use only Claude Haiku or Sonnet, the agent asked whether it may spend up to $4 on Claude Sonnet 5.5 and Claude Haiku 4.5, and the project owner agreed.
+
+GPT-6.2 Sol High reviewed the code before any real run and reported 14 findings. They were fixed, or kept as a simpler documented choice. Among them: the scorer accepted some wrong answers and punished right ones where data was missing, labels could hold quotes that were not in the report, and failures were left out of the abstention scores.
+
+The evaluation itself found two mistakes in the app, described in [EVALUATION.md](../docs/EVALUATION.md).

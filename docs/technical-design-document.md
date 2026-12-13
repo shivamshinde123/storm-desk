@@ -105,7 +105,7 @@ All 300 reports are labelled, not a sample, so that totals over the whole set ha
 | Reference | Accepted if |
 | --- | --- |
 | A label | Both models give the same value after the conversions, at first or after reading the report again. |
-| A calculation | Both meanings of the question give the same result over the agreed labels, and the result needs no disputed label. |
+| A calculation | Both meanings of the question give the same result. Where the models dispute a label, the result must be the same with the label of either one. |
 | Relevant reports for a text question | Both scans of all reports name them. A report that only one names is ignored in scoring. |
 | An unanswerable question | Neither scan finds a report that answers it. |
 | A question that needs clarification | Both models call it ambiguous. |
