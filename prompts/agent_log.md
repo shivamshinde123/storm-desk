@@ -109,3 +109,5 @@ Claude Code Opus 5.5 High implemented this issue directly in the project thread.
 > yes do this and other fixes you said you would do now.
 
 The page was checked in Chrome with real answers at four widths. The states for loading, failure, no matches, a failed map and a missing API were forced.
+
+GPT-6.2 Sol High reported eight findings, all reproduced in a browser. They were fixed, except for one part: a failed dataset summary hid the report table, the viewer showed the previous text for a moment under a new report ID, an unanswered search marked every match as used, a clicked row did not get the focus back, the viewer did not follow a change of the window width, a metadata excerpt would be marked as narrative, the map came before the table on narrow screens, and a draft survived `New conversation`. The declined part: pins take no keyboard focus, since up to 300 tab stops would stand before the rest of the page, and the table opens the same reports.

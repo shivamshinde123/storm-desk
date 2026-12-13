@@ -59,13 +59,8 @@ export function App() {
 
   function load() {
     setLoadError(undefined);
-    Promise.all([getDataset(), getReports()]).then(
-      ([summary, rows]) => {
-        setDataset(summary);
-        setReports(rows);
-      },
-      (error: Error) => setLoadError(error.message),
-    );
+    getReports().then(setReports, (error: Error) => setLoadError(error.message));
+    getDataset().then(setDataset, () => {}); // the page works without the dates in its header
   }
   useEffect(load, []);
 
@@ -95,7 +90,7 @@ export function App() {
       setTurns([...turns, { asked: question, answer }]);
       setWaiting(undefined);
       if (answer.status === "needs_clarification") input.current!.focus();
-      if (!reports) load();
+      if (!reports || !dataset) load();
     } catch (error) {
       if (!controller.signal.aborted) setWaiting({ question, error: (error as Error).message });
     }
@@ -106,6 +101,7 @@ export function App() {
     setTurns([]);
     setWaiting(undefined);
     setViewed(undefined);
+    setDraft("");
     input.current!.focus();
   }
 
@@ -121,8 +117,7 @@ export function App() {
     }
     const byId = new Map(all.map((row) => [row.id, row]));
     const ids = matched.matching_report_ids;
-    const contributing = matched.contributing_report_ids;
-    const used = new Set(contributing.length ? contributing : ids);
+    const used = new Set(matched.contributing_report_ids);
     const order = [...ids.filter((id) => used.has(id)), ...ids.filter((id) => !used.has(id))];
     return { rows: order.flatMap((id) => byId.get(id) ?? []), points: matched.map_points, used };
   }, [reports, matched]);
@@ -146,8 +141,8 @@ export function App() {
 
   const legend = used.size < total && (
     <p className="legend">
-      <span><i className="dot" /> Used in the answer</span>
-      <span><i className="dot other" /> Also matches</span>
+      {used.size > 0 && <span><i className="dot" /> Used in the answer</span>}
+      <span><i className="dot other" /> {used.size ? "Also matches" : "Matches, not used"}</span>
     </p>
   );
   const announcement = loading
@@ -257,6 +252,40 @@ export function App() {
           </form>
         </section>
 
+        <section className="reports" aria-labelledby="table-title" aria-busy={loading}>
+          <div className="title">
+            <h2 id="table-title">
+              {matched ? "Matching reports" : "All supplied reports"}
+              {(matched || reports) && ` (${total})`}
+            </h2>
+            {legend}
+          </div>
+          {matched && (
+            <p className="note">
+              For “{matched.question}”
+              {matched.match_scope === "ranked" &&
+                " Ranked matches. Other relevant reports may exist."}
+            </p>
+          )}
+          {!reports && loadError ? (
+            <Failure message={loadError} onRetry={load} />
+          ) : !reports ? (
+            <div className="skeleton" role="status">
+              <span className="hidden">Loading the reports…</span>
+            </div>
+          ) : total === 0 ? (
+            <p className="empty">No reports match the specified filters.</p>
+          ) : (
+            <ReportTable
+              key={matched?.trace_id ?? "all"}
+              rows={rows}
+              used={used}
+              selected={viewed?.id}
+              onOpen={openReport}
+            />
+          )}
+        </section>
+
         <section className="where" aria-labelledby="map-title" aria-busy={loading}>
           <div className="title">
             <h2 id="map-title">Map</h2>
@@ -280,40 +309,6 @@ export function App() {
                 : `${points.length} of ${total} ${matched ? "matching reports" : "reports"} have coordinates to plot.`}
               {points.length < total && " The table lists all of them."}
             </p>
-          )}
-        </section>
-
-        <section className="reports" aria-labelledby="table-title" aria-busy={loading}>
-          <div className="title">
-            <h2 id="table-title">
-              {matched ? "Matching reports" : "All supplied reports"}
-              {(matched || reports) && ` (${total})`}
-            </h2>
-            {legend}
-          </div>
-          {matched && (
-            <p className="note">
-              For “{matched.question}”
-              {matched.match_scope === "ranked" &&
-                " Ranked matches. Other relevant reports may exist."}
-            </p>
-          )}
-          {loadError ? (
-            <Failure message={loadError} onRetry={load} />
-          ) : !reports ? (
-            <div className="skeleton" role="status">
-              <span className="hidden">Loading the reports…</span>
-            </div>
-          ) : total === 0 ? (
-            <p className="empty">No reports match the specified filters.</p>
-          ) : (
-            <ReportTable
-              key={matched?.trace_id ?? "all"}
-              rows={rows}
-              used={used}
-              selected={viewed?.id}
-              onOpen={openReport}
-            />
           )}
         </section>
       </main>

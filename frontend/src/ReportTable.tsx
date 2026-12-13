@@ -82,19 +82,15 @@ export function ReportTable({ rows, used, selected, onOpen }: Props) {
               <tr
                 key={row.id}
                 className={row.id === selected ? "selected" : undefined}
-                onClick={() => onOpen(row.id)}
+                onClick={(event) => {
+                  // The button has no action of its own. It gets the focus back afterwards.
+                  event.currentTarget.querySelector("button")!.focus();
+                  onOpen(row.id);
+                }}
               >
                 <th scope="row">
                   {marked && <i className={used.has(row.id) ? "dot" : "dot other"} />}
-                  <button
-                    type="button"
-                    className="link"
-                    aria-label={`Open report ${row.id}`}
-                    onClick={(event) => {
-                      event.stopPropagation(); // or else the row opens it a second time
-                      onOpen(row.id);
-                    }}
-                  >
+                  <button type="button" className="link" aria-label={`Open report ${row.id}`}>
                     {row.id}
                   </button>
                   {marked && used.has(row.id) && <span className="hidden">Used in the answer</span>}

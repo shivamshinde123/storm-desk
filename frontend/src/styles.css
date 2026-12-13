@@ -851,6 +851,10 @@ mark {
     overflow-y: auto;
   }
 
+  .where {
+    grid-area: 1 / 2;
+  }
+
   .map {
     flex: 1;
     height: auto;

@@ -7,30 +7,40 @@ const VALUES = [
   "injuries", "deaths",
 ] as const;
 
+const WIDE = matchMedia("(min-width: 75rem)");
+
 type Props = { id: string; cited: Evidence[]; onClose: () => void };
 
 /** The one place where a report is read, whichever source, row or pin opened it. */
 export function ReportViewer({ id, cited, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const [report, setReport] = useState<Report>();
-  const [error, setError] = useState<string>();
+  const [loaded, setLoaded] = useState<{ id: string; report?: Report; error?: string }>();
   const [attempt, setAttempt] = useState(0);
+  const [wide, setWide] = useState(WIDE.matches);
+  const { report, error } = loaded?.id === id ? loaded : {}; // never that of the last report
 
   useEffect(() => {
-    if (dialog.current!.open) return;
-    // Beside the page on a wide screen, where the styles make room, and over it on others.
-    if (matchMedia("(min-width: 75rem)").matches) dialog.current!.show();
-    else dialog.current!.showModal();
+    const update = () => setWide(WIDE.matches);
+    WIDE.addEventListener("change", update);
+    return () => WIDE.removeEventListener("change", update);
   }, []);
 
   useEffect(() => {
+    // Beside the page on a wide screen, where the styles make room, and over it on others.
+    const box = dialog.current!;
+    if (!box.open) wide ? box.show() : box.showModal();
+    const escape = (event: KeyboardEvent) => event.key === "Escape" && box.close();
+    document.addEventListener("keydown", escape);
+    return () => document.removeEventListener("keydown", escape);
+  }, [wide]);
+
+  useEffect(() => {
     let current = true;
-    setReport(undefined);
-    setError(undefined);
+    setLoaded(undefined);
     getReport(id).then(
-      (result) => current && setReport(result),
-      (problem: Error) => current && setError(problem.message),
+      (report) => current && setLoaded({ id, report }),
+      (error: Error) => current && setLoaded({ id, error: error.message }),
     );
     return () => {
       current = false;
@@ -44,10 +54,10 @@ export function ReportViewer({ id, cited, onClose }: Props) {
 
   return (
     <dialog
+      key={String(wide)} // a new element, since an open one cannot change its kind
       ref={dialog}
       aria-labelledby="report-title"
       onClose={onClose}
-      onKeyDown={(event) => event.key === "Escape" && dialog.current!.close()}
     >
       <div className="bar">
         <h2 id="report-title" ref={heading} tabIndex={-1}>
@@ -88,7 +98,7 @@ function Detail({ report, cited }: { report: Report; cited: Evidence[] }) {
   );
   // Without a citation, mark the words behind the extracted values instead.
   const quotes = cited.length
-    ? cited.map((source) => source.quote)
+    ? cited.map((source) => (source.evidence_kind === "narrative" ? source.quote : null))
     : [
         ...VALUES.map((field) => report[field].quote),
         ...report.damaged.map((item) => item.quote),
