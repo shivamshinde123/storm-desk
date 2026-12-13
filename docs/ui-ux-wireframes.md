@@ -40,17 +40,19 @@ flowchart TD
     Answer --> Rows[Matching report table]
     Answer --> Pins[Map points with valid coordinates]
     Answer --> Sources[Expandable source list]
+    Answer -->|follow-up| Asking
     Rows --> Viewer[Open shared report viewer]
     Pins --> Viewer
     Sources --> Viewer
     Retry --> Ready
-    Explain --> Ready
+    Explain -->|new question or short reply| Ready
 ```
 
 1. Enter a question or use an example question for an enabled route. Suggested questions cover analytics, text search and a hybrid question.
 2. Read the answer, units, dataset scope, and coverage or caveat. The answer should be visible before the table and map compete for attention.
 3. Expand sources or open a table row or pin. Show the original narrative and report ID. Highlight the exact quote if present. Label evidence based on a CSV field as metadata. If there is an accompanying narrative excerpt, present it as context for inspection.
-4. Use table controls to inspect results. The underlying exact cohort or ranked match set remains the one returned by the API. Visible page size or sorting does not reduce the map cohort or answer evidence.
+4. Ask a follow-up in the same question field, such as `What about Texas?`. Keep the earlier questions and answers visible above it, and send the last five with the request. If the returned `question` differs from what the user typed, show it above the answer. `New conversation` clears the earlier turns. The table and map show the latest answer.
+5. Use table controls to inspect results. The underlying exact cohort or ranked match set remains the one returned by the API. Visible page size or sorting does not reduce the map cohort or answer evidence.
 
 ## States and example text
 
@@ -62,8 +64,9 @@ flowchart TD
 | Partial | Show the supported portion and explain the missing portion with known/eligible coverage where available. | `2 of 4 matching reports state a damage amount.` |
 | Exact zero matches | An explicit count of zero may be shown. The table and map have no matches to display. | `No reports match the specified filters.` |
 | All relevant values unknown | Explain missing coverage and disclose any extraction failure that affects the result. Keep the matching rows if the API supplies them. Show null values as `Not reported`. | `No supported wind speeds are available for the matching reports.` |
+| Follow-up answered | Show the complete question that was answered, next to what the user typed. | `Understood as: What was the highest wind speed in Texas?` |
 | Unanswerable | Show the limitation, with any actual evidence available. | `The supplied reports do not contain insurer claim payments.` |
-| Needs clarification | Show the planner's focused question and allow a revised question. | `Should “worst” mean damage, casualties, or wind speed?` |
+| Needs clarification | Show the planner's focused question. A short reply is enough, since it is sent as a follow-up. | `Should “worst” mean damage, casualties, or wind speed?` |
 | Processing or dependency error | Show a safe error message and an available retry action. Maintain access to report detail when the data is ready. | `The question could not be processed. Try again.` |
 | Missing coordinates | Show the plotted versus matching count. Retain all matching rows. | `0 of 3 matching reports have coordinates to plot.` |
 | Map error | Show an inline fallback where the map would be. Keep the table and report viewer available. | `The map could not be displayed. Open reports from the table.` |

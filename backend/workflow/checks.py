@@ -13,7 +13,7 @@ from backend.ingestion.normalize import stated, stated_for
 from backend.schemas.plan import COUNTS, NUMERIC
 
 # A state without reports must not be dropped either, so this list is not read from the data.
-_STATES = (
+STATES = (
     "Alabama, Alaska, Arizona, Arkansas, California, Colorado, Connecticut, Delaware, Florida, "
     "Georgia, Hawaii, Idaho, Illinois, Indiana, Iowa, Kansas, Kentucky, Louisiana, Maine, "
     "Maryland, Massachusetts, Michigan, Minnesota, Mississippi, Missouri, Montana, Nebraska, "
@@ -44,9 +44,9 @@ _GROUP = re.compile(
 
 # --- Periods -----------------------------------------------------------------------------
 
-_MONTHS = [dt.date(2000, n, 1).strftime("%B") for n in range(1, 13)]
+MONTHS = [dt.date(2000, n, 1).strftime("%B") for n in range(1, 13)]
 _BEFORE_PERIOD = "in|during|since|after|before|until|through|of|from|to|by|and|between"
-_NAMES = "|".join(f"{m}|{m[:3]}" for m in _MONTHS if m not in ("March", "May")) + "|March|Mar|Sept"
+_NAMES = "|".join(f"{m}|{m[:3]}" for m in MONTHS if m not in ("March", "May")) + "|March|Mar|Sept"
 _PERIOD = re.compile(
     r"\b(?P<iso>20\d\d-\d\d-\d\d)\b"
     r"|\b(?P<us>\d{1,2}/\d{1,2}/20\d\d)\b"
@@ -97,7 +97,7 @@ def _bounds(match: re.Match, year: int) -> tuple[dt.date, dt.date]:
         return dt.date(year, month, number), dt.date(year, month, number)
     if match["only"]:
         return dt.date(int(match["only"]), 1, 1), dt.date(int(match["only"]), 12, 31)
-    month = next(n for n, name in enumerate(_MONTHS, 1) if name.startswith(match["month"][:3]))
+    month = next(n for n, name in enumerate(MONTHS, 1) if name.startswith(match["month"][:3]))
     if number := match["day"] or match["early"]:
         return dt.date(year, month, int(number)), dt.date(year, month, int(number))
     following = dt.date(year + month // 12, month % 12 + 1, 1)
@@ -165,7 +165,7 @@ def _check_period(
     text = re.sub(
         rf"\b({_BEFORE_PERIOD}) (march|may)\b", lambda m: f"{m[1]} {m[2].title()}", question
     )
-    for name in _MONTHS:
+    for name in MONTHS:
         if name not in ("March", "May"):
             text = re.sub(rf"\b{name}\b", name, text, flags=re.I)
     text = re.sub(r"\bSD-\d+\b", " ", text, flags=re.I)
@@ -248,7 +248,7 @@ def _check_states(items: list[Condition], question: str) -> list[str]:
     dropped = {str(item.value).casefold() for item in places if item.op == "ne"}
     excluding = re.search(rf"\b(?:{_EXCLUDES})\b", question, re.I)
     wrong = []
-    for state in _STATES:
+    for state in STATES:
         # "Texas County", "Kansas City" and "Ohio River" are not the state.
         name = (
             rf"(?<!West )\b{state}\b"

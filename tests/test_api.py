@@ -88,6 +88,22 @@ def test_answers_a_question_that_needs_a_calculation_and_a_description(api):
     assert FIRST in body["answer"]
 
 
+def test_answers_a_follow_up_from_the_earlier_turns(api):
+    api.model(COUNT, {"question": "How many reports are from Texas?"},
+              COUNT | {"filters": [where("state", "eq", "Texas")]})
+    first = post(api).json()
+    turn = {"question": first["question"], "answer": first["answer"]}  # as the API returned them
+    body = api.post("/ask", json={"question": "And Texas?", "history": [turn]}).json()
+    assert body["question"] == "How many reports are from Texas?"
+    assert body["matching_report_ids"] == ["T-3", "T-4"]
+
+
+@pytest.mark.parametrize("history", [[{"question": "x"}], [{"question": "x", "answer": "y"}] * 6])
+def test_refuses_an_invalid_history(api, history):
+    response = api.post("/ask", json={"question": "And Texas?", "history": history})
+    assert_failure(response, 422, "invalid_request")
+
+
 @pytest.mark.parametrize(
     ("plan", "status"),
     [

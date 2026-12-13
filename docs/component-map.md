@@ -32,16 +32,16 @@ flowchart TD
 
 | Component | Responsibility | Boundary |
 | --- | --- | --- |
-| Question and results page | Holds the question, current response, loading/error state, and selected report ID. | Reads data from the API client. Does not calculate storm metrics or source coverage for answers. |
+| Question and results page | Holds the question, earlier turns, current response, loading/error state, and selected report ID. Sends the last five turns with a follow-up. | Reads data from the API client. Does not calculate storm metrics or source coverage for answers. |
 | Matching report table | Shows the complete result cohort through table pagination or filtering for inspection. | Uses the response's matching IDs. Missing coordinates do not remove rows. Display edits do not recalculate the answer or alter the underlying answer cohort. |
 | Leaflet coordinate map | Shows only valid map points with local grid, pan and zoom. | A pin selects the same report ID that the table and evidence links use. |
 | Report evidence viewer | Shows original text, metadata or narrative provenance, and an exact quote highlight when applicable. | Loads report detail by ID from the shared API client. |
 | FastAPI endpoints and schemas (`backend/main.py`, `backend/schemas/api.py`) | Validate HTTP input, expose startup readiness and report metadata, serialize typed responses. | Validate at the boundary and delegate question execution to the workflow. No prompt logic in route adapters. |
-| Planner and workflow (`backend/workflow/planner.py`, `checks.py`, `ask.py`) | Derive the plan with the inference adapter, check enabled capabilities, and run the route. | One LLM planner supplies interpretation. Deterministic dispatch selects execution using the validated plan. |
+| Planner and workflow (`backend/workflow/followup.py`, `planner.py`, `checks.py`, `ask.py`) | Complete a follow-up question, derive the plan with the inference adapter, check enabled capabilities, and run the route. | One LLM planner supplies interpretation. Deterministic dispatch selects execution using the validated plan. |
 | Metric registry, compiler and executor (`backend/schemas/plan.py`, `backend/analytics/engine.py`) | Define supported metrics and allowed operations, bind SQL values, and compute exact results with coverage and contributors. | Operate on read-only DuckDB prepared data. Never accept model-generated SQL or count search hits as full results. |
 | Retrieval (`backend/retrieval/lexical.py`, `semantic.py`) | Rank eligible IDs with BM25, and fuse it with the embedding ranking if vectors are stored. | Uses only report IDs and original narratives from the compatible prepared artifacts. |
 | Answer and evidence validation (`backend/workflow/ask.py`, `render.py`) | Assemble typed results, enforce answerability and coverage, render analytical templates, and verify quotes and provenance. | No unsupported value or quote is forwarded. Synthesis can describe evidence but cannot calculate numeric results. |
-| Inference adapter | Wraps model/backend configuration and structured model calls. `backend/llm/provider.py` picks `OllamaProvider` or `OpenRouterProvider` for extraction, planning and synthesis. | Separates application, benchmark generator, and evaluator identities. No web/search tools or external storm evidence. |
+| Inference adapter | Wraps model/backend configuration and structured model calls. `backend/llm/provider.py` picks `OllamaProvider` or `OpenRouterProvider` for extraction, follow-ups, planning and synthesis. | Separates application, benchmark generator, and evaluator identities. No web/search tools or external storm evidence. |
 
 ## Offline
 

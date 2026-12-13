@@ -9,6 +9,7 @@ An insurance underwriter needs to ask natural-language questions about the 300 s
 | User need | Observable outcome |
 | --- | --- |
 | Compare reports by state, date, event type, or a supported metric | The answer uses the eligible records and deterministic arithmetic, with the unit and denominator visible where relevant |
+| Continue from an earlier answer | The user can ask a short follow-up or answer a clarification, and sees the complete question that was answered |
 | Find descriptions of an impact | The user can distinguish relevance-ranked hits from exhaustive matches and see the supporting report text |
 | Verify a claim | A source opens the original report and highlights the exact quoted words, or identifies source metadata as the basis for the claim |
 | Understand incomplete evidence | The user can distinguish zero matching reports, an unknown value, partial coverage, ambiguity, and a processing error |
@@ -22,6 +23,7 @@ An insurance underwriter needs to ask natural-language questions about the 300 s
 | SD-02 | P0 | Answer supported counts, comparisons, and aggregates using DuckDB and Python over the full structured cohort. | Fixtures cover zero matches, all unknown, explicit zero, partial coverage, ties, report-level deduplication, and correct contributors |
 | SD-03 | P0 | Search the original narratives for qualitative questions and return evidence-backed findings. | Representative questions return relevant source text, respect validated filters, and label ranked results as non-exhaustive |
 | SD-08 | P0 | Answer questions that need a calculation and a description of the same reports. | The calculation runs first, the description comes only from the reports that the result is about, ties are kept, and a failed description leaves the calculated part with a limitation |
+| SD-09 | P0 | Answer follow-up questions that refer to earlier questions and answers, including short replies to a clarification. | A follow-up becomes one complete question that is shown with the answer. It keeps the states, reports, months and measurements of the follow-up and adds none that the conversation lacks. An unrelated new question is answered on its own. |
 | SD-04 | P0 | Give report IDs and exact supporting words for factual claims. Identify metadata-based claims as such. Return an explicit limitation or ask for clarification when warranted. | Verify claim-to-source attribution, distinguish four answerability states and operational failure, and provide all applicable contributor IDs |
 | SD-05 | P0 | Provide a small API and a single page with question input, answer, sources, matching-report table, and map. | The user can open a report from the sources, a table row, or a map pin. Missing values display as `Not reported`, and results without valid coordinates remain in the table with no pin. |
 | SD-06 | P0 | Keep the application, benchmark, and evaluator within the source and tool constraints. | Event facts come from the CSV, and domain definitions and conversions come from the supplied materials. Use free/open-source tools or verified free inference tiers and keep credentials out of the repository. |

@@ -4,7 +4,7 @@ Source-grounded storm report search and deterministic analytics.
 
 **Status: extraction, prepared local data, question answering and the HTTP API.**
 Reports can be extracted with a hosted or local model, exported, and loaded into DuckDB and a search
-index. Questions are answered over that data. All 300 reports have been extracted once with the hosted model.
+index. Questions, including follow-ups, are answered over that data. All 300 reports have been extracted once with the hosted model.
 The frontend is still a static page. The dashboard and one-command startup are not
 implemented yet. See
 [PLAN.md](PLAN.md) and [docs/](docs/) for the planned design.
@@ -135,6 +135,10 @@ With prepared data:
 ```sh
 uv run --env-file .env python -m backend.workflow.ask "Which state has the most tornado reports?"
 ```
+
+More questions on the same line can be follow-ups: `"Which state has the most tornado reports?"
+"How many of those had injuries?"`. The `question` field shows how each one was understood. Over HTTP,
+[send the earlier turns](docs/api-specification.md#post-ask) as `history`.
 
 It prints the answer, the calculated result, quotes and report IDs as JSON. The model only
 interprets the question and quotes report text. SQL and Python calculate every number. The

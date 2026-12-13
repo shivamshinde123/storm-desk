@@ -36,8 +36,9 @@ The overall path is: explicit ingestion command → CSV validation → model A r
 
 ## Question request
 
-Implemented entry: `ask(question, prepared, provider, trace_id=None)` in `backend/workflow/ask.py` returns an `Answer`. `POST /ask` calls it. From the command line: `uv run python -m backend.workflow.ask "QUESTION"`, with `--source`, `--export` and `--prepared` for another prepared set.
+Implemented entry: `ask(question, prepared, provider, trace_id=None, history=())` in `backend/workflow/ask.py` returns an `Answer`. `POST /ask` calls it. From the command line: `uv run python -m backend.workflow.ask "QUESTION"`, with `--source`, `--export` and `--prepared` for another prepared set. Each further question on the command line can be a follow-up to those before.
 
+0. Only with `history`: `followup.standalone` sends the follow-up prompt with the earlier turns, each answer cut to 1,500 characters and followed by the county, state and date of up to ten reports that it names. `_check` refuses a question that loses or invents a detail, and one repair follows before `PlanError`. The steps below see only the complete question, and `Answer.question` returns it.
 1. `ask` opens one DuckDB cursor and calls `make_query`. That sends the planner prompt, validates the reply as a `Plan`, and calls `engine.resolve` to type each filter value and check that the question states it. `checks.check_conditions` then refuses a plan that ignores, changes or misplaces a plain condition of the question. One invalid reply gets one repair, and a second raises `PlanError`. A hail comparison without an authorized size raises `NeedsClarification`, which becomes a question to the user.
 2. `clarification` and `unsupported` return here, without IDs.
 3. `analytical`: `engine.execute` selects the cohort, then runs the aggregate, group or list query. `render.answer` writes the text and `render.limitations` the caveats. `_evidence` loads one reference per contributor and field, and raises `EvidenceError` if a stored quote is not in its report.
@@ -50,7 +51,9 @@ Implemented entry: `ask(question, prepared, provider, trace_id=None)` in `backen
 ```mermaid
 flowchart TD
     Ask[POST ask] --> Input[Validate request and prepared data]
-    Input --> Planner[LLM planner and plan validation]
+    Input -->|first question| Planner[LLM planner and plan validation]
+    Input -->|with earlier turns| Rewrite[Rewrite as one complete question and check it]
+    Rewrite --> Planner
     Planner -->|invalid output| Repair[At most one planner repair]
     Repair --> Check{Resolved valid plan?}
     Check -->|yes| Route{Validated route}

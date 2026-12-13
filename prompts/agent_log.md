@@ -81,3 +81,9 @@ Claude Code Opus 5.5 High implemented this issue directly in the project thread.
 The first sentence answers D-02: questions that combine a calculation and a description are required.
 
 GPT-6.2 Sol High reported nine findings. Six were fixed with tests or docs: a model that withdrew its failed quotes was read as "the reports do not say", health followed the answer instead of the last model call, several background checks could queue, a body in a wrong encoding returned 400, a 405 reply lacked the `Allow` header, and the README start command needed a `.env` file. The rounding of fractions to six decimals is now documented, since no supplied value is affected. Three suggestions were declined: a clarification may repeat the question to the person who asked it, 40 questions at once do not occur in a local app for one person, and missing data may be reported before an invalid question.
+
+## GitHub issue #21 · Follow-up questions
+
+Claude Code Opus 5.5 High implemented this issue directly in the project thread.
+
+> i want the functionality to ask follow up questions. that is important. update project requirements. and implement this feature.
