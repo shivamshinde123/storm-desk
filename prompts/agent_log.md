@@ -133,3 +133,13 @@ Claude Code Opus 5.5 High implemented this issue directly in the project thread.
 It was checked in Chrome with the real, used-up free limit: the page asked, `No` spent nothing, and each of eight paid questions cost less than $0.001.
 
 GPT-6.2 Sol High reported nine findings, all fixed: turning credits off did not stop a running question, a failed paid request was repeated and its cost lost, an error after the start of a free request led to payment, failed questions did not show their cost, fixed fees had no cap, an estimated cost looked like a real one, an empty account was not named in a partial answer, credits were offered where they could not help, and the spoken message left out the cost.
+
+## GitHub issue #30 · Paid Claude model without a question
+
+Claude Code Opus 5.5 High implemented this issue directly in the project thread.
+
+> Also I don't want you to show the warning or question asking if I should change to the paid version in the UI. If you run out of free credits then automatically switch to the paid ones. Don't ask a question or show anything on the frontend. Also I want you to explicitly use Claude models. Don't use Claude Opus 4, 5.5, or any Opus models. Use the models that are Claude Haiku or Claude Sonnet models. Also don't use Claude Fable models.
+
+It was read as: the free model answers first, and at its limit a paid Claude Haiku takes over. There is no free Claude model.
+
+GPT-6.2 Sol High reported six findings. Five were fixed: a busy provider was taken for the free limit and led to payment, a request that failed after it was accepted could be paid for twice and its cost lost, the page still named an empty account, the command line did not show what it paid, and the documents did not say which Claude names are accepted. One was kept as documented in the README: an account that enforces the web plugin can still be charged for it.

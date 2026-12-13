@@ -20,9 +20,9 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from backend import store
 from backend.ingestion.extract import Provider
-from backend.llm.ollama import LimitReached, Message, NoCredit, ProviderError
+from backend.llm.ollama import LimitReached, Message, ProviderError
 from backend.llm.provider import from_env
-from backend.schemas.answer import Answer, Credits
+from backend.schemas.answer import Answer
 from backend.schemas.api import (
     Dataset,
     Failure,
@@ -33,7 +33,7 @@ from backend.schemas.api import (
     ReportDetail,
     ReportRow,
 )
-from backend.workflow.ask import PLOTTABLE, EvidenceError, ask
+from backend.workflow.ask import PLOTTABLE, EvidenceError, ask, paid
 from backend.workflow.planner import PlanError
 
 log = logging.getLogger(__name__)
@@ -52,8 +52,8 @@ class Watched:
     def __getattr__(self, name: str) -> Any:
         return getattr(self._provider, name)
 
-    def with_credits(self, may_pay: Callable[[], bool]) -> "Watched":
-        """Return a copy for one question that may pay. A local model has nothing to pay."""
+    def for_question(self, may_pay: Callable[[], bool]) -> "Watched":
+        """Return a copy with its own costs. A local model has nothing to pay."""
         provider = copy(self._provider)
         provider.may_pay, provider.spent, provider.settled = may_pay, 0.0, True
         return Watched(provider, self._inference)
@@ -77,10 +77,6 @@ class Inference:
         self._lock = Lock()
         self._limit: LimitReached | None = None  # met while creating the provider
         self._check: Thread | None = None
-
-    @property
-    def ready(self) -> bool:
-        return self._provider is not None
 
     def provider(self) -> Watched:
         """Return the provider, or raise ProviderError. A failure is tried again next time."""
@@ -228,19 +224,15 @@ def report(report_id: str, data: Data) -> ReportDetail:
 
 @app.post("/ask")
 def answer(body: Question, data: Data, request: Request) -> Answer:
-    provider = inference.provider()
-    if body.use_credits:
-        # A user who stops the question or turns credits off closes the connection.
-        provider = provider.with_credits(lambda: not from_thread.run(request.is_disconnected))
-        request.state.payer = provider
-    result = ask(body.question, data, provider, trace_id(request), body.history)
-    return result.model_copy(update={"credits": credits(request)})
-
-
-def credits(request: Request) -> Credits | None:
-    """Return what the request has cost so far, if the user allowed paid credits."""
-    payer = getattr(request.state, "payer", None)
-    return payer and Credits(usd=payer.spent, complete=payer.settled)
+    # The page closes the connection of a question that it no longer needs.
+    provider = inference.provider().for_question(
+        lambda: not from_thread.run(request.is_disconnected)
+    )
+    try:
+        return ask(body.question, data, provider, trace_id(request), body.history)
+    finally:
+        if cost := paid(provider):
+            log.warning("%s: %s", trace_id(request), cost)
 
 
 # --- Errors ------------------------------------------------------------------------------
@@ -263,7 +255,7 @@ def failure(
     headers: Mapping[str, str] | None = None,
 ) -> JSONResponse:
     problem = Problem(code=code, message=message)
-    body = Failure(error=problem, trace_id=trace_id(request), credits=credits(request))
+    body = Failure(error=problem, trace_id=trace_id(request))
     return JSONResponse(body.model_dump(), status, headers)
 
 
@@ -277,12 +269,6 @@ FAILURES = {
         503,
         "inference_unavailable",
         "The question could not be processed. Try again when the model is available.",
-    ),
-    NoCredit: (
-        503,
-        "no_credit",
-        "The OpenRouter account has no credit left. Add credit there, or wait for the free"
-        " requests.",
     ),
     PlanError: (
         500,
@@ -318,12 +304,10 @@ def limit_reached(request: Request, error: LimitReached) -> JSONResponse:
         end = dt.datetime.fromtimestamp(math.ceil((error.until - 1) / 60) * 60).astimezone()
         when = f"after {end:%I:%M %p} ({end:%Z}) on {end:%B} {end.day}"
     message = (
-        "The free request limit of the model is reached. Try questions again"
+        "The request limit of the model is reached. Try questions again"
         f" {when}. You can still read the reports."
     )
-    # The page offers paid credits for the first code. They do not help while the setup is limited.
-    code = "inference_limit_reached" if inference.ready else "inference_unavailable"
-    return failure(request, 503, code, message)
+    return failure(request, 503, "inference_limit_reached", message)
 
 
 @app.exception_handler(StarletteHTTPException)

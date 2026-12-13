@@ -21,7 +21,7 @@ from backend.analytics import engine
 from backend.analytics.engine import NeedsClarification, Query, Result
 from backend.ingestion.extract import Provider
 from backend.ingestion.normalize import quote_problem
-from backend.llm.ollama import LimitReached, NoCredit, ProviderError
+from backend.llm.ollama import ProviderError
 from backend.llm.provider import from_env
 from backend.retrieval import semantic
 from backend.schemas.answer import Answer, Evidence, MapPoint
@@ -257,15 +257,6 @@ def _dropped_note(reading: Reading) -> list[str]:
     return [f"{reading.dropped} quotes were left out because the reports do not contain them."]
 
 
-def _because(error: Exception) -> str:
-    """Name a cause that the user can do something about."""
-    if isinstance(error, NoCredit):
-        return " because the OpenRouter account has no credit left"
-    if isinstance(error, LimitReached):
-        return " because the free request limit is reached"
-    return ""
-
-
 def _rank(
     prepared: store.Prepared,
     connection: duckdb.DuckDBPyConnection,
@@ -287,8 +278,7 @@ def _rank(
         except ProviderError as error:
             log.warning("the search by meaning failed: %s", error)
             notes = [
-                f"The search by meaning was unavailable{_because(error)}, so reports were matched"
-                " by words."
+                "The search by meaning was unavailable, so reports were matched by words."
             ]
         else:
             hits = semantic.fuse(hits, near)[:TOP_K]
@@ -412,8 +402,7 @@ def _analyze(
         else:
             status = "partially_answerable"
             notes.append(
-                f"The description step failed{_because(reading.failure)}, so only the calculated"
-                " part is shown."
+                "The description step failed, so only the calculated part is shown."
                 if reading.failure
                 else "The reports that were read do not describe what was asked."
             )
@@ -498,6 +487,13 @@ def ask(
     return answer
 
 
+def paid(provider: Provider) -> str:
+    """Say what a question cost, or nothing if it was free."""
+    if not provider.spent and provider.settled:
+        return ""
+    return f"paid {'' if provider.settled else 'at least '}${provider.spent:.5f}"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Answer questions from the prepared data.")
     parser.add_argument("question", nargs="+", help="each one after the first can be a follow-up")
@@ -510,8 +506,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         with store.open_prepared(args.prepared, args.source, args.export) as prepared:
             provider = from_env()
+            provider.may_pay = lambda: True  # like the page, at the free limit
             for number, question in enumerate(args.question, 1):
-                answer = ask(question, prepared, provider, history=history[-MAX_TURNS:])
+                provider.spent, provider.settled = 0.0, True
+                try:
+                    answer = ask(question, prepared, provider, history=history[-MAX_TURNS:])
+                finally:
+                    if cost := paid(provider):
+                        print(f"question {number}: {cost}", file=sys.stderr)
                 print(json.dumps(answer.model_dump(mode="json"), indent=2, ensure_ascii=False))
                 if number < len(args.question):
                     history.append(Turn(question=answer.question, answer=answer.answer))

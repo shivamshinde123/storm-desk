@@ -93,7 +93,7 @@ These rules settle details that the assignment leaves open. They are provisional
 | Offer OpenRouter free models next to Ollama, as the owner asked. Ollama stays the default. | CPU inference needed over a minute per report and up to two per question. A free hosted model took about 4 seconds per report and 3–14 per question. Report text and questions are sent only after someone sets `LLM_PROVIDER`. | The reports may not leave the machine. |
 | Use `nvidia/nemotron-3.5-super-vl:free`. | Of the free models on 2026-12-13 it is the only one tested that enforces a JSON schema and can answer without reasoning first. On the 15-report sample every measured value matched the local model, and it found six event types that the local model left empty. | OpenRouter withdraws it, or the evaluation favors another. |
 | Accept that the provider may keep prompts or train on them. | OpenRouter refuses this model if such providers are excluded. The owner was told before providing the key. The specification allows verified free tiers. | Reports become confidential. Use Ollama then. |
-| Refuse paid models, set a maximum token price of zero and turn off web search on every request. | The owner's key can spend credit. A wrong model ID or an account default must not cost money, and web search would break the source-only rule. | Superseded in part by issue #28: the user can allow credits for a question. |
+| Refuse paid models, set a maximum token price of zero and turn off web search on every request. | The owner's key can spend credit. A wrong model ID or an account default must not cost money, and web search would break the source-only rule. | Superseded in part by issue #30: questions can use a paid Claude model. |
 | Wait out short rate limits, but stop at the daily limit. | The per-minute limit clears within a minute. The daily one can take hours, and a rerun resumes from the checkpoints. | Requests run in parallel. |
 
 ## 2026-12-13 search by meaning (issue #17)
@@ -167,6 +167,21 @@ These rules settle details that the assignment leaves open. They are provisional
 | Stop paying when the connection closes. | `Turn off` and `New conversation` must end the spending of a running question. A request that is already sent cannot be taken back, so the page says that it can still cost something. | Never. |
 | Show only costs that OpenRouter reports, also for failed questions, and say if one is missing. | An estimate could be wrong in both directions. | Never. |
 | Show the cost of each answer, and set no total limit. | A question cost $0.0003 to $0.0005 in tests. A spending limit can be set for the key at OpenRouter. | Costs become noticeable. |
+
+## 2026-12-13 paid Claude model without a question (issue #30)
+
+These replace the decisions of issue #28 about the question, the notice and the paid version of the same model.
+
+| Decision | Rationale and trade-off | Revisit when |
+| --- | --- | --- |
+| Pay by itself at the free limit, and show nothing on the page. | The project owner asked for it. Anyone who runs the app with a funded key spends money without seeing it on the page, so the README says it in bold and the log holds each cost. | Others run the app with their own key. |
+| Allow only Claude Haiku and Sonnet as the paid model, with Haiku 5.5 by default. | The project owner named these two and excluded Opus and Fable. Haiku 5.5 answered ten test questions in 1 to 6 seconds for about $0.0005 each. Sonnet 5.5 costs 20 times as much. | The evaluation shows that Haiku understands too few questions. |
+| Keep the free model for free requests. | OpenRouter has no free Claude model. Answers can therefore come from two models on one day. | Every question should use Claude. |
+| Pay for the embedding of a question with the same embedding model. | Anthropic has no embedding model, and vectors of two models cannot be compared. One costs $0.0000001. | Never. |
+| Never pay for extraction. | Records must come from one model, and 300 reports are more than one question. | The export is made again. |
+| Offer `PAID_MODEL=none`. | The assignment asks for free tools, so the app must also work without payment. | Never. |
+| Pay only when OpenRouter names its own free limit in the refusal. | A busy provider also answers 429. That is not a used-up free limit, and it clears by itself. A request that was accepted and failed later is not sent again for money. | OpenRouter changes the refusal. Then the app does not pay, and says that the model is unavailable. |
+| Name an empty account only in the log. | The project owner wants nothing about payment on the page. | Never. |
 
 ## Open questions for discussion
 
