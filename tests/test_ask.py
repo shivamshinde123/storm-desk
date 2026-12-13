@@ -567,6 +567,33 @@ SPRING = [where("date", "gte", "2025-03-01"), where("date", "lt", "2025-05-01")]
         ("How many reports were there on 2025-03-15?", [where("date", "eq", "2025-03-01")], False),
         ("How many reports were there in December?",
          [where("date", "gte", "2025-12-01"), where("date", "lt", "2026-01-01")], True),
+        ("How many reports were there on or after March 15, 2025?",
+         [where("date", "gte", "2025-03-15")], True),
+        ("How many reports were there on or before March 15?",
+         [where("date", "lte", "2025-03-15")], True),
+        ("How many reports were there on March 1 or March 15, 2025?",
+         [where("date", "in", ["2025-03-01", "2025-03-15"])], True),
+        ("How many reports were there on March 1 or March 15?",
+         [where("date", "in", ["2025-03-01", "2025-03-31"])], False),
+        ("How many reports were there on March 1 or 15?",
+         [where("date", "in", ["2025-03-01", "2025-03-15"])], True),
+        ("How many reports were there from March 10 to 15?",
+         [where("date", "gte", "2025-03-10"), where("date", "lte", "2025-03-15")], True),
+        ("How many reports were there on any date except March 15, 2025?",
+         [where("date", "ne", "2025-03-15")], True),
+        ("How many reports were there on any date except March 15, 2025?",
+         [where("date", "eq", "2025-03-15")], False),
+        ("How many reports were there in Q1 2025?",
+         [where("date", "gte", "2025-01-01"), where("date", "lt", "2025-04-01")], True),
+        ("How many reports were there in the first quarter of 2025?", [], False),
+        ("How many reports were there on Christmas 2025?", [where("date", "eq", "2025-12-25")],
+         True),
+        ("In 2025, how many reports were there in March?", MARCH, True),
+        ("How many reports had hail over 1.7500005 inches?",
+         [where("hail_size_in", "gt", "1.7500005 inches")], True),
+        ("How many reports had winds below 1 m/s?", [where("wind_speed_mph", "lte", "0 mph")],
+         False),
+        ("How many reports had winds over 100 km/h?", [], False),
         ("How many reports were there in late March?", [where("date", "gte", "2025-03-20")], True),
         ("May I see how many reports there are?", [], True),
         ("How many reports are from Decatur?", [], True),
@@ -599,6 +626,7 @@ def test_filters_must_fit_the_conditions_in_the_question(prepared, question, fil
 
 
 TEXAS, DEATHS = where("state", "eq", "Texas"), where("deaths", "gt", 0)
+YEAR = [where("date", "gte", "2025-01-01"), where("date", "lt", "2026-01-01")]
 
 
 @pytest.mark.parametrize(
@@ -611,6 +639,13 @@ TEXAS, DEATHS = where("state", "eq", "Texas"), where("deaths", "gt", 0)
         ("What percentage of Texas reports recorded deaths?", [TEXAS, DEATHS], [DEATHS], True),
         ("What percentage of reports with deaths were from Texas?", [DEATHS], [TEXAS], True),
         ("What percentage of reports were from Texas?", [], [TEXAS], True),
+        ("What percentage of reports came from Texas and had deaths?", [], [TEXAS, DEATHS], True),
+        ("What percentage of the reports in 2025 came in March?", YEAR, MARCH, True),
+        ("What percentage of the reports in 2025 came in March?", YEAR, APRIL, False),
+        ("What percentage of reports with injuries had deaths?", [],
+         [where("injuries", "gt", 0), DEATHS], False),
+        ("What percentage of reports with winds over 60 mph had deaths?", [],
+         [where("wind_speed_mph", "gt", "60 mph"), DEATHS], False),
         ("What percentage of March reports had deaths?", MARCH, [DEATHS], True),
         ("What percentage of March reports had deaths?", [DEATHS], MARCH, False),
     ],
@@ -621,7 +656,10 @@ def test_a_percentage_keeps_its_group_apart_from_its_condition(
     plan = PLAN | {"operation": "percentage", "filters": filters, "percentage_of": share}
     if accepted:
         answer = ask(question, prepared, Script(plan))
-        expected = {"recorded": 50, "with": 100, "were": 40, "March": Decimal(100) / 3}
+        expected = {
+            "and had": 20, "came in": 60, "recorded": 50, "with": 100, "were": 40,
+            "March": Decimal(100) / 3,
+        }
         assert answer.computed.value == next(v for k, v in expected.items() if k in question)
     else:
         with pytest.raises(PlanError):

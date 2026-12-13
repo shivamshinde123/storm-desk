@@ -888,7 +888,14 @@ _NO_DAMAGE = re.compile(
 )
 _ALL_DENIED = re.compile(
     r"\b(?:no|without)\s+(?:(?:any|known|reported|reports?|of)\s+)*damages?\b"
-    r"(?!\s+(?:\w+\s+){0,3}(?:to|on|at)\s+(?!evaluate|report|survey|the time))",
+    r"(?![^.;,]*\b(?:to|on|at)\s+(?!evaluate|report|survey|(?:the|this|that) time))",
+    re.I,
+)
+# Anything else before the denial can be the one thing that was not damaged.
+_NO_OWNER = re.compile(
+    r"(?:\s*\b(?:there|was|were|is|are|however|fortunately|additionally|although|though|but|and|the"
+    r"|a|an|this|that|it|tornado|storm|event|hail|winds?|caused|causing|produced|producing|did|do)\b)*"
+    r"\s*",
     re.I,
 )
 _DAMAGE_CUE = re.compile(
@@ -919,15 +926,14 @@ def _denies_all(text: str, quote: str) -> bool:
     start = text.index(quote)
     sentence = _sentence(text, (start, start + len(quote)))
     for denial in _ALL_DENIED.finditer(sentence):
-        before = re.split(r"[.;,]", sentence[: denial.start()])[-1]
+        before = re.split(r"[.;,]|\b(?:and|but)\b", sentence[: denial.start()])[-1]
         after = re.split(r"[.;,]", sentence[denial.end() :])[0]
         named = any(
-            re.search(words, f"{before} {after}", re.I)
+            re.search(words, after, re.I)
             for asset, words in _ASSET_WORDS.items()
             if asset != "other"
         )
-        owner = re.search(r"\b(?:sustain|suffer|ha[ds]|have|receiv|experienc)\w*\s*$", before, re.I)
-        if not named and not owner:
+        if not named and _NO_OWNER.fullmatch(before):
             return True
     return False
 

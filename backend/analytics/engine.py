@@ -15,7 +15,7 @@ from typing import Any, NamedTuple, get_args
 
 import duckdb
 
-from backend.ingestion.normalize import question_value, stated_for
+from backend.ingestion.normalize import question_value, stated, stated_for
 from backend.schemas.answer import Computed, Group, ReportValue
 from backend.schemas.plan import COUNTS, EXTRACTED, NUMERIC, Filter, Plan
 from backend.schemas.storm import DamagedAsset, EventType, TornadoRating
@@ -40,6 +40,11 @@ _KEYS = {
 }
 
 STORED = Decimal("0.000001")  # the decimal columns in store.TABLE, which round half up
+
+def stored(value: Decimal) -> Decimal:
+    """Round as DuckDB does when it stores a value."""
+    return value.quantize(STORED, ROUND_HALF_UP)
+
 
 type Sql = tuple[str, list[Any]]
 
@@ -99,6 +104,10 @@ def _label(field: str, raw: str) -> str:
 
 # "With deaths" states no figure. These are the ways to write that a value is or is not zero.
 _PRESENCE = {("gt", 0), ("ne", 0), ("eq", 0), ("lte", 0)}
+_OTHER_UNITS = {
+    "wind_speed_mph": frozenset({"km/h", "m/s"}),
+    "hail_size_in": frozenset({"cm", "mm", "feet"}),
+}
 _COUNT_PRESENCE = _PRESENCE | {("gte", 1), ("lt", 1)}
 
 
@@ -109,11 +118,14 @@ def _checked(field: str, op: str, value: Decimal, question: str) -> str:
     itself follows the wording: "over 50" excludes 50 and "at least 50" includes it.
     """
     items = stated_for(field, question)
-    same = [item for item in items if item.value.quantize(STORED, ROUND_HALF_UP) == value]
+    same = [item for item in items if stored(item.value) == value]
     if not same:
         # A count can stand next to another figure, as in "winds over 60 and any deaths".
         named = [item for item in items if item.counts] if field in COUNTS else items
-        if not named and (op, value) in (_COUNT_PRESENCE if field in COUNTS else _PRESENCE):
+        presence = _COUNT_PRESENCE if field in COUNTS else _PRESENCE
+        units = {item.unit for item in stated(question)}
+        other = units & _OTHER_UNITS.get(field, frozenset())
+        if not named and not other and (op, value) in presence:
             return op
         raise ValueError(
             f"{field} {op} {value.normalize():f} is not in the question; copy the value and unit "
@@ -164,7 +176,7 @@ def resolve(connection: duckdb.DuckDBPyConnection, plan: Plan, question: str) ->
                 if field == "hail_size_in"
                 else f"The supplied rules cannot convert “{text}”. What is it in mph or knots?"
             )
-        return value.quantize(STORED, ROUND_HALF_UP)
+        return stored(value)
 
     def condition(item: Filter) -> Condition:
         if item.value is None:

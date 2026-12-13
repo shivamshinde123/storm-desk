@@ -7,10 +7,9 @@ shown under every answer.
 
 import datetime as dt
 import re
-from typing import NamedTuple
 
-from backend.analytics.engine import STORED, Condition, Query
-from backend.ingestion.normalize import stated_for
+from backend.analytics.engine import Condition, Query, stored
+from backend.ingestion.normalize import stated, stated_for
 from backend.schemas.plan import COUNTS, NUMERIC
 
 # A state without reports must not be dropped either, so this list is not read from the data.
@@ -25,7 +24,8 @@ _STATES = (
 # The model sees a ranked sample of the reports, so only code may compare or count them.
 _COMPARISON = re.compile(
     r"\b(?:how many|average|percentage|deadliest|costliest"
-    r"|(?:total|highest|largest|biggest|strongest|fastest|lowest|smallest|weakest)(?:\s+[\w-]+){0,3}?\s+(?:hail\w*|winds?|gusts?"
+    r"|(?:total(?!\s+(?:loss|destruction))|highest|largest|biggest|strongest|fastest|lowest|smallest|weakest)"
+    r"(?:\s+[\w-]+){0,3}?\s+(?:hail\w*|winds?|gusts?"
     r"|speeds?|sizes?|damages?|deaths?|injur\w*|fatalit\w*|numbers?|counts?|ratings?|reports?"
     r"|tornado\w*|storms?))\b",
     re.I,
@@ -56,24 +56,33 @@ _PERIOD = re.compile(
     r"|(?<![\w$./,-])(?<!than )(?<!least )(?<!most )(?<!over )(?<!above )(?<!exceeding )"
     r"(?P<only>20\d\d)\b(?![/-]|[,.]\d| (?:mph|knots|kts|dollars|people|homes|deaths|injuries))"
 )
+# The exact days of these are not worked out here, so the filters only have to be near them.
 _VAGUE = re.compile(
-    r"\b(?:spring|summer|fall|autumn|winter|season|quarter of|half|early|late|mid|middle|end of"
-    r"|start of|beginning of|week\w*|\d{1,2} (?:January|February|March|April|May|June|July|August"
-    r"|September|October|November|December))\b",
+    r"\b(?:spring|summer|fall|autumn|winter|season|Q[1-4]|quarter of|half|early|late|mid|middle"
+    r"|(?:first|second|third|fourth|last) quarter|end of|start of|beginning of|around|about"
+    r"|nights?|days?|week\w*"
+    r"|\d{1,2} (?:January|February|March|April|May|June|July|August|September|October|November"
+    r"|December))\b",
+    re.I,
+)
+_MORE_DAYS = re.compile(
+    r"\s*(?:,|to|through|and|or|&|[-–—])\s*(?:and |or )?\d{1,2}(?:st|nd|rd|th)?\b"
+)
+_BEFORE_YEAR = re.compile(
+    r"(?:^|\b(?:in|during|of|for|from|since|after|before|until|till|through|by|to|and|or|between"
+    r"|than|the|all|which|many|throughout|later|earlier|any|year))\s*$",
     re.I,
 )
 _RELATIVE = re.compile(
-    r"\b(after|since|starting(?: in| on)?|from|before|prior to|until|till|through|by)\s+$", re.I
+    r"\b(?P<since>(?:on|in) or after|no earlier than|not before|since|from"
+    r"|starting(?: in| on| from)?)\s+$"
+    r"|\b(?P<through>(?:on|in) or before|no later than|not after|through)\s+$"
+    r"|\b(?P<after>after|later than)\s+$|\b(?P<before>before|prior to|earlier than)\s+$"
+    r"|\b(?P<until>until|till|by)\s+$",
+    re.I,
 )
 
 type Span = tuple[dt.date | None, dt.date | None]  # both ends included, None is open
-
-
-class _Period(NamedTuple):
-    start: dt.date
-    end: dt.date
-    relative: str
-    position: int
 
 
 def _bounds(match: re.Match, year: int) -> tuple[dt.date, dt.date]:
@@ -97,37 +106,40 @@ def _asked(question: str, matches: list[re.Match], year: int) -> list[Span]:
     """Return the periods that the question can mean, if a month without a year is in `year`."""
     years = [match["year"] or match["only"] for match in matches]
     year = int(next((y for y in reversed(years) if y), year))
+    if any(match["month"] and not match["year"] for match in matches):
+        # "In 2025, how many were in March?" asks about March.
+        matches = [match for match in matches if not match["only"]]
     day = dt.timedelta(days=1)
     plain, low, high = [], [], []
     for match in matches:
         start, end = _bounds(match, int(match["year"] or year))
         before = _RELATIVE.search(question[: match.start()])
-        word = before[1].lower().split()[0] if before else ""
+        word = before.lastgroup if before else ""
         if re.match(r"\s+(?:or later|onwards?|and later)\b", question[match.end() :]):
             word = "since"
         if word == "after":
             low.append(end + day)
-        elif word in ("since", "starting", "from"):
+        elif word == "since":
             low.append(start)
-        elif word in ("before", "prior"):
+        elif word == "before":
             high.append([start - day])
-        elif word in ("until", "till", "by"):
+        elif word == "until":
             high.append([end, start - day])  # common use differs on whether it is included
         elif word == "through":
             high.append([end])
         else:
-            plain.append(_Period(start, end, word, match.start()))
+            plain.append((start, end, match.start()))
     if len(plain) > 1:
-        joined = question[plain[0].position : plain[-1].position]
-        ranged = re.search(r"\bbetween\s+$", question[: plain[0].position]) or re.search(
+        joined = question[plain[0][2] : plain[-1][2]]
+        ranged = re.search(r"\bbetween\s+$", question[: plain[0][2]]) or re.search(
             r"\b(?:to|through)\b|[-–—]", joined
         )
         ordered = sorted(plain)
-        gap = any(b.start > a.end + day for a, b in zip(ordered, ordered[1:], strict=False))
+        gap = any(b[0] > a[1] + day for a, b in zip(ordered, ordered[1:], strict=False))
         if gap and not ranged:
             raise ValueError("the question names separate periods; ask which one in clarification")
-    first = max(low) if low else min((p.start for p in plain), default=None)
-    last = [max(p.end for p in plain)] if plain else [None]
+    first = max(low) if low else min((p[0] for p in plain), default=None)
+    last = [max(p[1] for p in plain)] if plain else [None]
     return [(first, end) for end in (high[0] if high else last)]
 
 
@@ -144,7 +156,10 @@ def _planned(conditions: list[Condition]) -> Span:
     return max(low, default=None), min(high, default=None)
 
 
-def _check_period(query: Query, question: str, first: dt.date, last: dt.date) -> None:
+def _check_period(
+    question: str, used: list[Condition], first: dt.date, last: dt.date
+) -> None:
+    """Refuse date filters that cannot be what the question asks. `used` holds only those."""
     text = re.sub(
         rf"\b({_BEFORE_PERIOD}) (march|may)\b", lambda m: f"{m[1]} {m[2].title()}", question
     )
@@ -155,31 +170,60 @@ def _check_period(query: Query, question: str, first: dt.date, last: dt.date) ->
     matches = list(_PERIOD.finditer(text))
     if not matches:
         return
-    used = [i for i in query.filters if i.field == "date"]
-    used = used or [i for i in query.percentage_of if i.field == "date"]
-    if _VAGUE.search(text):
-        if not used:
-            raise ValueError("the question states a period; add date filters for it")
+    if any(re.search(rf"\b(?:{_EXCLUDES})\s+$", text[: m.start()], re.I) for m in matches):
+        if not any(item.op == "ne" for item in used):
+            raise ValueError("the question excludes a day; use date ne for it")
         return
-    years = {first.year, last.year, *range(first.year, last.year)}
+    years = range(first.year, last.year + 1)
     try:
-        asked = [span for year in sorted(years) for span in _asked(text, matches, year)]
-    except ValueError as error:
-        if "periods" in str(error):
-            raise
+        bounds = [[_bounds(match, int(match["year"] or y)) for match in matches] for y in years]
+    except ValueError:
         return  # not a date, such as February 30
 
     def inside(span: Span) -> Span:
         return max(span[0] or first, first), min(span[1] or last, last)
 
+    if all(match["iso"] or match["us"] or match["day"] or match["early"] for match in matches):
+        days = [sorted({start for start, _ in spans}) for spans in bounds]
+        if len(used) == 1 and used[0].op == "in" and sorted(set(used[0].value)) in days:
+            return
     planned = _planned(used)
     covered = inside(planned)
+    loose = _VAGUE.search(text) or any(
+        _MORE_DAYS.match(text, match.end())
+        if match["day"]
+        else match["only"] and not _BEFORE_YEAR.search(text[: match.start()])
+        for match in matches
+    )
+    if loose:
+        month = dt.timedelta(days=31)
+        near = any(
+            (planned[0] or first) <= end + month and (planned[1] or last) >= start - month
+            for spans in bounds
+            for start, end in spans
+        )
+        if not used or not near:
+            raise ValueError("the question states a period; add the date filters for it")
+        return
+    asked = [span for year in years for span in _asked(text, matches, year)]
     if planned in asked or (covered[0] <= covered[1] and covered in map(inside, asked)):
         return
     low, high = asked[0]
     wanted = [f"date gte {low}"] if low else []
     wanted += [f"date lt {high + dt.timedelta(days=1)}"] if high else []
     raise ValueError(f"the date filters do not match the question; use {' and '.join(wanted)}")
+
+
+def _check_periods(query: Query, question: str, first: dt.date, last: dt.date) -> None:
+    group = [item for item in query.filters if item.field == "date"]
+    share = [item for item in query.percentage_of if item.field == "date"]
+    phrase = _GROUP.search(question)
+    if share and phrase:
+        # "What percentage of the reports in 2025 came in March?" has two periods.
+        _check_period(phrase[1], group, first, last)
+        _check_period(question[phrase.end(1) :], share, first, last)
+    else:
+        _check_period(question, group or share, first, last)
 
 
 # --- Places, figures and groups ----------------------------------------------------------
@@ -214,21 +258,28 @@ def _check_states(items: list[Condition], question: str) -> list[str]:
     return wrong
 
 
+_COUNT_WORDS = {"deaths": r"\b(?:deaths?|fatal\w*|killed)\b", "injuries": r"\binjur\w*"}
+
+
 def _check_percentage(query: Query, question: str) -> None:
     """Keep the group, which is the denominator, apart from the condition."""
-    if any(item in query.filters for item in query.percentage_of):
-        raise ValueError("the same condition is in filters and percentage_of; keep one of them")
-    fields = {item.field for item in query.percentage_of}
-    places = fields & {"state", "county", "date", "id"}
-    if places and fields - places:
-        raise ValueError(f"put {', '.join(sorted(places))} in filters, not in percentage_of")
-    group = _GROUP.search(question)
-    if not group:
+    phrase = _GROUP.search(question)
+    if not phrase:
         return
+    group, rest = phrase[1], question[phrase.end(1) :]
+
+    def describes_group(item: Condition) -> bool:
+        if item.field == "date":
+            return bool(_PERIOD.search(group)) and not _PERIOD.search(rest)
+        if item.field in NUMERIC:
+            words = _COUNT_WORDS.get(item.field)
+            if words and re.search(words, group, re.I) and not re.search(words, rest, re.I):
+                return True
+            return any(stored(f.value) in _values(item) for f in stated_for(item.field, group))
+        return any(str(value).casefold() in group.casefold() for value in _values(item) if value)
+
     for item in query.percentage_of:
-        values = item.value if isinstance(item.value, list) else [item.value]
-        named = any(str(value).casefold() in group[1].casefold() for value in values if value)
-        if named or (item.field == "date" and _PERIOD.search(group[1])):
+        if describes_group(item):
             raise ValueError(
                 f"{item.field} describes the group in the question; put it in filters, and put "
                 "the condition whose share is asked in percentage_of"
@@ -255,7 +306,7 @@ def check_conditions(query: Query, question: str, first: dt.date, last: dt.date)
             if any(other.value != item.value for other in others):
                 raise ValueError(f"one report has one {item.field}; use in with a list of values")
     _check_percentage(query, question)
-    _check_period(query, question, first, last)
+    _check_periods(query, question, first, last)
 
     missing = _check_states(items, question)
     ids = {str(v).upper() for i in items if i.field == "id" for v in _values(i)}
@@ -263,11 +314,15 @@ def check_conditions(query: Query, question: str, first: dt.date, last: dt.date)
     if plan.route != "retrieval":
         if not any(item.field == "tornado_rating" for item in items):
             missing += re.findall(r"\bEF[\s-]?[0-5]\b", question, re.I)
+        if not any(item.field == "wind_speed_mph" for item in items):
+            # The engine asks for mph if the plan has the filter.
+            speeds = [f for f in stated(question) if f.unit in ("km/h", "m/s")]
+            missing += [f"{speed.value} {speed.unit}" for speed in speeds]
         for field in sorted(NUMERIC):
             used = {value for item in items if item.field == field for value in _values(item)}
             for figure in stated_for(field, question):
                 sure = figure.counts == field if field in COUNTS else figure.unit
-                if sure and figure.value.quantize(STORED) not in used:
+                if sure and stored(figure.value) not in used:
                     missing.append(f"{field} {figure.value.normalize():f}")
     if missing:
         raise ValueError(

@@ -172,8 +172,13 @@ class Plan(Contract):
                 f"the metric of {self.operation} must be {names}. If the question asks about "
                 "something else, use route unsupported with unmodeled_calculation"
             )
-        if (self.operation == "percentage") != bool(self.percentage_of):
-            raise ValueError("percentage_of is for percentage, which needs it")
+        if self.operation == "percentage" and not self.percentage_of:
+            raise ValueError(
+                "percentage needs percentage_of: put the condition whose share is asked there, and "
+                "only the group of reports in filters"
+            )
+        if self.operation != "percentage" and self.percentage_of:
+            raise ValueError("percentage_of is only for percentage; use filters")
         if self.operation == "list_reports":
             if self.group_by:
                 raise ValueError("list_reports cannot be grouped")

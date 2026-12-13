@@ -45,7 +45,7 @@ A condition on an extracted field has three outcomes. It is null when the report
 | --- | --- |
 | A measurement, amount or casualty number | A filter on that field has the same converted value and the same direction. Code corrects only the limit itself, such as `gte` for "over". A value of zero or one that the question does not state is accepted only to say that something occurred or not. |
 | A state | It is included, or excluded if the question excludes it. This also covers states without reports. |
-| A date, month or year | The date filters select exactly that period. Vague periods, such as "late March", only need some date filter. |
+| A date, month or year | The date filters select exactly that period, with "after", "since", "on or before" and similar words. If the exact days are not certain, such as "late March", "Q1" or "March 1 or 15", the filters only have to be near the named month or year. |
 | A report ID or EF rating | A filter uses it. |
 | "Percentage of X that Y" | X is in `filters` and Y in `percentage_of`. |
 

@@ -697,6 +697,8 @@ def test_separates_no_damage_from_unknown_damage():
         "No tree damage was reported.": "not_stated",
         "The gazebo had no damage.": "not_stated",
         "There was no additional damage.": "not_stated",
+        "The swimming pool was left with no damage.": "not_stated",
+        "No damage was reported to the swimming pool.": "not_stated",
     }.items():
         assert normalize_damaged(denial, [], denial)[0].status == status, denial
     assert normalize_damaged("The barn had no damage.", [], "no damage")[0].status == "not_stated"
