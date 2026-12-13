@@ -74,9 +74,9 @@ Record and answer quality jointly represent 60% of the available points. Evaluat
 
 | Priority | Capability |
 |---|---|
-| P0 — required | Extract all 300 records in the required schema; validate evidence; analytical queries; original-text search; source IDs/quotes; abstention; API; UI; map; submission materials |
+| P0 — required | Extract all 300 records in the required schema; validate evidence; analytical queries; original-text search; hybrid analytics plus explanation; source IDs/quotes; abstention; API; UI; map; submission materials |
 | P0 — correctness | Null versus zero; wind/hail normalization; deterministic maxima and arithmetic; missing-data coverage; no numerical invention |
-| P1 — proposed quality improvements | LLM planner, filtered BM25/vector retrieval, hybrid analytics plus explanation, textual `remaining_information`, regression evaluation including abstention recall and precision |
+| P1 — proposed quality improvements | LLM planner, filtered BM25/vector retrieval, textual `remaining_information`, regression evaluation including abstention recall and precision |
 | P2 — stretch | Dynamic extraction plus analytics for fields not in the assignment, cached ad hoc attributes, full retrieval ablation, richer automated evaluation dashboard |
 | Out of scope | External weather data, domain reference tables, coded event figures, external event enrichment, predictions, insured-loss estimates, multiple autonomous agents, complex production infrastructure |
 
@@ -584,7 +584,7 @@ LangGraph is recommended to coordinate the planner, retrieval, SQL execution, ev
 |---|---|---|---|
 | Structured analytical | Which state has the most tornado reports? | Validated plan → SQL over structured records | P0 |
 | Qualitative retrieval | Describe damage from tornado reports in Missouri. | Filtered BM25/vector retrieval → evidence-backed explanation | P0 |
-| Hybrid | What is the highest reported wind speed in Kansas, and what damage was described in that report? | SQL first → retrieve specific winning report(s) → explanation | P1 |
+| Hybrid | What is the highest reported wind speed in Kansas, and what damage was described in that report? | SQL first → retrieve specific winning report(s) → explanation | P0 |
 | Dynamic extraction + analytics (formerly unstructured analytical) | What is the average reported tornado path length in Missouri? | Exhaustive eligible narratives → ad hoc extraction → Python/SQL | P2 |
 | Unsupported / clarification | Which insurance company paid the most claims? | Answerability checks → abstain or clarify | P0 |
 
@@ -1261,7 +1261,7 @@ The following budget is a proposed task estimate, not a measured execution durat
 | README, packaging, actual prompts and recording | 20 | Agent assists docs; human verifies and records |
 | **Total** | **240** | |
 
-If behind schedule, first simplify retrieval to BM25 plus validated filters (add embeddings if feasible), use plain Python graph-equivalent dispatch if LangGraph setup is a blocker, and reduce optional evaluation breadth. Do not remove extraction validation, deterministic analytics, original sources, abstention, the report table or map to make room for enhancements. No dynamic analytics until mandatory routes work. Use the additional allowed two hours only for improving required functionality, running extraction, addressing actual failures and completing submission. Stop at six hours as instructed.
+If behind schedule, first simplify retrieval to BM25 plus validated filters (add embeddings if feasible), use plain Python graph-equivalent dispatch if LangGraph setup is a blocker, and reduce optional evaluation breadth. Do not remove extraction validation, deterministic analytics, hybrid answers, original sources, abstention, the report table or map to make room for enhancements. No dynamic analytics until mandatory routes work. Use the additional allowed two hours only for improving required functionality, running extraction, addressing actual failures and completing submission. Stop at six hours as instructed.
 
 ### 15.2 Proposed short `PLAN.md` draft
 

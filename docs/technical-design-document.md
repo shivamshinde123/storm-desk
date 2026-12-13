@@ -1,6 +1,6 @@
 # Storm Desk technical design
 
-Planning status: proposed. Source: [Project specification, §§3–10 and 12–15](PROJECT_SPEC.md#3-architecture-and-scope). The [decision log](decision.md#open-questions-for-discussion) tracks assumptions and unresolved choices, including hybrid scope, ambiguous extraction, model selection, and limits. The design targets one local assessment installation with a fixed 300-report dataset.
+Planning status: proposed. Source: [Project specification, §§3–10 and 12–15](PROJECT_SPEC.md#3-architecture-and-scope). The [decision log](decision.md#open-questions-for-discussion) tracks assumptions and unresolved choices, including ambiguous extraction, model selection, and limits. The design targets one local assessment installation with a fixed 300-report dataset.
 
 ## Preparation and extraction
 
@@ -58,7 +58,7 @@ Implemented limits: BM25 returns up to 10 reports. The model reads them in rank 
 - Resolve exact filters in DuckDB before ranking. Use BM25 for lexical ranking. With stored vectors, DuckDB ranks the 10 nearest eligible reports by cosine similarity, and reciprocal rank fusion (`k=60`) merges both rankings. Treat ranking parameters as starting configurations to validate, with `K=10` used for the proposed Recall@10 evaluation.
 - Start with one index entry per original narrative. The longest narrative has 4,495 characters, which both tested embedding models accept whole, so there are no chunks. Ollama is told to refuse a text that is too long, not to cut it.
 - Provide the synthesis model with selected original narratives and IDs. Ask for structured claims linked to exact source evidence. Validate the quote belongs to the claimed report, is an exact substring, and supports the linked field or claim. Record retrieval scope. Broaden search or inspect eligible text when warranted before stating evidence was not found. A top-K miss or similarity score cannot establish dataset-wide absence.
-- If hybrid is enabled, perform analytics first. Use the winning report IDs or selected result cohort to scope qualitative evidence. Propagate ties and coverage from the analytical result. A failed retrieval explanation is an operational error. In hybrid, a failure in the qualitative stage may leave a validated analytical portion that can be shown with a limitation.
+- For hybrid, perform analytics first. Use the winning report IDs or selected result cohort to scope qualitative evidence. Propagate ties and coverage from the analytical result. A failed retrieval explanation is an operational error. In hybrid, a failure in the qualitative stage may leave a validated analytical portion that can be shown with a limitation.
 - If dynamic analytics is later enabled, enumerate all eligible narratives, extract evidence-bearing candidates for the attribute, apply only supported units, and compute deterministically with coverage. A stretch route should never estimate exact totals from text search hits.
 
 ## Answerability and failure handling
