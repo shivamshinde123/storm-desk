@@ -29,8 +29,9 @@ commands below read it with `uv run --env-file .env`.
 | Report text and questions | Sent to OpenRouter and the model's provider, which may keep them or train on them | Stay on this machine |
 | Limits | 20 requests a minute, and 50 a day, or 1,000 a day after buying $10 of credit once | None |
 
-Only OpenRouter models with an ID ending in `:free` are accepted, and each request sets a
-maximum price of zero, so the key is never charged. The model must support structured outputs. Free
+Only OpenRouter models with an ID ending in `:free` are accepted. Each request sets a maximum
+token price of zero and turns off web search, which costs extra if an account enables it by
+default. The model must support structured outputs. Free
 models need the free-model training option in your [privacy settings](https://openrouter.ai/settings/privacy).
 Models that Ollama runs in the cloud are refused.
 
@@ -80,8 +81,9 @@ for observed coverage and timing.
 uv run --env-file .env python -m backend.ingestion.prepare
 ```
 
-This extracts all 300 reports: under half an hour at the measured OpenRouter rate, or many
-hours with Ollama on a CPU. It reuses finished
+This extracts all 300 reports: about 25 minutes at the measured OpenRouter rate, or many
+hours with Ollama on a CPU. A report needs one to three requests, so the free limit of 50 a
+day without credit is not enough for one day. It reuses finished
 checkpoints, so stop it at any time and run it again. It publishes `data/records.jsonl` and
 `data/generated/prepared/` only when every report has a valid record. Otherwise it lists the
 failed and pending IDs and exits with 1. The last line also counts partial records and

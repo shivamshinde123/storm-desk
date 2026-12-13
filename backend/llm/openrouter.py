@@ -2,10 +2,12 @@
 
 import http.client
 import json
+import math
 import os
 import time
 import urllib.error
 import urllib.request
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 from backend.llm.ollama import Message, NoRedirects, ProviderError
@@ -17,20 +19,23 @@ OPTIONS = {"temperature": 0, "seed": 0, "max_tokens": 8192, "reasoning": {"enabl
 ATTEMPTS = 5
 LONGEST_WAIT = 90.0  # seconds; the per-minute limit clears within this, the daily one does not
 _TEMPORARY = (408, 429, 500, 502, 503, 504, 529)
+_DROPPED = (ConnectionResetError, ConnectionAbortedError, http.client.IncompleteRead)
 
 
 class OpenRouterProvider:
     """One free model, with no tools, plugins or web search.
 
-    Only `:free` models are accepted, and each request sets a maximum price of zero, so a key
-    with credit on it cannot be charged.
+    Only `:free` models are accepted, and each request sets a maximum token price of zero and
+    turns off web search, which an account can enable by default and which costs extra.
     """
 
     def __init__(self, model: str, key: str, timeout: float, url: str = URL) -> None:
         if not model.endswith(":free"):
             raise ProviderError(f"model {model!r} is not free; use an ID that ends in :free")
         self._url = url
+        self._key = key
         self._timeout = timeout
+        self._blocked_until = 0.0  # when a long rate limit ends
         self._headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
         # A redirect would carry the key to another address.
         self._opener = urllib.request.build_opener(NoRedirects())
@@ -70,29 +75,38 @@ class OpenRouterProvider:
                     "type": "json_schema",
                     "json_schema": {"name": "reply", "strict": True, "schema": schema},
                 },
+                "plugins": [{"id": "web", "enabled": False}],
                 "provider": {
                     "require_parameters": True,  # never drop the schema silently
                     "max_price": {"prompt": 0, "completion": 0},
                 },
             },
         )
-        choice = (reply.get("choices") or [{}])[0]
-        content = (choice.get("message") or {}).get("content")
-        if not isinstance(content, str) or not content or choice.get("finish_reason") == "error":
+        try:
+            choice = reply["choices"][0]
+            content = choice["message"]["content"]
+            done = choice.get("finish_reason") != "error"
+        except (AttributeError, LookupError, TypeError):
+            content, done = None, False
+        if not isinstance(content, str) or not content or not done:
             raise ProviderError("OpenRouter returned no completed message")
         return content
 
     def _request(self, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         """Send one request, waiting out short rate limits and provider outages."""
+        if time.time() < self._blocked_until:
+            raise ProviderError("OpenRouter's rate limit for this key is still in force")
         for attempt in range(1, ATTEMPTS + 1):
             status, headers, reply = self._send(path, body)
             if status == 200:
                 return reply
             wait = _wait(headers, attempt)
             if status not in _TEMPORARY or attempt == ATTEMPTS or wait > LONGEST_WAIT:
+                if status == 429 and wait > LONGEST_WAIT:
+                    self._blocked_until = time.time() + wait
                 break
             time.sleep(wait)
-        detail = str(reply.get("error", reply))[:500]
+        detail = str(reply.get("error", reply)).replace(self._key, "[key]")[:500]
         raise ProviderError(f"OpenRouter returned HTTP {status}: {detail}")
 
     def _send(self, path: str, body: dict[str, Any] | None) -> tuple[int, Any, dict[str, Any]]:
@@ -110,23 +124,35 @@ class OpenRouterProvider:
                 return error.code, error.headers, {"error": text}
         # Unreachable, timed out, cut off, or not JSON.
         except (OSError, ValueError, http.client.HTTPException) as error:
+            # A dropped connection is worth a retry. A timeout or no network is not.
+            if isinstance(getattr(error, "reason", error), _DROPPED):
+                return 502, {}, {"error": f"connection lost: {error}"}
             raise ProviderError(f"OpenRouter request failed: {error}") from error
         if not isinstance(reply, dict):
             raise ProviderError("OpenRouter returned an unexpected reply")
         # An upstream failure can arrive as a successful response that holds only an error.
-        if isinstance(failure := reply.get("error"), dict):
-            code = failure.get("code")
-            return code if isinstance(code, int) and code != 200 else 502, headers, reply
+        choices = reply.get("choices")
+        first = choices[0] if isinstance(choices, list) and choices else None
+        for part in (reply, first):
+            if isinstance(part, dict) and isinstance(failure := part.get("error"), dict):
+                code = failure.get("code")
+                code = code if isinstance(code, int) and code != 200 else 502
+                return code, headers, {"error": failure}
         return status, headers, reply
 
 
 def _wait(headers: Any, attempt: int) -> float:
     """Return the seconds to wait before a retry: the server's hint, or a doubling delay."""
-    try:
-        if hint := headers.get("Retry-After"):
-            return max(float(hint), 1.0)
-        if reset := headers.get("X-RateLimit-Reset"):  # milliseconds since 1970
-            return max(float(reset) / 1000 - time.time(), 1.0)
-    except ValueError:
-        pass
+    now = time.time()
+    for name, read in (
+        ("Retry-After", float),
+        ("Retry-After", lambda date: parsedate_to_datetime(date).timestamp() - now),
+        ("X-RateLimit-Reset", lambda milliseconds: float(milliseconds) / 1000 - now),
+    ):
+        try:
+            wait = read(headers.get(name))
+        except (TypeError, ValueError):  # absent or malformed
+            continue
+        if math.isfinite(wait):
+            return max(wait, 1.0)
     return 2.0**attempt

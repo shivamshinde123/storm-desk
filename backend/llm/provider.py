@@ -13,4 +13,7 @@ def from_env() -> OllamaProvider | OpenRouterProvider:
     name = os.environ.get("LLM_PROVIDER", "").strip().lower() or "ollama"
     if name not in _PROVIDERS:
         raise ProviderError(f"LLM_PROVIDER must be ollama or openrouter, not {name!r}")
-    return _PROVIDERS[name].from_env()
+    try:
+        return _PROVIDERS[name].from_env()
+    except ValueError as error:  # a timeout that is not a number
+        raise ProviderError(f"invalid {name} setting: {error}") from error

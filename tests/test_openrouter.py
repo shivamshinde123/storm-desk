@@ -3,6 +3,7 @@
 import json
 import threading
 import time
+from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -75,7 +76,8 @@ def test_sends_a_free_schema_constrained_request_without_tools(server):
     assert server.body["response_format"]["json_schema"]["schema"] == {"type": "object"}
     assert server.body["provider"]["max_price"] == {"prompt": 0, "completion": 0}
     assert server.body["provider"]["require_parameters"] is True
-    assert not {"tools", "plugins", "models"} & server.body.keys()
+    assert server.body["plugins"] == [{"id": "web", "enabled": False}]
+    assert not {"tools", "models"} & server.body.keys()
 
 
 @pytest.mark.parametrize(
@@ -107,6 +109,8 @@ def test_never_sends_the_key_to_a_redirect_target(server):
         # An upstream failure can arrive as a success.
         ((200, {}, {"error": {"code": 503, "message": "overloaded"}}), 2),
         ((200, {}, {"error": {"message": "no code"}}), 2),
+        ((200, {}, {"choices": [{"error": {"code": 502}, "finish_reason": "error"}]}), 2),
+        ((429, {"Retry-After": "nan"}, {}), 2),
     ],
 )
 def test_waits_out_temporary_failures(server, failure, wait):
@@ -124,13 +128,47 @@ def test_waits_until_the_rate_limit_resets(server):
     assert 20 < server.waits[0] <= 30
 
 
+def test_reads_a_date_as_the_end_of_the_wait(server):
+    provider = connect(server)
+    end = formatdate(time.time() + 60, usegmt=True)
+    server.replies = [(429, {"Retry-After": end}, {}), (200, {}, DONE)]
+    provider.chat([], {})
+    assert 50 < server.waits[0] <= 60
+
+
+def test_stops_sending_until_the_daily_limit_resets(server):
+    provider = connect(server)
+    reset = str(int((time.time() + 3600) * 1000))
+    server.replies = [(429, {"X-RateLimit-Reset": reset}, {}), (200, {}, DONE)]
+    with pytest.raises(ProviderError, match="HTTP 429"):
+        provider.chat([], {})
+    with pytest.raises(ProviderError, match="still in force"):
+        provider.chat([], {})
+    assert len(server.replies) == 1 and len(server.keys) == 2  # the listing and one attempt
+
+
+def test_retries_a_dropped_connection_but_not_a_timeout(server, monkeypatch):
+    provider = connect(server)
+    failures = [ConnectionResetError("reset"), TimeoutError("slow")]
+
+    def fail(*args, **kwargs):
+        raise failures.pop(0)
+
+    monkeypatch.setattr(provider._opener, "open", fail)
+    with pytest.raises(ProviderError, match="slow"):
+        provider.chat([], {})
+    assert server.waits == [2]
+
+
 @pytest.mark.parametrize(
     ("reply", "message", "waits"),
     [
         ((401, {}, {"error": "bad key"}), "HTTP 401.*bad key", 0),
         ((429, {"X-RateLimit-Reset": "99999999999999"}, {"error": "daily"}), "429.*daily", 0),
         ((503, {}, {"error": "down"}), "HTTP 503.*down", openrouter.ATTEMPTS - 1),
+        ((401, {}, {"error": "Bearer secret"}), r"Bearer \[key\]", 0),
         ((200, {}, {"choices": []}), "no completed message", 0),
+        ((200, {}, {"choices": [None]}), "no completed message", 0),
         ((200, {}, {"choices": [{"message": {"content": ""}}]}), "no completed message", 0),
         (
             (200, {}, {"choices": [{"message": {"content": "{"}, "finish_reason": "error"}]}),
@@ -155,6 +193,15 @@ def test_reports_lasting_failures(server, reply, message, waits):
         ({"LLM_PROVIDER": "OpenRouter", "APP_MODEL": MODEL}, "OPENROUTER_API_KEY"),
         ({"LLM_PROVIDER": "openrouter", "OPENROUTER_API_KEY": "x"}, "APP_MODEL"),
         ({"LLM_PROVIDER": "other"}, "must be ollama or openrouter"),
+        (
+            {
+                "LLM_PROVIDER": "openrouter",
+                "APP_MODEL": MODEL,
+                "OPENROUTER_API_KEY": "x",
+                "OPENROUTER_TIMEOUT_SECONDS": "abc",
+            },
+            "invalid openrouter setting",
+        ),
     ],
 )
 def test_chooses_the_configured_provider(monkeypatch, settings, message):
