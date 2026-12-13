@@ -1,8 +1,258 @@
-from fastapi import FastAPI
+"""The HTTP API over the prepared data and the question workflow."""
 
-app = FastAPI(title="Storm Desk")
+import json
+import logging
+import uuid
+from collections.abc import AsyncIterator, Iterator, Mapping
+from contextlib import asynccontextmanager
+from threading import Lock, Thread
+from typing import Annotated, Any
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from backend import store
+from backend.ingestion.extract import Provider
+from backend.llm.ollama import Message, ProviderError
+from backend.llm.provider import from_env
+from backend.schemas.answer import Answer
+from backend.schemas.api import (
+    Dataset,
+    Failure,
+    Health,
+    InferenceStatus,
+    Problem,
+    Question,
+    ReportDetail,
+)
+from backend.workflow.ask import EvidenceError, ask
+from backend.workflow.planner import PlanError
+
+log = logging.getLogger(__name__)
 
 
-@app.get("/")
-def root() -> dict[str, str]:
-    return {"name": "Storm Desk", "status": "scaffold"}
+class Watched:
+    """A provider that records whether its last model call worked.
+
+    The result of a question does not show that: a hybrid answer survives a failed call, and an
+    invalid plan comes from a model that did respond.
+    """
+
+    def __init__(self, provider: Provider, inference: "Inference") -> None:
+        self._provider, self._inference = provider, inference
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._provider, name)
+
+    def chat(self, messages: list[Message], schema: dict[str, Any]) -> str:
+        try:
+            reply = self._provider.chat(messages, schema)
+        except ProviderError:
+            self._inference.status = "unavailable"
+            raise
+        self._inference.status = "available"
+        return reply
+
+
+class Inference:
+    """The model provider, created when first needed, and the outcome of its last use."""
+
+    def __init__(self) -> None:
+        self.status: InferenceStatus = "unknown"
+        self._provider: Provider | None = None
+        self._lock = Lock()
+        self._check: Thread | None = None
+
+    def provider(self) -> Provider:
+        """Return the provider, or raise ProviderError. A failure is tried again next time."""
+        with self._lock:
+            if self._provider is None:
+                try:
+                    self._provider = Watched(from_env(), self)
+                except ProviderError:
+                    self.status = "unavailable"
+                    raise
+                self.status = "available"
+            return self._provider
+
+    def check(self) -> None:
+        """Look for a missing provider in the background, since that can take minutes."""
+        if self._provider is None and not (self._check and self._check.is_alive()):
+            self._check = Thread(target=self._try, daemon=True)
+            self._check.start()
+
+    def _try(self) -> None:
+        try:
+            self.provider()
+        except ProviderError as error:
+            log.warning("no inference: %s", error)
+
+
+inference = Inference()
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    inference.check()
+    yield
+
+
+app = FastAPI(
+    title="Storm Desk",
+    lifespan=lifespan,
+    responses={code: {"model": Failure} for code in (422, 500, 503)},
+)
+
+
+def open_data() -> Iterator[store.Prepared]:
+    # Opening checks every file and takes about 50 ms for 300 reports. Doing it per request
+    # means that rebuilt data is picked up, and stale data refused, without a restart.
+    with store.open_prepared() as prepared:
+        yield prepared
+
+
+Data = Annotated[store.Prepared, Depends(open_data)]
+
+
+@app.get("/health", responses={503: {"model": Health}})
+def health(response: Response) -> Health:
+    """Report the data and the model separately. Reports can be read without a model."""
+    try:
+        with store.open_prepared():
+            data_status = "ready"
+    except store.ArtifactError as error:
+        log.warning("the prepared data is not usable: %s", error)
+        data_status = "not_ready"
+        response.status_code = 503
+    inference.check()
+    return Health(data_status=data_status, inference_status=inference.status)
+
+
+@app.get("/dataset")
+def dataset(data: Data) -> Dataset:
+    count, first, last, located = data.connection.execute(
+        "SELECT count(*), min(date), max(date), count(*) FILTER"
+        " (lat BETWEEN -90 AND 90 AND lon BETWEEN -180 AND 180) FROM storm_reports"
+    ).fetchone()
+    statuses = data.connection.execute(
+        "SELECT coalesce(extraction_status, 'unknown') AS status, count(*)"
+        " FROM storm_reports GROUP BY status ORDER BY status"
+    ).fetchall()
+    return Dataset(
+        report_count=count,
+        first_date=first,
+        last_date=last,
+        with_coordinates=located,
+        without_coordinates=count - located,
+        extraction_status=dict(statuses),
+    )
+
+
+SCALARS = (
+    "event_type",
+    "deaths",
+    "injuries",
+    "property_damage_usd",
+    "hail_size_in",
+    "wind_speed_mph",
+    "tornado_rating",
+)
+
+
+@app.get("/reports/{report_id}", responses={404: {"model": Failure}})
+def report(report_id: str, data: Data) -> ReportDetail:
+    result = data.connection.execute("SELECT * FROM storm_reports WHERE id = ?", [report_id])
+    row = result.fetchone()
+    if row is None:
+        raise HTTPException(404, "No supplied report has this ID.")
+    fields = dict(zip((column[0] for column in result.description), row, strict=True))
+    quotes = json.loads(fields["field_evidence"])
+    for name in ("property_damage_usd", "hail_size_in", "wind_speed_mph"):
+        fields[name] = None if fields[name] is None else float(fields[name])
+    source = ("id", "state", "county", "date", "time", "lat", "lon", "original_text")
+    return ReportDetail(
+        **{name: fields[name] for name in (*source, "summary", "extraction_status")},
+        **{name: {"value": fields[name], "quote": quotes[name]} for name in SCALARS},
+        damaged=quotes["damaged"],
+        no_damage_quote=quotes.get("no_damage"),
+        field_status=json.loads(fields["field_status"] or "{}"),
+    )
+
+
+@app.post("/ask")
+def answer(body: Question, data: Data, request: Request) -> Answer:
+    return ask(body.question, data, inference.provider(), trace_id(request))
+
+
+# --- Errors ------------------------------------------------------------------------------
+# A failure says that processing did not work, never that the reports lack a fact. Details such
+# as paths and provider replies go to the log only.
+
+
+def trace_id(request: Request) -> str:
+    """Return one ID for the request, for the answer, the error and the log."""
+    if not hasattr(request.state, "trace_id"):
+        request.state.trace_id = uuid.uuid4().hex
+    return request.state.trace_id
+
+
+def failure(
+    request: Request,
+    status: int,
+    code: str,
+    message: str,
+    headers: Mapping[str, str] | None = None,
+) -> JSONResponse:
+    body = Failure(error=Problem(code=code, message=message), trace_id=trace_id(request))
+    return JSONResponse(body.model_dump(), status, headers)
+
+
+FAILURES = {
+    store.ArtifactError: (
+        503,
+        "data_not_ready",
+        "The report data is missing or out of date. Prepare it as described in the README.",
+    ),
+    ProviderError: (
+        503,
+        "inference_unavailable",
+        "The question could not be processed. Try again when the model is available.",
+    ),
+    PlanError: (
+        500,
+        "question_not_understood",
+        "The model could not turn this question into a valid search. Try other words.",
+    ),
+    EvidenceError: (
+        500,
+        "evidence_not_verified",
+        "The answer did not pass the evidence checks, so it is not shown. Try again.",
+    ),
+    Exception: (500, "internal_error", "Something went wrong while processing the request."),
+}
+
+
+def known_failure(request: Request, error: Exception) -> JSONResponse:
+    kind = next(kind for kind in type(error).__mro__ if kind in FAILURES)
+    log.error("%s: %s: %s", trace_id(request), type(error).__name__, error)
+    return failure(request, *FAILURES[kind])
+
+
+for kind in FAILURES:
+    app.add_exception_handler(kind, known_failure)
+
+
+@app.exception_handler(StarletteHTTPException)
+def http_failure(request: Request, error: StarletteHTTPException) -> JSONResponse:
+    if error.status_code == 400:  # FastAPI could not decode the body
+        return failure(request, 422, "invalid_request", str(error.detail))
+    code = {404: "not_found", 405: "method_not_allowed"}.get(error.status_code, "http_error")
+    return failure(request, error.status_code, code, str(error.detail), error.headers)
+
+
+@app.exception_handler(RequestValidationError)
+def invalid_request(request: Request, error: RequestValidationError) -> JSONResponse:
+    problems = (f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in error.errors())
+    return failure(request, 422, "invalid_request", "; ".join(problems))

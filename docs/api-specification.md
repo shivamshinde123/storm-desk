@@ -1,6 +1,6 @@
 # Storm Desk API specification
 
-Status: the `/ask` response contract is implemented in `backend/schemas/answer.py`. The HTTP routes are proposed. Source: [Project specification, §§9–11 and 14](PROJECT_SPEC.md#111-api-design). Paths and purpose follow the source. Field names added to clarify the sketch, HTTP status mappings, and example payloads are proposed design choices. They are tracked under [D-07](decision.md#open-questions-for-discussion).
+Status: the four baseline routes are implemented in `backend/main.py`, with contracts in `backend/schemas/answer.py` and `api.py`. `GET /reports` is not implemented. Source: [Project specification, §§9–11 and 14](PROJECT_SPEC.md#111-api-design). Paths and purpose follow the source. Field names added to clarify the sketch and HTTP status mappings are design choices. They are tracked under [D-07](decision.md#open-questions-for-discussion).
 
 ## Conventions
 
@@ -16,7 +16,7 @@ Use JSON over synchronous HTTP. Resource paths are unversioned for the local ass
 
 ## `POST /ask`
 
-Request body contains `question`, a nonempty string after trimming. The request is for one question. Reject invalid JSON, blank questions, and length violations. The maximum length, provider timeout, total execution budget, and response size limits are `TBD`. All returned ID sets are complete for their declared scope, so bounds must account for up to 300 IDs. Evidence can be batched or paginated as a compatible extension only if the complete applicable IDs and a way to retrieve remaining evidence are preserved.
+Request body contains only `question`, a string of 1 to 1,000 characters after trimming. The request is for one question. Other fields, invalid JSON, and blank or longer questions return 422 before a model is used. A question needs at most four model calls and one embedding call, and each has the provider timeout from the [configuration](environment-config-reference.md). There is no shorter total limit, so a client should show progress. ID sets and evidence are complete and not paginated, for up to 300 reports.
 
 ```json
 {
@@ -102,9 +102,9 @@ Illustrative contract example using the wind value and quote documented for SD-0
 
 | Resource | Response contract |
 | --- | --- |
-| `/health` | `data_status` is `ready` or `not_ready`. `inference_status` is `available`, `unavailable`, or `unknown`. Return 503 when prepared data is unusable. Ready prepared data can return 200 even with inference unavailable. Clients must inspect both fields when deciding whether the question workflow can run. |
-| `/reports/{id}` | `id`, `state`, `county`, `date`, `time`, `lat`, `lon`, `original_text`, prescribed structured values with their quotes, `damaged`, `summary`, and extraction status relevant to the viewer. Use ISO dates and source time without an inferred timezone. An unknown ID returns 404 when data is ready. See the [database schema](database-schema.md) and [export fields](data-extraction-specification.md#export-contract). |
-| `/dataset` | `report_count`, minimum and maximum source date, counts with and without valid coordinate pairs, and extraction status counts derived from prepared data. Return 503 if the prepared data cannot supply the summary. |
+| `/health` | `data_status` is `ready` or `not_ready`. `inference_status` is `available`, `unavailable`, or `unknown`. Returns 503 with the same body when prepared data is unusable, and 200 otherwise, even with inference unavailable. The check opens the data and compares its hashes. `inference_status` is the outcome of setting up the provider or of the last model call, and `unknown` before the first one. The request does not wait for a model. While no provider could be set up, each health request tries again in the background. An `unavailable` provider can have recovered, so a client should still let the user ask. |
+| `/reports/{id}` | `id`, `state`, `county`, `date`, `time`, `lat`, `lon`, `original_text`, and the fields of the [export](data-extraction-specification.md#export-contract) in the same form. Measurements are rounded to six decimals, as in the calculations. Also `no_damage_quote` (the words that deny any damage, or null), `extraction_status` (null if unknown) and `field_status` per field, which tells `not_stated` from a value that could not be settled. Dates are ISO, and the source time has no timezone. An unknown ID returns 404 when data is ready. See the [database schema](database-schema.md) and [export fields](data-extraction-specification.md#export-contract). |
+| `/dataset` | `report_count`, `first_date`, `last_date`, `with_coordinates`, `without_coordinates` and `extraction_status`, an object with a count per status. |
 | `/reports` | Optional report rows and any pagination metadata. Clients may load details for matching IDs in the baseline. Sorting and pagination must keep the answer cohort clear, and a displayed page cannot redefine the IDs used for evidence or the map. |
 
 Example `/health` data response when report access is ready and inference is unavailable:
@@ -118,15 +118,15 @@ Example `/health` data response when report access is ready and inference is una
 
 ## Errors and retries
 
-| HTTP status | Proposed use |
+| HTTP status | Use |
 | --- | --- |
 | 200 | A completed answerability response, report/dataset resource, or health data ready result. Zero matches and genuine abstention are completed outcomes. |
 | 404 | Unknown report ID with data ready. |
 | 422 | Invalid request body or field value. |
-| 503 | Prepared data or a required execution dependency is unavailable. The health endpoint reports dependency state directly. |
-| 500 | Unexpected processing failure without a validated fallback. |
+| 503 | `data_not_ready`: prepared data is missing or stale. `inference_unavailable`: the model cannot be reached or refused the request. |
+| 500 | `question_not_understood`: no valid plan after one repair. `evidence_not_verified`: no quote passed the checks, also if the model then withdrew its quotes. `internal_error`: anything else. |
 
-Use a safe error envelope for non-health errors. For example, an unavailable planner returns:
+404 uses the code `not_found`, 405 `method_not_allowed` and 422 `invalid_request`. Every error except the health response has the same envelope. Paths and provider replies go only to the server log, under the same trace ID. For example, an unavailable planner returns:
 
 ```json
 {

@@ -2,11 +2,11 @@
 
 Source-grounded storm report search and deterministic analytics.
 
-**Status: extraction, prepared local data and question answering from the command line.**
+**Status: extraction, prepared local data, question answering and the HTTP API.**
 Reports can be extracted with a hosted or local model, exported, and loaded into DuckDB and a search
 index. Questions are answered over that data. All 300 reports have been extracted once with the hosted model.
-The backend still returns a placeholder response and the frontend is a static page. The
-question API, the dashboard and one-command startup are not implemented yet. See
+The frontend is still a static page. The dashboard and one-command startup are not
+implemented yet. See
 [PLAN.md](PLAN.md) and [docs/](docs/) for the planned design.
 
 ## Prerequisites
@@ -42,10 +42,20 @@ From the repository root, start the backend:
 
 ```sh
 uv sync --locked
-uv run uvicorn backend.main:app --reload
+uv run --env-file .env uvicorn backend.main:app
 ```
 
-It serves <http://127.0.0.1:8000>, with API docs at `/docs`.
+Without a `.env` file, leave out `--env-file .env`. Reports can be read without a model.
+
+It serves <http://127.0.0.1:8000>, with API docs at `/docs`. It needs the
+[prepared data](#export-all-reports-and-prepare-the-app-data), and a model only for questions:
+
+| Request | Result |
+| --- | --- |
+| `GET /health` | Whether the data is ready, and whether the model worked when last used |
+| `GET /dataset` | Report count, date range, coordinate coverage and extraction status |
+| `GET /reports/SD-0001` | One report with its original text, values and quotes |
+| `POST /ask` with `{"question": "..."}` | The answer, its sources, every matching report ID and map points |
 
 In a second terminal, start the frontend:
 

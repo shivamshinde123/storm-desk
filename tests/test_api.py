@@ -1,0 +1,230 @@
+"""The HTTP API, over the synthetic reports and scripted model of the question tests."""
+
+import threading
+from contextlib import nullcontext
+
+import pytest
+from fastapi.testclient import TestClient
+from test_ask import FIRST, PLAN, Script, claims, prepared, where  # noqa: F401
+
+from backend import main
+from backend.llm.ollama import ProviderError
+from backend.store import ArtifactError
+
+COUNT = PLAN | {"operation": "count_reports", "filters": [where("state", "eq", "Kansas")]}
+
+
+@pytest.fixture
+def api(prepared, monkeypatch):  # noqa: F811
+    """A client. `api.model(...)` scripts the replies, and without it there is no model."""
+
+    def offline():
+        raise ProviderError("no server at C:/private")
+
+    monkeypatch.setattr(main.store, "open_prepared", lambda: nullcontext(prepared))
+    monkeypatch.setattr(main, "from_env", offline)
+    monkeypatch.setattr(main, "inference", main.Inference())
+    client = TestClient(main.app, raise_server_exceptions=False)
+    client.model = lambda *replies: monkeypatch.setattr(main, "from_env", lambda: Script(*replies))
+    return client
+
+
+def stale():
+    raise ArtifactError("C:/private/data does not match")
+
+
+def post(api, question="How many reports are from Kansas?"):
+    return api.post("/ask", json={"question": question})
+
+
+def settle():
+    """Wait for the background check of the provider."""
+    for thread in threading.enumerate():
+        if thread is not threading.current_thread() and thread.daemon:
+            thread.join(0.5)
+
+
+def assert_failure(response, status, code):
+    assert response.status_code == status
+    body = response.json()
+    assert body["error"]["code"] == code
+    assert len(body["trace_id"]) == 32
+    assert "private" not in response.text
+    return body["error"]["message"]
+
+
+def test_answers_with_typed_results_and_map_points(api):
+    api.model(COUNT)
+    response = post(api, "  How many reports are from Kansas? ")
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["status"], body["route"], body["match_scope"]) == (
+        "answerable", "analytical", "exact",
+    )
+    assert body["computed"]["value"] == 2
+    assert body["matching_report_ids"] == body["contributing_report_ids"] == ["T-1", "T-2"]
+    assert body["map_points"] == [{"report_id": "T-1", "lat": 39.0, "lon": -97.0}]
+    assert body["sources"][0] == {
+        "report_id": "T-1", "field_or_claim": "state", "quote": None, "evidence_kind": "metadata",
+    }
+    assert len(body["trace_id"]) == 32
+
+
+def test_measurements_are_json_numbers(api):
+    api.model(PLAN | {"operation": "sum", "metric": "property_damage_usd"})
+    assert post(api, "What is the total damage?").json()["computed"]["value"] == 350000.5
+
+
+def test_answers_a_question_that_needs_a_calculation_and_a_description(api):
+    plan = PLAN | {
+        "route": "hybrid", "operation": "maximum", "metric": "wind_speed_mph",
+        "retrieval_query": "damage", "filters": [where("state", "eq", "Kansas")],
+    }
+    api.model(plan, claims(("T-1", FIRST)))
+    body = post(api, "What was the highest wind in Kansas, and what was damaged?").json()
+    assert (body["status"], body["route"], body["computed"]["value"]) == (
+        "answerable", "hybrid", 69.0,
+    )
+    assert FIRST in body["answer"]
+
+
+@pytest.mark.parametrize(
+    ("plan", "status"),
+    [
+        ({"route": "unsupported", "unsupported_reason": "not_in_reports"}, "unanswerable"),
+        ({"route": "clarification", "clarification": "Which measure?"}, "needs_clarification"),
+    ],
+)
+def test_an_abstention_is_a_completed_answer(api, plan, status):
+    api.model(PLAN | plan)
+    response = post(api, "How bad was it?")
+    assert (response.status_code, response.json()["status"]) == (200, status)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{}, {"question": " \n"}, {"question": "x" * 1001}, {"question": 5}, {"question": "x", "n": 1}],
+)
+def test_refuses_an_invalid_question_before_using_the_model(api, body):
+    assert "body." in assert_failure(api.post("/ask", json=body), 422, "invalid_request")
+    assert main.inference.status == "unknown"
+
+
+@pytest.mark.parametrize("content", [b"{", b'{"question": "\xff"}'])
+def test_refuses_invalid_json(api, content):
+    response = api.post("/ask", content=content, headers={"Content-Type": "application/json"})
+    assert_failure(response, 422, "invalid_request")
+
+
+def test_a_processing_failure_is_not_an_abstention(api):
+    assert_failure(post(api), 503, "inference_unavailable")  # no model at all
+    api.model(ProviderError("private reply"), "no plan", "no plan", COUNT)  # and then one
+    assert_failure(post(api), 503, "inference_unavailable")
+    assert main.inference.status == "unavailable"
+    assert_failure(post(api), 500, "question_not_understood")
+    assert post(api).status_code == 200
+    assert main.inference.status == "available"
+
+
+def test_status_follows_the_last_model_call_not_the_answer(api):
+    plan = PLAN | {
+        "route": "hybrid", "operation": "maximum", "metric": "wind_speed_mph",
+        "retrieval_query": "damage",
+    }
+    api.model(plan, ProviderError("private"), "no plan", "no plan")
+    assert post(api, "What was the highest wind, and what was damaged?").status_code == 200
+    assert main.inference.status == "unavailable"
+    assert_failure(post(api), 500, "question_not_understood")  # the model did respond
+    assert main.inference.status == "available"
+
+
+def test_one_background_check_at_a_time(api, monkeypatch):
+    release, tries = threading.Event(), []
+
+    def slow():
+        tries.append(1)
+        release.wait(5)
+        raise ProviderError("private")
+
+    monkeypatch.setattr(main, "from_env", slow)
+    for _ in range(4):
+        assert api.get("/health").json()["inference_status"] == "unknown"
+    release.set()
+    settle()
+    assert len(tries) == 1
+
+
+def test_a_wrong_method_names_the_allowed_one(api):
+    response = api.post("/dataset")
+    assert_failure(response, 405, "method_not_allowed")
+    assert response.headers["allow"] == "GET"
+
+
+@pytest.mark.parametrize("second", [("T-1", "Nothing like this."), None])
+def test_unverified_evidence_is_not_shown(api, second):
+    wrong = claims(("T-1", "Nothing like this."))
+    repaired = claims(second) if second else claims()  # an emptied list is no answer either
+    api.model(PLAN | {"route": "retrieval", "retrieval_query": "homes"}, wrong, repaired)
+    assert_failure(post(api, "What happened to homes?"), 500, "evidence_not_verified")
+
+
+def test_hides_the_details_of_an_unexpected_error(api, monkeypatch):
+    def broken(*args):
+        raise RuntimeError("private")
+
+    api.model(COUNT)
+    monkeypatch.setattr(main, "ask", broken)
+    assert_failure(post(api), 500, "internal_error")
+
+
+def test_returns_a_report_with_values_quotes_and_unresolved_fields(api):
+    body = api.get("/reports/T-3").json()
+    assert body["original_text"].startswith("Golf ball size hail broke windows.")
+    assert (body["state"], body["date"], body["time"]) == ("Texas", "2025-03-01", "03:04:00")
+    assert body["hail_size_in"] == {"value": 1.75, "quote": "Golf ball size hail"}
+    assert body["property_damage_usd"]["value"] == 250000.5
+    assert body["injuries"] == {"value": None, "quote": None}
+    assert (body["field_status"]["injuries"], body["field_status"]["damaged"]) == (
+        "not_stated", "failed",
+    )
+    assert api.get("/reports/T-1").json()["damaged"] == [
+        {"value": "homes", "quote": "destroyed two homes"},
+        {"value": "farm buildings", "quote": "a barn"},
+    ]
+    assert api.get("/reports/T-5").json()["no_damage_quote"] == "No damage was reported"
+    assert_failure(api.get("/reports/T-9"), 404, "not_found")
+
+
+def test_summarizes_the_dataset(api):
+    assert api.get("/dataset").json() == {
+        "report_count": 5,
+        "first_date": "2025-03-01",
+        "last_date": "2025-05-02",
+        "with_coordinates": 3,  # T-2 has none and T-3 has latitude 95
+        "without_coordinates": 2,
+        "extraction_status": {"validated": 5},
+    }
+
+
+def test_health_reports_data_and_model_separately(api, monkeypatch):
+    first = api.get("/health")
+    assert (first.status_code, first.json()["data_status"]) == (200, "ready")
+    settle()
+    assert api.get("/health").json()["inference_status"] == "unavailable"
+    assert api.get("/reports/T-1").status_code == 200  # reading needs no model
+    settle()
+    api.model(COUNT)
+    api.get("/health")
+    settle()
+    assert api.get("/health").json() == {"data_status": "ready", "inference_status": "available"}
+
+    monkeypatch.setattr(main.store, "open_prepared", stale)
+    broken = api.get("/health")
+    assert (broken.status_code, broken.json()["data_status"]) == (503, "not_ready")
+
+
+def test_unusable_data_stops_every_other_endpoint(api, monkeypatch):
+    api.model(COUNT)
+    monkeypatch.setattr(main.store, "open_prepared", stale)
+    for response in (post(api), api.get("/dataset"), api.get("/reports/T-1")):
+        assert_failure(response, 503, "data_not_ready")

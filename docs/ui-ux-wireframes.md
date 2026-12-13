@@ -47,7 +47,7 @@ flowchart TD
     Explain --> Ready
 ```
 
-1. Enter a question or use an example question for an enabled route. Suggested questions cover analytics and text search, with a hybrid example when that route is enabled.
+1. Enter a question or use an example question for an enabled route. Suggested questions cover analytics, text search and a hybrid question.
 2. Read the answer, units, dataset scope, and coverage or caveat. The answer should be visible before the table and map compete for attention.
 3. Expand sources or open a table row or pin. Show the original narrative and report ID. Highlight the exact quote if present. Label evidence based on a CSV field as metadata. If there is an accompanying narrative excerpt, present it as context for inspection.
 4. Use table controls to inspect results. The underlying exact cohort or ranked match set remains the one returned by the API. Visible page size or sorting does not reduce the map cohort or answer evidence.
