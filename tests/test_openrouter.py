@@ -111,6 +111,7 @@ def test_never_sends_the_key_to_a_redirect_target(server):
         ((200, {}, {"error": {"message": "no code"}}), 2),
         ((200, {}, {"choices": [{"error": {"code": 502}, "finish_reason": "error"}]}), 2),
         ((429, {"Retry-After": "nan"}, {}), 2),
+        ((429, {"Retry-After": "Mon, 01 Jan 1900 00:00:00 -0000", "X-RateLimit-Reset": "0"}, {}), 1),
     ],
 )
 def test_waits_out_temporary_failures(server, failure, wait):
@@ -149,7 +150,7 @@ def test_stops_sending_until_the_daily_limit_resets(server):
 
 def test_retries_a_dropped_connection_but_not_a_timeout(server, monkeypatch):
     provider = connect(server)
-    failures = [ConnectionResetError("reset"), TimeoutError("slow")]
+    failures = [BrokenPipeError("reset"), TimeoutError("slow")]
 
     def fail(*args, **kwargs):
         raise failures.pop(0)

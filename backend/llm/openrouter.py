@@ -19,7 +19,7 @@ OPTIONS = {"temperature": 0, "seed": 0, "max_tokens": 8192, "reasoning": {"enabl
 ATTEMPTS = 5
 LONGEST_WAIT = 90.0  # seconds; the per-minute limit clears within this, the daily one does not
 _TEMPORARY = (408, 429, 500, 502, 503, 504, 529)
-_DROPPED = (ConnectionResetError, ConnectionAbortedError, http.client.IncompleteRead)
+_DROPPED = (ConnectionError, http.client.IncompleteRead)
 
 
 class OpenRouterProvider:
@@ -151,7 +151,7 @@ def _wait(headers: Any, attempt: int) -> float:
     ):
         try:
             wait = read(headers.get(name))
-        except (TypeError, ValueError):  # absent or malformed
+        except (TypeError, ValueError, OSError):  # absent or malformed
             continue
         if math.isfinite(wait):
             return max(wait, 1.0)

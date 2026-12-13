@@ -31,7 +31,8 @@ commands below read it with `uv run --env-file .env`.
 
 Only OpenRouter models with an ID ending in `:free` are accepted. Each request sets a maximum
 token price of zero and turns off web search, which costs extra if an account enables it by
-default. The model must support structured outputs. Free
+default. Do not use an account that enforces the web plugin with "Prevent overrides", since that
+setting wins over the request. The model must support structured outputs. Free
 models need the free-model training option in your [privacy settings](https://openrouter.ai/settings/privacy).
 Models that Ollama runs in the cloud are refused.
 
