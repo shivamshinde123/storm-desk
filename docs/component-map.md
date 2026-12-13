@@ -42,6 +42,7 @@ flowchart TD
 | Retrieval (`backend/retrieval/lexical.py`, `semantic.py`) | Rank eligible IDs with BM25, and fuse it with the embedding ranking if vectors are stored. | Uses only report IDs and original narratives from the compatible prepared artifacts. |
 | Answer and evidence validation (`backend/workflow/ask.py`, `render.py`) | Assemble typed results, enforce answerability and coverage, render analytical templates, and verify quotes and provenance. | No unsupported value or quote is forwarded. Synthesis can describe evidence but cannot calculate numeric results. |
 | Inference adapter | Wraps model/backend configuration and structured model calls. `backend/llm/provider.py` picks `OllamaProvider` or `OpenRouterProvider` for extraction, follow-ups, planning and synthesis. | Separates application, benchmark generator, and evaluator identities. No web/search tools or external storm evidence. |
+| One-command start (`backend/__main__.py`) | Opens or rebuilds the prepared data, builds the page, and serves the page and the API on one port. | Never starts an extraction. |
 
 ## Offline
 

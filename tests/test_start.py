@@ -27,8 +27,8 @@ def test_stops_if_the_page_cannot_be_built(monkeypatch, capsys):
     ran = []
 
     def run(command, **options):
-        ran.append(command[1])
-        return SimpleNamespace(returncode=len(ran) - 1, stdout=b"why", stderr=b"")  # the build fails, not the install
+        ran.append(command[1])  # the install works and the build fails
+        return SimpleNamespace(returncode=len(ran) - 1, stdout=b"why", stderr=b"")
 
     monkeypatch.setattr(subprocess, "run", run)
     assert not start.build_page()

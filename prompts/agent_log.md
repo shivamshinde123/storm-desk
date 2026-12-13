@@ -157,3 +157,9 @@ The first plan used free models of other makers. After the instruction in issue 
 GPT-6.2 Sol High reviewed the code before any real run and reported 14 findings. They were fixed, or kept as a simpler documented choice. Among them: the scorer accepted some wrong answers and punished right ones where data was missing, labels could hold quotes that were not in the report, and failures were left out of the abstention scores.
 
 The evaluation itself found two mistakes in the app, described in [EVALUATION.md](../docs/EVALUATION.md).
+
+## GitHub issue #9 · Startup and submission
+
+Claude Code Opus 5.5 High implemented this issue directly in the project thread.
+
+> start on issue 9 while we wait

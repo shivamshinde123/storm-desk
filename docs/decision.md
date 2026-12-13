@@ -200,6 +200,16 @@ These replace the decisions of issue #28 about the question, the notice and the 
 | Publish the first run next to the run after the fixes. | Only the first one is blind. | Never. |
 | Keep the benchmark and answers in `data/evaluation/`, outside Git, and publish the numbers. | They contain words of the supplied reports. | The supplier allows publication. |
 
+## 2026-12-13 one-command start (issue #9)
+
+| Decision | Reasoning | Revisit if |
+| --- | --- | --- |
+| Start with `python -m backend` instead of a shell script or Docker. | It runs the same on every system and needs nothing new. | A hosted version is wanted. |
+| Let Uvicorn serve the built page. | One process and one address. The development server stays for work on the page. | The page is hosted elsewhere. |
+| Run `npm install` and the build on every start. | Both take a few seconds if nothing changed, and an old page is never shown. | The start gets slow. |
+| Stop if the search by meaning cannot be prepared, and name the setting. | Starting without it would hide a weaker search until somebody rebuilds the data. | Never. |
+| Keep the CSV and `records.jsonl` out of the public repository. | The right to publish the supplied text is not confirmed, and the records quote it. They are delivered with the submission. | The assessor allows or asks for it. |
+
 ## Open questions for discussion
 
 | ID | Ambiguity or tension | Working interpretation and confirmation needed |
@@ -213,7 +223,7 @@ These replace the decisions of issue #28 about the question, the notice and the 
 | D-07 | The response sketch does not fully define request shapes, matching ID semantics, status codes, or expanded evidence transport. | Use the [proposed API contract](api-specification.md). For table and map, matching IDs represent the exact filter cohort for analytics and relevant hits for retrieval. Carry contributors separately. Settled in the issue #6 decisions, without pagination. |
 | D-08 | Local hardware fit, backend quota, compatible dependency versions, and the free-tools rule for a paid coding subscription are unverified. | Prefer a local free pilot, with verified free inference as a fallback. `TBD` providers, versions, exact model identities, runtime limits, and any interpretation of the subscription rule. Select distinct A/B/C models or report independent evaluation as incomplete. |
 | D-09 | The specification lists percentages without defining every denominator, and warns against dropping ties without specifying every ranking cutoff policy. | Require an explicit denominator. Assess known-value and eligible-cohort questions separately, exposing missing data. Return all tied extrema and use clarification for ambiguous metrics. Settled provisionally in the issue #5 decisions, with the allowed combinations in `METRICS`. Confirm the grader's percentage definition. |
-| D-10 | Repository sharing is required for the assessment. Public hosting, distribution regions, publisher/support contact, and asset redistribution rights are unspecified. | Keep delivery at local assessment scope. Finish the [planning compliance review](system-architecture-document.md#release-compliance-planning-review) before distribution. `TBD` release and sharing details where applicable. |
+| D-10 | Repository sharing is required for the assessment. Public hosting, distribution regions, publisher/support contact, and asset redistribution rights are unspecified. | Keep delivery at local assessment scope. The [compliance review](system-architecture-document.md#release-compliance-review) is done for that scope. Repeat it before hosting. Open: a contact, a license, and the right to publish the supplied reports. |
 | D-11 | Section 1.4 lists the LLM planner and regression evaluation at P1. Sections 8 and 15 use the planner in the proposed baseline, and §16.1 expects a deterministic suite and an independently audited benchmark smoke test. | Use one validated LLM planner as the proposed implementation for the required routes. Keep deterministic verification and plan to run the independent smoke test. Disclose any incomplete independent evaluation if distinct free models are unavailable. Confirm which evaluation evidence gates submission. |
 
 Record confirmed outcomes here with the reasoning and the questions they supersede. Update the affected contracts and flow when decisions materially change.
