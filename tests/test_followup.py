@@ -8,13 +8,13 @@ import pytest
 from test_ask import PLAN, Script, prepared, where  # noqa: F401
 
 from backend import store
-from backend.analytics.engine import resolve
+from backend.analytics.engine import NeedsClarification, resolve
 from backend.schemas.api import Turn
 from backend.schemas.plan import Plan
 from backend.workflow import ask as workflow
+from backend.workflow import followup
 from backend.workflow.checks import check_conditions
 from backend.workflow.followup import MAX_ANSWER, standalone
-from backend.workflow.planner import PlanError
 
 HISTORY = [
     Turn(
@@ -24,13 +24,19 @@ HISTORY = [
 ]
 
 
+def reply(question, clarification=None):
+    return {"question": question, "clarification": clarification}
+
+
 @pytest.fixture
-def rewrite(prepared):  # noqa: F811
+def rewrite(prepared, monkeypatch):  # noqa: F811
+    """Check a rewrite alone. Asking about a dropped limit has its own tests."""
+    monkeypatch.setattr(followup, "_dropped", lambda *_: None)
     return lambda message, *questions: _rewrite(prepared, message, *questions)
 
 
 def _rewrite(prepared, message, *questions):  # noqa: F811
-    script = Script(*({"question": question} for question in questions))
+    script = Script(*(reply(question) for question in questions))
     result = standalone(message, HISTORY, prepared.connection, script)
     assert not script.replies, "not every scripted reply was used"
     return result
@@ -119,13 +125,13 @@ def test_accepts_a_question_that_fits_the_conversation(rewrite, message, questio
 def test_repairs_a_question_that_loses_or_invents_a_detail(rewrite, message, wrong):
     right = f"Complete: {message}"
     assert rewrite(message, wrong, right) == right
-    with pytest.raises(PlanError):
+    with pytest.raises(NeedsClarification, match="complete question"):
         rewrite(message, wrong, wrong)
 
 
 def test_the_complete_question_is_planned_and_returned(prepared):  # noqa: F811
     plan = PLAN | {"operation": "count_reports", "filters": [where("state", "eq", "Texas")]}
-    script = Script({"question": "How many reports are from Texas?"}, plan)
+    script = Script(reply("How many reports are from Texas?"), plan)
     earlier = Turn(question="How many reports are from Kansas?", answer="2 " + "x" * 9000)
     answer = workflow.ask("What about Texas?", prepared, script, history=[earlier])
     assert (answer.question, answer.computed.value) == ("How many reports are from Texas?", 2)
@@ -135,17 +141,107 @@ def test_the_complete_question_is_planned_and_returned(prepared):  # noqa: F811
 
 def test_knows_where_and_when_the_reports_in_an_answer_were(prepared):  # noqa: F811
     question = "How many reports are from Lake County, Ohio in May 2025?"
-    script = Script({"question": question})
+    script = Script(reply(question))
     history = [Turn(question="Which report mentions a boat?", answer="The report is T-5.")]
     message = "How many others there in that month?"
     assert standalone(message, history, prepared.connection, script) == question
     assert "(T-5: county Lake, Ohio, May 2, 2025)" in script.messages[0][1]["content"]
 
 
+TORNADO = Turn(
+    question="How many tornado reports are from Ohio in March?",
+    answer="3 reports match.\nFilters: state is Ohio and event type is Tornado and date is on or "
+    "after 2025-03-01 and date is before 2025-04-01.",
+)
+FLOOD = Turn(
+    question="Describe flooding in Ohio",
+    answer="The reports say:\n- T-5: “Water.”\nFilters: state is Ohio and event type is Flash "
+    "Flood or Flood and date is on or after 2025-01-01.",
+)
+
+
+@pytest.mark.parametrize(
+    ("last", "message", "question", "limits"),
+    [
+        (TORNADO, "What about Texas?", "How many reports are from Texas in March?",
+         "tornado reports"),
+        (TORNADO, "What about Texas?", "How many tornado reports are from Texas?",
+         "reports from the same period"),
+        (TORNADO, "how many had injuries?", "How many reports had injuries?",
+         "tornado reports from Ohio from the same period"),
+        (TORNADO, "winds over 60 mph?", "How many Ohio reports in March had winds over 60 mph?",
+         "tornado reports"),
+        (FLOOD, "was anyone rescued?", "Was anyone rescued in Ohio?",
+         "flash flood or flood reports"),
+        (TORNADO, "What about Texas?", "How many tornado reports are from Texas in March?", None),
+        (TORNADO, "And hail?", "How many hail reports are from Ohio in March?", None),
+        (TORNADO, "which state has the most?", "Which state has the most tornado reports in March?",
+         None),
+        (TORNADO, "which of them is the latest?", "Which is the latest tornado report in Ohio?",
+         None),
+        (TORNADO, "and overall?", "How many reports are there?", None),
+        (TORNADO, "How many reports are there", "How many reports are there?", None),
+        (TORNADO, "what happened in SD-0001?", "What happened in SD-0001?", None),
+        (FLOOD, "any boats?", "Do the flooding reports from Ohio mention boats?", None),
+    ],
+)
+def test_asks_before_dropping_a_limit_of_the_last_question(
+    prepared, last, message, question, limits  # noqa: F811
+):
+    def run():
+        return standalone(message, [last], prepared.connection, Script(reply(question)))
+
+    if not limits:
+        assert run() == question
+        return
+    with pytest.raises(NeedsClarification, match=f"only {limits}, or also others"):
+        run()
+
+
+def test_a_reply_to_the_question_back_is_not_asked_again(prepared):  # noqa: F811
+    ask_back = Turn(
+        question="What about Texas?",
+        answer="Should the answer cover only tornado reports, or also others?",
+    )
+    question = "How many reports are from Texas in March?"
+    script = Script(reply(question))
+    history = [TORNADO, ask_back]
+    assert standalone("others too", history, prepared.connection, script) == question
+
+
+def test_a_question_about_everything_needs_no_rewrite(prepared):  # noqa: F811
+    def ask_with_a_confused_model(message):
+        script = Script(reply(TORNADO.question), reply(TORNADO.question))
+        return standalone(message, [TORNADO], prepared.connection, script)
+
+    question = "How many reports are there in total?"
+    assert ask_with_a_confused_model(question) == question
+    for message in ("and in total?", "Did they all have injuries there?"):
+        with pytest.raises(NeedsClarification):
+            ask_with_a_confused_model(message)
+
+
+def test_passes_on_the_question_of_the_model(prepared):  # noqa: F811
+    script = Script(
+        reply("what happened in it?", "x" * 301),  # too long, so it is repaired
+        reply("what happened in it?", "Which report do you mean: T-1 or T-2?"),
+    )
+    answer = workflow.ask("what happened in it?", prepared, script, history=[TORNADO])
+    assert (answer.status, answer.question) == ("needs_clarification", "what happened in it?")
+    assert answer.answer == "Which report do you mean: T-1 or T-2?"
+    assert len(script.messages) == 2  # and no plan
+
+
+@pytest.mark.parametrize("message", ["thanks!", "OK, thank you so much.", "Hello"])
+def test_small_talk_gets_a_hint_without_a_model(prepared, message):  # noqa: F811
+    answer = workflow.ask(message, prepared, Script(), history=[TORNADO])
+    assert (answer.status, answer.answer) == ("needs_clarification", workflow.HINT)
+
+
 @pytest.mark.parametrize("day", ["13/45/2025", "0/0/2025", "2025-02-30"])
 def test_an_impossible_date_is_a_normal_failure(rewrite, day):
     wrong = "How many Kansas reports were there on March 15, 2025?"
-    with pytest.raises(PlanError, match="is not a date"):
+    with pytest.raises(NeedsClarification, match="complete question"):
         rewrite(f"{day}?", wrong, wrong)
 
 
@@ -160,7 +256,7 @@ def test_an_impossible_date_is_a_normal_failure(rewrite, day):
 def test_reads_dates_in_the_history(prepared, earlier, question):  # noqa: F811
     turn = Turn(question=f"How many reports are from Kansas {earlier}?", answer="None match.")
     question = f"How many reports are from Texas {question}?"
-    script = Script({"question": question})
+    script = Script(reply(question))
     assert standalone("And Texas?", [turn], prepared.connection, script) == question
 
 
@@ -188,12 +284,12 @@ def test_can_return_to_an_older_question_but_not_repeat_the_last(prepared):  # n
     history = [Turn(question=q, answer="2 reports match.") for q in (kansas, texas)]
 
     def ask_again(message, question):
-        script = Script({"question": question}, {"question": question})
+        script = Script(reply(question), reply(question))
         return standalone(message, history, prepared.connection, script)
 
     assert ask_again("Back to Kansas.", kansas) == kansas
     for message, question in (("Texas deaths?", texas), ("And deaths?", kansas)):
-        with pytest.raises(PlanError, match="repeats"):
+        with pytest.raises(NeedsClarification, match="complete question"):
             ask_again(message, question)
 
 
@@ -202,7 +298,7 @@ def test_long_answers_are_checked_quickly(prepared):  # noqa: F811
     question = "How many reports had 7 deaths?"
     start = time.perf_counter()
     assert standalone(
-        "Which had 7 deaths?", [turn] * 5, prepared.connection, Script({"question": question})
+        "Which had 7 deaths?", [turn] * 5, prepared.connection, Script(reply(question))
     )
     assert time.perf_counter() - start < 5
 
@@ -218,7 +314,7 @@ def test_the_command_line_takes_follow_ups(prepared, monkeypatch, capsys):  # no
     count = PLAN | {"operation": "count_reports"}
     script = Script(
         count | {"filters": [where("state", "eq", "Kansas")]},
-        {"question": "How many reports are from Ohio?"},
+        reply("How many reports are from Ohio?"),
         count | {"filters": [where("state", "eq", "Ohio")]},
     )
     monkeypatch.setattr(store, "open_prepared", lambda *_: prepared)
