@@ -105,6 +105,10 @@ The comparison used the supplied narratives and ran locally with cloud inference
 
 The faster compact models left supported target fields unresolved. The four-request 7B trial projects roughly 5½ hours for the 285 remaining reports at its completed-report rate. No complete assessment export was produced. The 15 compatible 7B checkpoints were revalidated and reused in a separately named local sample. The sample produced an export, DuckDB table, and BM25 index, and passed an offline rebuild. Its outcomes were three validated, two review required, and ten partial. The default 300-report check rejected the 15-report sample as intended.
 
+### Issue #16 hosted model on the same sample
+
+`nvidia/nemotron-3.5-super-vl:free` on OpenRouter extracted the same 15 reports in 65 seconds, one at a time, with five validated, five review required and five partial. Every wind, hail, casualty and dollar value matched the local 7B result. It filled six event types that the 7B model left empty, and found the damaged house in `SD-0001` and the RVs in `SD-0038`. This compares two models on 15 reports and does not measure accuracy.
+
 ## Export contract
 
 Implemented in `backend/schemas/storm.py`. `StormRecord` checks structure, types, enums, bounds, value/quote pairing, and summary length. It uses a heuristic to check sentence count. `validate_against_source` checks the report ID and that each quote is an exact substring of that narrative. The field checks and semantic review described above assess whether a quote supports its value and whether the summary is grounded.

@@ -21,7 +21,8 @@ from pydantic import BaseModel, ValidationError
 from backend import store
 from backend.ingestion.extract import CHECKPOINTS, describe, run_reports, write_atomic
 from backend.ingestion.load import load_reports
-from backend.llm.ollama import OllamaProvider, ProviderError
+from backend.llm.ollama import ProviderError
+from backend.llm.provider import from_env
 from backend.schemas.extraction import ExtractionResult
 from backend.schemas.storm import SourceReport, StormRecord, validate_against_source
 
@@ -214,7 +215,7 @@ def _extract(source: Path, checkpoints: Path, expected: int) -> list[ExtractionR
     results: list[ExtractionResult] = []
     unfinished: dict[str, list[str]] = {"failed": [], "pending": []}
     statuses: Counter[str] = Counter()
-    for run in run_reports(reports, OllamaProvider.from_env(), checkpoints):
+    for run in run_reports(reports, from_env(), checkpoints):
         line = describe(run)
         print(json.dumps(line), flush=True)
         statuses[line["status"]] += 1

@@ -1,6 +1,6 @@
 # Storm Desk file and folder structure
 
-The working tree contains the Python and React scaffolds described in the README. The source CSV is supplied locally. `backend/schemas/{storm,extraction}.py`, `backend/ingestion/{load,extract,normalize,prepare}.py`, `backend/store.py`, `backend/retrieval/lexical.py`, `backend/llm/ollama.py`, `backend/schemas/{plan,answer}.py`, `backend/analytics/engine.py`, `backend/workflow/{planner,ask,render}.py` and the extraction, planner and synthesis prompts are implemented. The tree shows the target logical ownership for the remaining implementation. [Project specification, §13.2](PROJECT_SPEC.md#132-proposed-repository-layout)
+The working tree contains the Python and React scaffolds described in the README. The source CSV is supplied locally. `backend/schemas/{storm,extraction}.py`, `backend/ingestion/{load,extract,normalize,prepare}.py`, `backend/store.py`, `backend/retrieval/lexical.py`, `backend/llm/{provider,ollama,openrouter}.py`, `backend/schemas/{plan,answer}.py`, `backend/analytics/engine.py`, `backend/workflow/{planner,ask,render}.py` and the extraction, planner and synthesis prompts are implemented. The tree shows the target logical ownership for the remaining implementation. [Project specification, §13.2](PROJECT_SPEC.md#132-proposed-repository-layout)
 
 ```text
 storm-desk/
@@ -20,7 +20,7 @@ storm-desk/
 │   ├── retrieval/               Lexical, semantic and fusion implementations
 │   ├── analytics/               Metric registry, SQL compiler and execution
 │   ├── workflow/                Planner, evidence validation and answer flow
-│   └── llm/                     Configurable model provider adapter
+│   └── llm/                     Provider choice, Ollama and OpenRouter adapters
 ├── frontend/                    React dashboard, map and report viewer
 ├── evaluation/                  Generation, audit, reference cases and results
 ├── prompts/                     Prompt templates and actual coding-agent log

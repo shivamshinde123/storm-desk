@@ -57,3 +57,9 @@ GPT-6.2 Sol High reviewed the first version and reported ten findings. They cove
 A second GPT-6.2 Sol High review of those fixes reported eleven findings. Conditions could still sit in the wrong month, direction or denominator, and a paraphrase could contradict its quote. The loose checks were replaced with `backend/workflow/checks.py`, which ties each figure, state, period and percentage group to its own filter. Explanations now show the report's own sentences instead of model text.
 
 A third GPT-6.2 Sol High review found that the new date and percentage checks refused correct plans, for "on or after March 15", single days, `Q1 2025` and a period inside a percentage. The checks now refuse a plan only if the period is certain, and compare loosely otherwise. A fourth, narrow review found four remaining cases: a percentage inside the same field, "the rest of 2025", a denial about one barn, and a dollar total answered from text. Each was fixed with a test made from the reviewer's example.
+
+## GitHub issue #16 · OpenRouter next to Ollama
+
+Claude Code Opus 5.5 High implemented this issue directly in the project thread.
+
+> could we use the openrouter - free models for embedding, generation and any other purposes cause local ollama models is taking too long to process because of my laptop's low configurations. but let's keep ollama feature still in the project.

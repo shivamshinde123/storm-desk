@@ -98,7 +98,7 @@ class Work:
             "--checkpoints": self.checkpoints,
         }
         with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(module.OllamaProvider, "from_env", from_env)
+            patch.setattr(module, "from_env", from_env)
             return main([*options, *(str(part) for pair in paths.items() for part in pair)])
 
     def open(self):

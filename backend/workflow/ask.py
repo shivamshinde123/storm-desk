@@ -21,7 +21,8 @@ from backend.analytics import engine
 from backend.analytics.engine import NeedsClarification, Query, Result
 from backend.ingestion.extract import Provider
 from backend.ingestion.normalize import quote_problem
-from backend.llm.ollama import OllamaProvider, ProviderError
+from backend.llm.ollama import ProviderError
+from backend.llm.provider import from_env
 from backend.retrieval.lexical import LexicalIndex
 from backend.schemas.answer import Answer, Evidence, MapPoint
 from backend.schemas.plan import EXTRACTED, Claim, Claims
@@ -445,7 +446,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         with store.open_prepared(args.prepared, args.source, args.export) as prepared:
-            answer = ask(args.question, prepared, OllamaProvider.from_env())
+            answer = ask(args.question, prepared, from_env())
     except (store.ArtifactError, ProviderError, PlanError, EvidenceError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

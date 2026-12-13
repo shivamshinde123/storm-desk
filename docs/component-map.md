@@ -41,7 +41,7 @@ flowchart TD
 | Metric registry, compiler and executor (`backend/schemas/plan.py`, `backend/analytics/engine.py`) | Define supported metrics and allowed operations, bind SQL values, and compute exact results with coverage and contributors. | Operate on read-only DuckDB prepared data. Never accept model-generated SQL or count search hits as full results. |
 | Retrieval | Resolve eligible IDs, rank with BM25 or optional vector fusion, and deduplicate at report level. | Uses only report IDs and original narratives from the compatible prepared artifacts. |
 | Answer and evidence validation (`backend/workflow/ask.py`, `render.py`) | Assemble typed results, enforce answerability and coverage, render analytical templates, and verify quotes and provenance. | No unsupported value or quote is forwarded. Synthesis can describe evidence but cannot calculate numeric results. |
-| Inference adapter | Wraps model/backend configuration and structured model calls. `OllamaProvider` in `backend/llm/ollama.py` implements it for extraction, planning and synthesis. | Separates application, benchmark generator, and evaluator identities. No web/search tools or external storm evidence. |
+| Inference adapter | Wraps model/backend configuration and structured model calls. `backend/llm/provider.py` picks `OllamaProvider` or `OpenRouterProvider` for extraction, planning and synthesis. | Separates application, benchmark generator, and evaluator identities. No web/search tools or external storm evidence. |
 
 ## Offline
 

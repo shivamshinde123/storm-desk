@@ -3,7 +3,7 @@
 Source-grounded storm report search and deterministic analytics.
 
 **Status: extraction, prepared local data and question answering from the command line.**
-Reports can be extracted with a local model, exported, and loaded into DuckDB and a search
+Reports can be extracted with a hosted or local model, exported, and loaded into DuckDB and a search
 index. Questions are answered over that data. The full 300-report run has not been completed.
 The backend still returns a placeholder response and the frontend is a static page. The
 question API, the dashboard and one-command startup are not implemented yet. See
@@ -13,9 +13,26 @@ question API, the dashboard and one-command startup are not implemented yet. See
 
 - [uv](https://docs.astral.sh/uv/) (Python 3.12 or later)
 - Node.js 22.12 or later, with npm
-- [Ollama](https://ollama.com/) with a local model, for extraction and questions
+- A model for extraction and questions, either a free one on [OpenRouter](https://openrouter.ai/)
+  or a local one in [Ollama](https://ollama.com/)
 
-No API keys are needed.
+## Choose a model
+
+Copy `.env.example` to `.env`, which Git ignores, and fill in one of the two options. The
+commands below read it with `uv run --env-file .env`.
+
+| | OpenRouter free model | Local Ollama (default) |
+| --- | --- | --- |
+| Setup | An [API key](https://openrouter.ai/settings/keys) | `ollama pull qwen2.5:7b`, and Ollama running |
+| One report, on a 16 GB laptop | About 4 seconds | About a minute or more |
+| One question | 3 to 14 seconds | 15 to 130 seconds |
+| Report text and questions | Sent to OpenRouter and the model's provider, which may keep them or train on them | Stay on this machine |
+| Limits | 20 requests a minute, and 50 a day, or 1,000 a day after buying $10 of credit once | None |
+
+Only OpenRouter models with an ID ending in `:free` are accepted, and each request sets a
+maximum price of zero, so the key is never charged. The model must support structured outputs. Free
+models need the free-model training option in your [privacy settings](https://openrouter.ai/settings/privacy).
+Models that Ollama runs in the cloud are refused.
 
 ## Run locally
 
@@ -40,20 +57,17 @@ It serves <http://localhost:5173>. The two are not connected yet.
 
 ## Extract a few reports
 
-Install a model once, then run the eight default pilot reports or name your own:
+Run the eight default pilot reports or name your own:
 
 ```sh
-ollama pull qwen2.5:7b
-APP_MODEL=qwen2.5:7b uv run python -m backend.ingestion.extract
-APP_MODEL=qwen2.5:7b uv run python -m backend.ingestion.extract SD-0001 SD-0002
+uv run --env-file .env python -m backend.ingestion.extract
+uv run --env-file .env python -m backend.ingestion.extract SD-0001 SD-0002
 ```
 
-Keep Ollama running locally before invoking the extraction command. In PowerShell,
-run `$env:APP_MODEL = "qwen2.5:7b"` before invoking `uv run`. Each report prints one line
-with its status, attempts, time and field statuses. The records, evidence and raw model
+Each report prints one line with its status, attempts, time and field statuses. The records, evidence and raw model
 replies are in `data/generated/extractions/`. Run the same command again to resume. The
-command exits with 1 if a report failed or is still pending. Models that Ollama runs in
-the cloud are refused, so narratives stay on this machine.
+command exits with 1 if a report failed or is still pending. Each model keeps its own
+checkpoints, so changing the model starts again.
 
 `validated` means that the deterministic checks passed. It does not prove that the model
 read the report correctly, so compare the pilot records with their narratives.
@@ -63,10 +77,11 @@ for observed coverage and timing.
 ## Export all reports and prepare the app data
 
 ```sh
-APP_MODEL=qwen2.5:7b uv run python -m backend.ingestion.prepare
+uv run --env-file .env python -m backend.ingestion.prepare
 ```
 
-This extracts all 300 reports, which can take many hours on a CPU. It reuses finished
+This extracts all 300 reports: under half an hour at the measured OpenRouter rate, or many
+hours with Ollama on a CPU. It reuses finished
 checkpoints, so stop it at any time and run it again. It publishes `data/records.jsonl` and
 `data/generated/prepared/` only when every report has a valid record. Otherwise it lists the
 failed and pending IDs and exits with 1. The last line also counts partial records and
@@ -85,15 +100,15 @@ published. Run `--from-export` again after changing the CSV, the export, `backen
 
 ## Ask a question
 
-With prepared data and Ollama running:
+With prepared data:
 
 ```sh
-APP_MODEL=qwen2.5:7b uv run python -m backend.workflow.ask "Which state has the most tornado reports?"
+uv run --env-file .env python -m backend.workflow.ask "Which state has the most tornado reports?"
 ```
 
 It prints the answer, the calculated result, quotes and report IDs as JSON. The model only
-interprets the question and quotes report text. SQL and Python calculate every number. Answers
-are slow on a CPU. The command exits with 1 if processing failed, which does not mean that the
+interprets the question and quotes report text. SQL and Python calculate every number. The
+command exits with 1 if processing failed, which does not mean that the
 reports lack the fact.
 
 ## Check the setup

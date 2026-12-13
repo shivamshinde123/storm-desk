@@ -26,7 +26,7 @@ Source: [Project specification v1.1](PROJECT_SPEC.md). Dates identify when decis
 
 | Decision | Rationale and trade-off | Revisit when |
 | --- | --- | --- |
-| Refuse Ollama models that run remotely, and any server address that is not loopback. | Ollama serves cloud models through the same local address. One would send supplied narratives to another host. | A hosted provider is approved under D-10. |
+| Refuse Ollama models that run remotely, and any server address that is not loopback. | Ollama serves cloud models through the same local address. One would send supplied narratives to another host. | Settled for OpenRouter in the issue #16 decisions. Still applies to Ollama. |
 | Checkpoint raw replies and assess them again on every run. | A stored result cannot hide an edit, an interruption or an outdated rule. Rule changes after the pilot do not repeat slow inference. Assessment takes milliseconds. | Assessment becomes expensive. |
 | Hash the prompt and response schema for their versions. | An edit cannot keep an old version by mistake. A wording change retires every checkpoint. | Cosmetic prompt edits become costly. |
 | One invalid candidate leaves its field null, apart from `damaged`. | The rejected candidate could be the true maximum or a conflicting count. This lowers coverage when a model misquotes. | The pilot shows many fields lost this way. |
@@ -86,6 +86,16 @@ These rules settle details that the assignment leaves open. They are provisional
 | Refuse a text search for a question that counts, totals or compares reports. | In a live test the 7B model picked the biggest hail from a ranked sample. Only SQL sees all matching reports. The check looks for fixed words, so it can miss other phrasings. | Evaluation shows missed phrasings or false alarms. |
 | One plan computes one metric. | "More injuries or deaths?" needs two. The planner can pick one of them; the answer names the metric it used. Known limitation. | Evaluation shows that such questions matter. |
 
+## 2026-12-13 hosted inference (issue #16)
+
+| Decision | Rationale and trade-off | Revisit when |
+| --- | --- | --- |
+| Offer OpenRouter free models next to Ollama, as the owner asked. Ollama stays the default. | CPU inference needed over a minute per report and up to two per question. A free hosted model took about 4 seconds per report and 3–14 per question. Report text and questions are sent only after someone sets `LLM_PROVIDER`. | The reports may not leave the machine. |
+| Use `nvidia/nemotron-3.5-super-vl:free`. | Of the free models on 2026-12-13 it is the only one tested that enforces a JSON schema and can answer without reasoning first. On the 15-report sample every measured value matched the local model, and it found six event types that the local model left empty. | OpenRouter withdraws it, or the evaluation favors another. |
+| Accept that the provider may keep prompts or train on them. | OpenRouter refuses this model if such providers are excluded. The owner was told before providing the key. The specification allows verified free tiers. | Reports become confidential. Use Ollama then. |
+| Refuse paid models, and set a maximum price of zero on every request. | The owner's key can spend credit. A wrong model ID must not cost money. | The owner approves paid models. |
+| Wait out short rate limits, but stop at the daily limit. | The per-minute limit clears within a minute. The daily one can take hours, and a rerun resumes from the checkpoints. | Requests run in parallel. |
+
 ## Open questions for discussion
 
 | ID | Ambiguity or tension | Working interpretation and confirmation needed |
@@ -99,7 +109,7 @@ These rules settle details that the assignment leaves open. They are provisional
 | D-07 | The response sketch does not fully define request shapes, matching ID semantics, status codes, or expanded evidence transport. | Use the [proposed API contract](api-specification.md). For table and map, matching IDs represent the exact filter cohort for analytics and relevant hits for retrieval. Carry contributors separately. `TBD` size and timeout limits, and any optional pagination service. |
 | D-08 | Local hardware fit, backend quota, compatible dependency versions, and the free-tools rule for a paid coding subscription are unverified. | Prefer a local free pilot, with verified free inference as a fallback. `TBD` providers, versions, exact model identities, runtime limits, and any interpretation of the subscription rule. Select distinct A/B/C models or report independent evaluation as incomplete. |
 | D-09 | The specification lists percentages without defining every denominator, and warns against dropping ties without specifying every ranking cutoff policy. | Require an explicit denominator. Assess known-value and eligible-cohort questions separately, exposing missing data. Return all tied extrema and use clarification for ambiguous metrics. Settled provisionally in the issue #5 decisions, with the allowed combinations in `METRICS`. Confirm the grader's percentage definition. |
-| D-10 | Repository sharing is required for the assessment. Public hosting, distribution regions, publisher/support contact, asset redistribution rights, and any hosted-provider data terms are unspecified. | Keep delivery at local assessment scope. Finish the [planning compliance review](system-architecture-document.md#release-compliance-planning-review) before distribution. `TBD` release and sharing details where applicable. |
+| D-10 | Repository sharing is required for the assessment. Public hosting, distribution regions, publisher/support contact, and asset redistribution rights are unspecified. | Keep delivery at local assessment scope. Finish the [planning compliance review](system-architecture-document.md#release-compliance-planning-review) before distribution. `TBD` release and sharing details where applicable. |
 | D-11 | Section 1.4 lists the LLM planner and regression evaluation at P1. Sections 8 and 15 use the planner in the proposed baseline, and §16.1 expects a deterministic suite and an independently audited benchmark smoke test. | Use one validated LLM planner as the proposed implementation for the required routes. Keep deterministic verification and plan to run the independent smoke test. Disclose any incomplete independent evaluation if distinct free models are unavailable. Confirm which evaluation evidence gates submission. |
 
 Record confirmed outcomes here with the reasoning and the questions they supersede. Update the affected contracts and flow when decisions materially change.
