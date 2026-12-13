@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 
 from backend.llm import openrouter
-from backend.llm.ollama import ProviderError
+from backend.llm.ollama import LimitReached, ProviderError
 from backend.llm.openrouter import OpenRouterProvider
 from backend.llm.provider import from_env
 
@@ -174,8 +174,9 @@ def test_stops_sending_until_the_daily_limit_resets(server):
     server.replies = [(429, {"X-RateLimit-Reset": reset}, {}), (200, {}, DONE)]
     with pytest.raises(ProviderError, match="HTTP 429"):
         provider.chat([], {})
-    with pytest.raises(ProviderError, match="still in force"):
+    with pytest.raises(LimitReached, match="still in force") as blocked:
         provider.chat([], {})
+    assert blocked.value.until == pytest.approx(int(reset) / 1000, abs=1)
     assert len(server.replies) == 1 and len(server.keys) == 2  # the listing and one attempt
 
 

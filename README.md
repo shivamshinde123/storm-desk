@@ -31,7 +31,9 @@ commands below read it with `uv run --env-file .env`.
 Only OpenRouter models with an ID ending in `:free` are accepted. Each request sets a maximum
 token price of zero and turns off web search, which costs extra if an account enables it by
 default. Do not use an account that enforces the web plugin with "Prevent overrides", since that
-setting wins over the request. The model must support structured outputs. Free
+setting wins over the request. The model must support structured outputs.
+If the daily limit is used up, the page says when questions work again. Until then, reports can
+still be read, or switch to Ollama. Free
 models need the free-model training option in your [privacy settings](https://openrouter.ai/settings/privacy).
 Models that Ollama runs in the cloud are refused.
 
@@ -72,7 +74,8 @@ Open <http://localhost:5173>. The page sends its requests to the API on port 800
   question they show all 300.
 - A source, a report ID, a table row and a pin all open the same report, with the words that
   support the answer marked in its original text.
-- The map is a plain latitude and longitude grid. Nothing is loaded from a map service.
+- The map shows countries and US states, and the whole Earth when zoomed out. The outlines are
+  installed with the page, so nothing is loaded from a map service.
 
 ## Extract a few reports
 

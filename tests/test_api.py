@@ -1,5 +1,6 @@
 """The HTTP API, over the synthetic reports and scripted model of the question tests."""
 
+import datetime as dt
 import threading
 from contextlib import nullcontext
 
@@ -8,7 +9,7 @@ from fastapi.testclient import TestClient
 from test_ask import FIRST, PLAN, Script, claims, prepared, where  # noqa: F401
 
 from backend import main
-from backend.llm.ollama import ProviderError
+from backend.llm.ollama import LimitReached, ProviderError
 from backend.store import ArtifactError
 
 COUNT = PLAN | {"operation": "count_reports", "filters": [where("state", "eq", "Kansas")]}
@@ -140,6 +141,13 @@ def test_a_processing_failure_is_not_an_abstention(api):
     assert_failure(post(api), 500, "question_not_understood")
     assert post(api).status_code == 200
     assert main.inference.status == "available"
+
+
+def test_says_when_a_used_up_limit_ends(api):
+    end = dt.datetime(2026, 12, 13, 19, 0)  # local time
+    api.model(LimitReached("private", end.timestamp()))
+    message = assert_failure(post(api), 503, "inference_limit_reached")
+    assert "after 07:00 PM on December 13." in message
 
 
 def test_status_follows_the_last_model_call_not_the_answer(api):

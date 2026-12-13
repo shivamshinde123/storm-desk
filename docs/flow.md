@@ -11,7 +11,7 @@ Status: offline preparation and the question workflow are implemented. The HTTP 
 | `GET /health` | `store.open_prepared` → `inference.check` retries a missing provider in the background → last known state. | 503 for unusable data. Ready data can coexist with unavailable inference. |
 | `GET /dataset` | `open_data` → count reports, dates, coordinate coverage and statuses in SQL. | 503 `data_not_ready`. |
 | `GET /reports/{id}` | `open_data` → one row by ID → values paired with `field_evidence` → `ReportDetail`. | 404 for an unknown ID, 503 without data. |
-| `POST /ask` | Validate `Question` → `open_data` → `inference.provider()` → `ask` → `Answer`. | `known_failure` maps `ArtifactError`, `ProviderError`, `PlanError`, `EvidenceError` and anything else to a safe envelope. |
+| `POST /ask` | Validate `Question` → `open_data` → `inference.provider()` → `ask` → `Answer`. | `known_failure` maps `ArtifactError`, `ProviderError`, `PlanError`, `EvidenceError` and anything else to a safe envelope. `limit_reached` adds the time at which a `LimitReached` ends. |
 | `GET /reports` | `open_data` → one row per report → empty fields checked against `field_status` → `ReportRow` list. | 503 without data. |
 | Page load | `App` → `GET /dataset` and `GET /reports` → header, table and map of all reports. | Without the dataset only the dates in the header are missing. Without the reports, the table area shows the error with a retry. Questions stay possible, and a later answer loads the rows again. |
 
@@ -89,7 +89,7 @@ Request state tracks `question`, `plan`, `eligible_ids`, query trace, typed comp
 3. If the latest answer has a `match_scope`, the table and map show its matching reports, with those that the answer uses first and filled. An unanswered search can match reports and use none. Otherwise they show all reports.
 4. `New conversation` cancels a waiting request and clears the turns.
 
-`GridMap` is loaded apart. If it cannot load or start, `MapBoundary` shows a message and the rest works.
+`ReportMap` is loaded apart, with the outlines that it draws. If it cannot load or start, `MapBoundary` shows a message and the rest works.
 
 ## Report inspection and evaluation entry points
 

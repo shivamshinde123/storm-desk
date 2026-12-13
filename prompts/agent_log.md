@@ -111,3 +111,13 @@ Claude Code Opus 5.5 High implemented this issue directly in the project thread.
 The page was checked in Chrome with real answers at four widths. The states for loading, failure, no matches, a failed map and a missing API were forced.
 
 GPT-6.2 Sol High reported eight findings, all reproduced in a browser. They were fixed, except for one part: a failed dataset summary hid the report table, the viewer showed the previous text for a moment under a new report ID, an unanswered search marked every match as used, a clicked row did not get the focus back, the viewer did not follow a change of the window width, a metadata excerpt would be marked as narrative, the map came before the table on narrow screens, and a draft survived `New conversation`. The declined part: pins take no keyboard focus, since up to 300 tab stops would stand before the rest of the page, and the table opens the same reports.
+
+## GitHub issue #26 · Countries on the map, and the request limit
+
+Claude Code Opus 5.5 High implemented this issue directly in the project thread.
+
+> I wanted to make some changes:
+> - The graph is not really helpful because I can't see the whole world in it. When you use it I want you to show all the countries, etc. If I zoomed out then I should be able to see the whole Earth's map. Right now it's just showing me latitudes and longitudes. It's not really helpful or full for me to look at. Not the whole world, even the USA is fine.
+> - Why do I see the error when I click on any question? It says the "model is not available" error basically.
+
+The error came from OpenRouter: the 1,000 free requests of the day were used up, mostly by earlier test runs.

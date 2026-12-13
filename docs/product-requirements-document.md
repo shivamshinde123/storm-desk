@@ -36,7 +36,7 @@ The proposed design uses one LLM planner with a validated structured plan. The s
 
 - The unit is a report. Separate IDs can describe the same meteorological event. A count or damage sum is scoped to reports, and damage sums may contain overlapping reports.
 - The application does not estimate insured losses, rank claim payouts, predict storms, automate underwriting decisions, or infer population-level risk from the sample.
-- The map uses a local coordinate grid. It uses no external tiles, boundaries, or geocoding.
+- The map shows the supplied coordinates over bundled outlines of countries and US states. The outlines are only drawn, and no answer uses them. The map uses no external tiles and no geocoding.
 - The existing specification profiles 44 states, a date range from 2025-01-05 through 2025-12-31, and 197 reports with coordinates out of 300. Runtime dataset summaries will derive coverage from prepared data.
 
 ## Evaluation and delivery

@@ -6,7 +6,7 @@ The runtime and preparation parts are implemented, and the evaluation is propose
 flowchart TD
     Page[Question and results page] --> Client[API client]
     Page --> Table[Matching report table]
-    Page --> Map[Leaflet coordinate map]
+    Page --> Map[Leaflet map]
     Page --> Viewer[Report evidence viewer]
     Table --> Viewer
     Map --> Viewer
@@ -34,7 +34,7 @@ flowchart TD
 | --- | --- | --- |
 | Question and results page (`frontend/src/App.tsx`, `Exchange.tsx`, `api.ts`) | Holds the question, earlier turns, current response, loading/error state, and selected report ID. Sends the last five turns with a follow-up. | Reads data from the API client. Does not calculate storm metrics or source coverage for answers. |
 | Matching report table (`ReportTable.tsx`) | Shows the complete result cohort with sorting and pages, and first the reports that the answer uses. | Uses the response's matching IDs and the rows of `GET /reports`. Missing coordinates do not remove rows. Display edits do not recalculate the answer or alter the underlying answer cohort. |
-| Leaflet coordinate map (`GridMap.tsx`) | Shows only valid map points with local grid, pan and zoom. | A pin selects the same report ID that the table and evidence links use. |
+| Leaflet map (`ReportMap.tsx`) | Shows only valid map points, over bundled country and US state outlines, with pan and zoom. | A pin selects the same report ID that the table and evidence links use. |
 | Report evidence viewer (`ReportViewer.tsx`, `text.ts`) | Shows original text, metadata or narrative provenance, and an exact quote highlight when applicable. | Loads report detail by ID from the shared API client. |
 | FastAPI endpoints and schemas (`backend/main.py`, `backend/schemas/api.py`) | Validate HTTP input, expose startup readiness and report metadata, serialize typed responses. | Validate at the boundary and delegate question execution to the workflow. No prompt logic in route adapters. |
 | Planner and workflow (`backend/workflow/followup.py`, `planner.py`, `checks.py`, `ask.py`) | Complete a follow-up question, derive the plan with the inference adapter, check enabled capabilities, and run the route. | One LLM planner supplies interpretation. Deterministic dispatch selects execution using the validated plan. |

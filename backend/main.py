@@ -1,5 +1,6 @@
 """The HTTP API over the prepared data and the question workflow."""
 
+import datetime as dt
 import json
 import logging
 import uuid
@@ -15,7 +16,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from backend import store
 from backend.ingestion.extract import Provider
-from backend.llm.ollama import Message, ProviderError
+from backend.llm.ollama import LimitReached, Message, ProviderError
 from backend.llm.provider import from_env
 from backend.schemas.answer import Answer
 from backend.schemas.api import (
@@ -268,6 +269,17 @@ def known_failure(request: Request, error: Exception) -> JSONResponse:
 
 for kind in FAILURES:
     app.add_exception_handler(kind, known_failure)
+
+
+@app.exception_handler(LimitReached)
+def limit_reached(request: Request, error: LimitReached) -> JSONResponse:
+    log.error("%s: %s", trace_id(request), error)
+    end = dt.datetime.fromtimestamp(error.until)  # local time, like the user of this local app
+    message = (
+        "The free request limit of the model is used up. Questions work again after"
+        f" {end:%I:%M %p} on {end:%B} {end.day}. You can still read the reports."
+    )
+    return failure(request, 503, "inference_limit_reached", message)
 
 
 @app.exception_handler(StarletteHTTPException)

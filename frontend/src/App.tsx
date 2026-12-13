@@ -8,7 +8,7 @@ import { ReportViewer } from "./ReportViewer";
 import { show } from "./text";
 
 // Loaded apart, so that a map that cannot load or start does not stop the page.
-const GridMap = lazy(() => import("./GridMap"));
+const ReportMap = lazy(() => import("./ReportMap"));
 
 const TURNS_SENT = 5; // the API accepts no more
 const SUGGESTIONS = [
@@ -293,7 +293,7 @@ export function App() {
           </div>
           <MapBoundary>
             <Suspense fallback={<p className="map empty">Loading the map…</p>}>
-              <GridMap
+              <ReportMap
                 points={points}
                 used={used}
                 selected={viewed?.id}

@@ -11,7 +11,13 @@ from collections.abc import Sequence
 from email.utils import parsedate_to_datetime
 from typing import Any
 
-from backend.llm.ollama import Message, NoRedirects, ProviderError, checked_vectors
+from backend.llm.ollama import (
+    LimitReached,
+    Message,
+    NoRedirects,
+    ProviderError,
+    checked_vectors,
+)
 
 URL = "https://openrouter.ai/api/v1"
 # Part of the model identity, like the Ollama options. A reply that reasons first is slower,
@@ -20,6 +26,7 @@ OPTIONS = {"temperature": 0, "seed": 0, "max_tokens": 8192, "reasoning": {"enabl
 ATTEMPTS = 5
 EMBEDDING_BATCH = 50  # texts in one request
 LONGEST_WAIT = 90.0  # seconds; the per-minute limit clears within this, the daily one does not
+A_DAY = 86400.0  # no limit lasts longer, whatever a header says
 _TEMPORARY = (408, 429, 500, 502, 503, 504, 529)
 _DROPPED = (ConnectionError, http.client.IncompleteRead)
 
@@ -129,20 +136,23 @@ class OpenRouterProvider:
 
     def _request(self, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         """Send one request, waiting out short rate limits and provider outages."""
-        if time.time() < self._blocked_until.get(path, 0.0):
-            raise ProviderError("OpenRouter's rate limit for this key is still in force")
+        until = self._blocked_until.get(path, 0.0)
+        if time.time() < until:
+            raise LimitReached("OpenRouter's rate limit for this key is still in force", until)
         for attempt in range(1, ATTEMPTS + 1):
             status, headers, reply = self._send(path, body)
             if status == 200:
                 return reply
             wait = _wait(headers, attempt)
             if status not in _TEMPORARY or attempt == ATTEMPTS or wait > LONGEST_WAIT:
-                if status == 429 and wait > LONGEST_WAIT:
-                    self._blocked_until[path] = time.time() + wait
                 break
             time.sleep(wait)
         detail = str(reply.get("error", reply)).replace(self._key, "[key]")[:500]
-        raise ProviderError(f"OpenRouter returned HTTP {status}: {detail}")
+        message = f"OpenRouter returned HTTP {status}: {detail}"
+        if status == 429 and wait > LONGEST_WAIT:
+            until = self._blocked_until[path] = time.time() + min(wait, A_DAY)
+            raise LimitReached(message, until)
+        raise ProviderError(message)
 
     def _send(self, path: str, body: dict[str, Any] | None) -> tuple[int, Any, dict[str, Any]]:
         request = urllib.request.Request(

@@ -27,7 +27,7 @@ storm-desk/
 │       ├── App.tsx              Page, conversation state, and what the table and map show
 │       ├── Exchange.tsx         One question with its answer, limits and sources
 │       ├── ReportTable.tsx      Sorting and pages
-│       ├── GridMap.tsx          Leaflet pins on a latitude and longitude grid
+│       ├── ReportMap.tsx        Leaflet pins over country and US state outlines
 │       ├── ReportViewer.tsx     Original text, marked quotes and extracted values
 │       ├── api.ts               Response types and requests
 │       ├── text.ts              Labels, number formats and quote positions, with text.test.ts
