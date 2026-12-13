@@ -180,6 +180,8 @@ These replace the decisions of issue #28 about the question, the notice and the 
 | Pay for the embedding of a question with the same embedding model. | Anthropic has no embedding model, and vectors of two models cannot be compared. One costs $0.0000001. | Never. |
 | Never pay for extraction. | Records must come from one model, and 300 reports are more than one question. | The export is made again. |
 | Offer `PAID_MODEL=none`. | The assignment asks for free tools, so the app must also work without payment. | Never. |
+| Pay only when OpenRouter names its own free limit in the refusal. | A busy provider also answers 429. That is not a used-up free limit, and it clears by itself. A request that was accepted and failed later is not sent again for money. | OpenRouter changes the refusal. Then the app does not pay, and says that the model is unavailable. |
+| Name an empty account only in the log. | The project owner wants nothing about payment on the page. | Never. |
 
 ## 2026-12-13 evaluation (issue #8)
 

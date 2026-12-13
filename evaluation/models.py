@@ -231,13 +231,15 @@ class Model(OpenRouterProvider):
         for attempt in range(1, ATTEMPTS + 1):
             try:
                 return self.chat(messages, {})
-            except (LimitReached, NoCredit):
+            except LimitReached:
                 raise
             except ProviderError as error:
-                if attempt == ATTEMPTS:
+                # OpenRouter reserves credit for what is running. That clears in about 2 minutes.
+                busy = "in_flight_budget" in str(error)
+                if attempt == ATTEMPTS or (isinstance(error, NoCredit) and not busy):
                     raise
                 log.warning("%s: %s", self._model, error)
-                time.sleep(PAUSE * attempt)
+                time.sleep(130 if busy else PAUSE * attempt)
         raise AssertionError("unreachable")
 
     def _format(self, schema: dict[str, Any]) -> dict[str, Any]:

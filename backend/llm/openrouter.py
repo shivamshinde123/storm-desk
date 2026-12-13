@@ -72,7 +72,7 @@ class OpenRouterProvider:
         family = PAID_MODELS.fullmatch(paid_model)
         if paid_model and not family:
             raise ProviderError(f"PAID_MODEL must be a Claude Haiku or Sonnet, not {paid_model!r}")
-        self._paid_model = paid_model  # empty to never pay
+        self.paid_model = paid_model  # empty to never pay
         self._paid_price = MAX_PRICE[family[1]] if family else {}
         self._url = url
         self._key = key
@@ -134,7 +134,7 @@ class OpenRouterProvider:
                 "provider": {"require_parameters": True},  # never drop the schema silently
             },
             # Claude models do not accept these two.
-            {"model": self._paid_model, "temperature": None, "seed": None},
+            {"model": self.paid_model, "temperature": None, "seed": None},
             self._paid_price,
         )
         try:
@@ -185,12 +185,9 @@ class OpenRouterProvider:
         try:
             return self._request(path, priced({}, free))
         except LimitReached:
-            if not self._paid_model or not self.may_pay():
+            if not self.paid_model or not self.may_pay():
                 raise
-        try:
-            return self._request(path, priced(paid, prices), True)
-        except LimitReached as error:  # the free limit ends at another time
-            raise ProviderError(str(error)) from error
+        return self._request(path, priced(paid, prices), True)
 
     def _pay(self, path: str, body: dict[str, Any]) -> tuple[int, Any, dict[str, Any]]:
         """Send one paid request and note its cost. A request that fails late can cost too."""
@@ -229,7 +226,9 @@ class OpenRouterProvider:
             time.sleep(wait)
         detail = str(reply.get("error", reply)).replace(self._key, "[key]")[:500]
         message = f"OpenRouter returned HTTP {status}: {detail}"
-        if status == 429:
+        # A provider that is busy says nothing about the limit of this account. Only that one
+        # is remembered, and may lead to payment.
+        if status == 429 and (body is None or _free_limit(reply)):
             until = hint and time.time() + hint
             if until and wait > LONGEST_WAIT:
                 self._blocked_until[target] = until
@@ -247,8 +246,7 @@ class OpenRouterProvider:
                 with self._opener.open(request, timeout=self._timeout) as response:
                     status, headers, reply = 200, response.headers, json.load(response)
             except urllib.error.HTTPError as error:
-                text = error.read(2000).decode(errors="replace")
-                return error.code, error.headers, {"error": text}
+                status, headers, reply = error.code, error.headers, _failure(error)
         # Unreachable, timed out, cut off, or not JSON.
         except (OSError, ValueError, http.client.HTTPException) as error:
             # A dropped connection is worth a retry. A timeout or no network is not.
@@ -257,16 +255,42 @@ class OpenRouterProvider:
             raise ProviderError(f"OpenRouter request failed: {error}") from error
         if not isinstance(reply, dict):
             raise ProviderError("OpenRouter returned an unexpected reply")
+        if status != 200:
+            # With an ID or usage, the request was accepted and failed later. Like below, that
+            # is no refusal that may lead to payment or be repeated for money.
+            if not (reply.get("id") or reply.get("usage")):
+                return status, headers, reply
+            return (502 if status == 429 else status), headers, {"usage": None} | reply
         # An upstream failure can arrive as a successful response that holds only an error.
         choices = reply.get("choices")
         first = choices[0] if isinstance(choices, list) and choices else None
         for part in (reply, first):
             if isinstance(part, dict) and isinstance(failure := part.get("error"), dict):
                 code = failure.get("code")
-                # The request was accepted, so a 429 here is no refusal that may lead to payment.
                 code = code if isinstance(code, int) and code not in (200, 429) else 502
                 return code, headers, {"error": failure, "usage": reply.get("usage")}
         return status, headers, reply
+
+
+def _failure(error: urllib.error.HTTPError) -> dict[str, Any]:
+    text = error.read(20_000).decode(errors="replace")
+    try:
+        reply = json.loads(text)
+    except ValueError:
+        reply = None
+    return reply if isinstance(reply, dict) else {"error": text}
+
+
+def _free_limit(reply: dict[str, Any]) -> bool:
+    """Tell whether OpenRouter refused because the free requests of this account are used up."""
+    error = reply.get("error")
+    if not isinstance(error, dict):
+        return False
+    metadata = error.get("metadata")
+    source = metadata.get("limit_source") if isinstance(metadata, dict) else None
+    return str(source).startswith("openrouter_free_tier") or "free-models-per-" in str(
+        error.get("message")
+    )
 
 
 def _hint(headers: Any) -> float | None:

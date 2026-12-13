@@ -21,7 +21,7 @@ from backend import store
 from backend.ingestion.extract import Provider
 from backend.ingestion.load import load_reports
 from backend.ingestion.prepare import read_export
-from backend.llm.ollama import LimitReached, NoCredit, ProviderError
+from backend.llm.ollama import LimitReached, Message, NoCredit, ProviderError
 from backend.llm.openrouter import OpenRouterProvider
 from backend.llm.provider import from_env
 from backend.retrieval import semantic
@@ -69,6 +69,30 @@ type Case = dict[str, Any]
 # --- Run the app -------------------------------------------------------------------------
 
 
+class Noted:
+    """A provider that remembers a limit, since a partial answer does not name its cause."""
+
+    def __init__(self, provider: Provider) -> None:
+        self._provider = provider
+        self.limit: ProviderError | None = None
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._provider, name)
+
+    def _call(self, name: str, *args: Any) -> Any:
+        try:
+            return getattr(self._provider, name)(*args)
+        except (LimitReached, NoCredit) as error:
+            self.limit = error
+            raise
+
+    def chat(self, messages: list[Message], schema: dict[str, Any]) -> str:
+        return self._call("chat", messages, schema)
+
+    def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        return self._call("embed", texts)
+
+
 def _ask(case: Case, done: dict[str, Case], prepared: store.Prepared, provider: Provider) -> Case:
     """Return the app's answer, or why there is none. A used-up free limit stops the run."""
     result: Case = {"id": case["id"], "answer": None, "error": None}
@@ -78,18 +102,21 @@ def _ask(case: Case, done: dict[str, Case], prepared: store.Prepared, provider: 
         if first is None:
             return result | {"error": "the first question had no answer", "seconds": None}
         history = [Turn(question=first["question"], answer=first["answer"])]
+    noted, before = Noted(provider), getattr(provider, "spent", 0.0)
     start = time.perf_counter()
     try:
-        answer = ask(case["question"], prepared, provider, history=history)
-        causes = ("free request limit", "no credit left")
-        if any(cause in note for cause in causes for note in answer.limitations):
-            raise LimitReached("a part of the answer met the request or credit limit", None)
+        answer = ask(case["question"], prepared, noted, history=history)
+        if noted.limit:
+            raise noted.limit
         result["answer"] = answer.model_dump(mode="json")
     except (LimitReached, NoCredit):
         raise
     except (ProviderError, PlanError, EvidenceError, ValueError) as error:
         result["error"] = f"{type(error).__name__}: {error}"[:500]
-    return result | {"seconds": round(time.perf_counter() - start, 2)}
+    return result | {
+        "seconds": round(time.perf_counter() - start, 2),
+        "paid": getattr(provider, "spent", 0.0) - before,  # dollars, 0 for the free model
+    }
 
 
 def rankings(question: str, prepared: store.Prepared, provider: Provider) -> dict[str, list[str]]:
@@ -615,6 +642,7 @@ def main(argv: list[str] | None = None) -> int:
             atexit.register(lambda: print(f"Spent: ${spent(*paid):.4f}", file=sys.stderr))
         setup = {
             "app": provider.identity,
+            "paid": getattr(provider, "paid_model", ""),
             "embedding": provider.embedding,
             "judge": judge.identity,
             "code": app_code(),
@@ -648,7 +676,11 @@ def main(argv: list[str] | None = None) -> int:
     }
     text = "\n\n".join(
         [
-            f"App: {provider.identity}\n\nB: {frozen['benchmark_model']}\n\n"
+            f"App: {provider.identity}\n\n"
+            f"Paid model at the free limit: {setup['paid'] or 'none'}, used for "
+            f"{ratio(sum(d.get('paid', 0) > 0 for d in done.values()), len(done))} of the "
+            f"questions, ${sum(d.get('paid', 0) for d in done.values()):.4f}\n\n"
+            f"B: {frozen['benchmark_model']}\n\n"
             f"C: {frozen['evaluator_model']}\n\nJudge: {judge.identity}\n\n"
             f"Frozen at {frozen['frozen_at']}, questions {frozen['files'][benchmark.QUESTIONS]}",
             f"## Records\n\nValid records with exact quotes: {ratio(len(records), len(reports))}",

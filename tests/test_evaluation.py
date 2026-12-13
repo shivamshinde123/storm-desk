@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import pytest
 
-from backend.llm.ollama import LimitReached, ProviderError
+from backend.llm.ollama import LimitReached, NoCredit, ProviderError
 from backend.schemas.storm import SourceReport
 from evaluation import benchmark, evaluate, models, reference
 from evaluation.models import Intent, LabelBatch, Labels, Meaning, Model, Proposal, Reply, _bare
@@ -403,3 +403,20 @@ def test_an_empty_reply_is_asked_for_again(tmp_path, monkeypatch):
     assert model.ask("s", "u", LabelBatch).reports == []
     with pytest.raises(LimitReached):  # waiting or paying is the user's choice
         Canned(LimitReached("limit", None), "{}").ask("s", "other", LabelBatch)
+
+
+def test_waits_for_reserved_credit_but_not_for_an_empty_account(tmp_path, monkeypatch):
+    waits = []
+    monkeypatch.setattr(models, "WORK", tmp_path)
+    monkeypatch.setattr(models.time, "sleep", waits.append)
+    Canned(NoCredit("openrouter_in_flight_budget"), '{"reports": []}').ask("s", "u", LabelBatch)
+    assert waits == [130]
+    with pytest.raises(NoCredit):
+        Canned(NoCredit("empty"), "{}").ask("s", "other", LabelBatch)
+
+
+def test_remembers_a_limit_that_a_partial_answer_hides():
+    noted = evaluate.Noted(Canned(LimitReached("limit", None)))
+    with pytest.raises(LimitReached):
+        noted.chat([], {})
+    assert isinstance(noted.limit, LimitReached) and noted.identity

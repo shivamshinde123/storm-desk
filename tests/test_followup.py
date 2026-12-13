@@ -348,5 +348,11 @@ def test_the_command_line_takes_follow_ups(prepared, monkeypatch, capsys):  # no
     assert "User: How many reports are from Kansas?\nAnswer: 2 reports" in (
         script.messages[1][1]["content"]
     )
+    def pays(messages, schema):
+        script.spent += 0.0005
+        return Script.chat(script, messages, schema)
+
     script.replies = [count]
+    script.chat = pays
     assert workflow.main(["How many reports are there? " + "x" * 1000]) == 0  # too long for a turn
+    assert capsys.readouterr().err == "question 1: paid $0.00050\n"

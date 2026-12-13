@@ -205,14 +205,16 @@ def test_does_not_pay_for_a_question_that_was_stopped(api, monkeypatch, caplog):
     assert "paid" not in caplog.text
 
 
-def test_says_why_the_description_is_missing(api):
+def test_an_empty_account_is_named_only_in_the_log(api, caplog):
     plan = PLAN | {
         "route": "hybrid", "operation": "maximum", "metric": "wind_speed_mph",
         "retrieval_query": "damage",
     }
-    api.model(plan, NoCredit("private"))
-    limits = post(api, "What was the highest wind, and what was damaged?").json()["limitations"]
-    assert any("account has no credit left" in text for text in limits)
+    api.model(plan, NoCredit("private"), NoCredit("private"))
+    response = post(api, "What was the highest wind, and what was damaged?")
+    assert any("description step failed" in text for text in response.json()["limitations"])
+    assert "credit" not in response.text and "private" in caplog.text
+    assert "credit" not in assert_failure(post(api), 503, "inference_unavailable")
 
 
 def test_status_follows_the_last_model_call_not_the_answer(api):
