@@ -10,7 +10,8 @@ storm-desk/
 ├── data/
 │   ├── storm_reports.csv        Supplied source data
 │   ├── records.jsonl            Required submission output
-│   └── generated/               Rebuildable DuckDB, search and audit artifacts
+│   ├── generated/               Rebuildable DuckDB, search and audit artifacts
+│   └── evaluation/              Frozen references, kept replies, answers and reports
 ├── backend/
 │   ├── main.py                  FastAPI and application startup
 │   ├── config.py                Runtime and model configuration
@@ -32,7 +33,11 @@ storm-desk/
 │       ├── api.ts               Response types and requests
 │       ├── text.ts              Labels, number formats and quote positions, with text.test.ts
 │       └── styles.css           All styles
-├── evaluation/                  Generation, audit, reference cases and results
+├── evaluation/
+│   ├── models.py                Reply forms, and the client for models B and C
+│   ├── reference.py             Agreement of labels, and expected results
+│   ├── benchmark.py             Labels, questions, quarantine and freeze
+│   └── evaluate.py              Run of the app, scores and report
 ├── prompts/                     Prompt templates and actual coding-agent log
 ├── tests/                       Deterministic, integration and regression tests
 ├── start.sh                     Proposed local startup command

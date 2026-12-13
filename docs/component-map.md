@@ -52,6 +52,8 @@ flowchart TD
 | Export and artifact preparation (`backend/ingestion/prepare.py`) | Produce strict `records.jsonl`, validate coverage, and publish the DuckDB table and search index as one set. |
 | Prepared store (`backend/store.py`) | Define and build the table, and open a set only if its hashes, code version and report IDs match. Also used at runtime. |
 | Lexical index (`backend/retrieval/lexical.py`) | Build, store and search BM25 over original narratives, restricted to eligible IDs. Also used at runtime. |
-| Benchmark generation, audit and scoring | Use models B/C to create and audit reference cases. Freeze labels, quarantine unresolved cases, and score model A with deterministic checks and independent semantic judgments. |
+| Benchmark (`evaluation/benchmark.py`, `models.py`) | Models B and C label all reports and read all questions on their own. Accept what both reach, quarantine the rest, and freeze the files. |
+| Reference calculation (`evaluation/reference.py`) | Compare the labels and calculate every expected number. Shares no code with the app's normalization or SQL. |
+| Scoring (`evaluation/evaluate.py`) | Run the app on the frozen questions, compare with code, and let model C judge passages and summaries. |
 
 The browser depends on API contracts. HTTP handlers call workflows and report data access, and workflows call analytics, retrieval, evidence validation and inference. The evaluation harness consumes interfaces or outputs. It has no call path in normal question answering.

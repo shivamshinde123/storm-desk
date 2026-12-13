@@ -46,6 +46,9 @@ class OpenRouterProvider:
     While `may_pay` agrees, a request that meets the free limit is sent to the paid version.
     """
 
+    needs = "structured_outputs"  # the model must support this parameter
+    options: dict[str, Any] = OPTIONS
+
     def __init__(
         self, model: str, key: str, timeout: float, url: str = URL, embedding_model: str = ""
     ) -> None:
@@ -71,15 +74,16 @@ class OpenRouterProvider:
                 f"model {model!r} is not available to this account; "
                 "check the ID and https://openrouter.ai/settings/privacy"
             )
-        if "structured_outputs" not in entry.get("supported_parameters", []):
-            raise ProviderError(f"model {model!r} does not support structured outputs")
+        if self.needs not in entry.get("supported_parameters", []):
+            needs = self.needs.replace("_", " ")
+            raise ProviderError(f"model {model!r} does not support {needs}")
         self._model = model
         self.embedding_model = embedding_model
         free = embedding_model.endswith(":free")  # questions can be answered without it
         self.embedding = f"openrouter/{embedding_model}" if free else None
         # The dated name shows when OpenRouter starts serving another version.
         version = entry.get("canonical_slug") or model
-        self.identity = f"openrouter/{version} {json.dumps(OPTIONS, sort_keys=True)}"
+        self.identity = f"openrouter/{version} {json.dumps(self.options, sort_keys=True)}"
 
     @classmethod
     def from_env(cls) -> "OpenRouterProvider":
@@ -98,14 +102,11 @@ class OpenRouterProvider:
         """Return the reply text, constrained to a JSON schema but not yet trusted."""
         reply = self._post(
             "/chat/completions",
-            OPTIONS
+            self.options
             | {
                 "model": self._model,
                 "messages": messages,
-                "response_format": {
-                    "type": "json_schema",
-                    "json_schema": {"name": "reply", "strict": True, "schema": schema},
-                },
+                "response_format": self._format(schema),
                 "plugins": [{"id": "web", "enabled": False}],
                 "provider": {"require_parameters": True},  # never drop the schema silently
             },
@@ -120,6 +121,10 @@ class OpenRouterProvider:
         if not isinstance(content, str) or not content or not done:
             raise ProviderError("OpenRouter returned no completed message")
         return content
+
+    def _format(self, schema: dict[str, Any]) -> dict[str, Any]:
+        reply = {"name": "reply", "strict": True, "schema": schema}
+        return {"type": "json_schema", "json_schema": reply}
 
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
         """Return one vector per text, in order."""

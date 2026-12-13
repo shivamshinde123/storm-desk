@@ -168,6 +168,18 @@ These rules settle details that the assignment leaves open. They are provisional
 | Show only costs that OpenRouter reports, also for failed questions, and say if one is missing. | An estimate could be wrong in both directions. | Never. |
 | Show the cost of each answer, and set no total limit. | A question cost $0.0003 to $0.0005 in tests. A spending limit can be set for the key at OpenRouter. | Costs become noticeable. |
 
+## 2026-12-13 evaluation (issue #8)
+
+| Decision | Rationale and trade-off | Revisit when |
+| --- | --- | --- |
+| Let models B and C label and read everything without seeing each other, instead of C checking B's answers. | A checker tends to accept what it is shown. Two separate results that agree are stronger evidence. It costs twice the requests. | The free limit is too low for it. |
+| Label all 300 reports, not a sample of 20 to 50. | A question about all reports has no reference if only some are labelled. | The data grows. |
+| Use free models of Meta and Google for B and C, and NVIDIA's for the app. | Models of one developer can share mistakes. These two promise JSON but no schema, so code checks each reply and sends errors back. | They are withdrawn. |
+| Calculate references in `evaluation/reference.py`, without the app's normalization or SQL. | One mistake cannot hide on both sides. The conversions are written twice. | Never. |
+| Leave out a question whose result depends on a disputed label. | Its expected number would be a guess. Questions over all reports are affected most. | People check the disputed labels. |
+| Leave out calculations that match no report. | Two wrong readings also agree on "nothing". Tests cover empty results. | Never. |
+| Keep the benchmark and answers in `data/evaluation/`, outside Git, and publish the numbers. | They contain words of the supplied reports. | The supplier allows publication. |
+
 ## Open questions for discussion
 
 | ID | Ambiguity or tension | Working interpretation and confirmation needed |

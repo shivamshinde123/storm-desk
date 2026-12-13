@@ -18,10 +18,10 @@ The following are proposed choices for the fixed 300-report dataset and local as
 
 ## Model roles and selection
 
-| Setting | Responsibility | Pilot candidate from the specification |
+| Setting | Responsibility | Model used |
 | --- | --- | --- |
-| `APP_MODEL` | A. Extract candidates, plan routes, synthesize grounded evidence. | Qwen2.5-7B-Instruct |
-| `BENCHMARK_MODEL` | B. Generate raw extraction reference labels and benchmark questions. | Gemma 3 12B IT |
-| `EVALUATOR_MODEL` | C. Audit those labels before seeing application outputs, then judge qualitative results. | Mistral NeMo Instruct 12B |
+| `APP_MODEL` | A. Extract candidates, plan routes, select passages. | `nvidia/nemotron-3.5-super-vl:free`, or Qwen2.5 7B in Ollama |
+| `BENCHMARK_MODEL` | B. Label all reports and write the benchmark questions. | `meta/muse-ember-1.1:free` |
+| `EVALUATOR_MODEL` | C. Label the reports and read the questions without seeing B's work, then judge what code cannot. | `google/gemma-4-31b-it:free` |
 
 Choose distinct identities or checkpoints, preferably different model families. Verify model installation, context length, source-only behavior, tooling restrictions, licensing and throughput in a local/free pilot. Sequential quantized runs may reduce memory pressure. If the independent models cannot run within the assessment timebox, record that part of evaluation as incomplete. See [configuration](environment-config-reference.md) and [the decision log](decision.md#open-questions-for-discussion).

@@ -88,14 +88,28 @@ The validator checks the typed result, displayed numbers, contributor cohort, ev
 | `prompts/followup.md` | A | One complete question from a follow-up and the earlier turns. |
 | `prompts/planner.md` | A | Structured route, field/operator selections, metric, filters and any interpretation limitation. No arbitrary SQL. |
 | `prompts/synthesis.md` | A | Claims and exact quotes from the supplied context. Deterministic values may be referenced without recomputation. |
-| `prompts/benchmark_generation.md` | B | Raw annotations, eligible scope, reference plans and answerability labels without access to application predictions. |
-| `prompts/benchmark_audit.md` | C | Source-grounded `accept`, `repair`, or `reject` verdicts before exposure to predictions. |
-| `prompts/evaluation_judge.md` | C | Qualitative judgments against the frozen reference and original evidence. Deterministic scoring retains authority over numeric and schema errors. |
+| `prompts/benchmark_labels.md` | B and C | The facts that one report states, as raw values with quotes. Code converts them. |
+| `prompts/benchmark_meaning.md` | B and C | How to write down the meaning of a question. Part of the next two prompts. |
+| `prompts/benchmark_generation.md` | B | Questions and follow-ups with their meaning. No answers and no arithmetic. |
+| `prompts/benchmark_audit.md` | C | The meaning of each question, read without B's version. |
+| `prompts/benchmark_relevance.md` | B and C | The reports that answer a question, from a scan of all of them. |
+| `prompts/evaluation_judge.md` | C | Whether the quoted passages help and the answer is complete. Code alone judges numbers. |
+| `prompts/evaluation_records.md` | C | Whether the quotes of a record show its values, and whether its summary adds anything. |
 
 ## Evaluation and verification
 
 Run deterministic validation over all 300 exports, covering exact quotes, normalization, field and enum types, output coverage, and null semantics. Use fixed fixtures to isolate planner, SQL, tie handling, filter compliance, aggregation and response validation. Test a report without coordinates through the same API and UI entry points used in the demonstration.
 
-Generate a versioned extraction reference sample of approximately 20 reports and an initial question set of 30–40 as planned. Use distinct models A, B, and C. B generates evidence-bearing candidate labels and reference plans. Deterministic checks verify schema, quotes and IDs. C independently audits against the supplied materials. Freeze accepted cases, quarantine unresolved disagreements, then run the app and assess outputs against the frozen set. Code evaluates the reference aggregates and numerical answers. An extracted-field aggregate may only be scored as a corpus-wide reference when its eligible cohort is independently audited. Keep the development and holdout sets separate where feasible. These references are model-audited and silver-standard.
+All 300 reports are labelled, not a sample, so that totals over the whole set have a reference. B and C work without seeing each other's results or the app's. A reference is kept only if both reach it:
 
-Record per-field known/null support and accuracy, route/operation/filter correctness, report-level precision and recall where defined, exact arithmetic/coverage/contributor agreement, citation validity and semantic support, and the four-way answerability outcome. For fully answerable versus fully unanswerable cases treat abstention as the positive class, report recall `TP / (TP + FN)` and precision `TP / (TP + FP)`, and count operational failures separately as assessment failures. A zero-denominator metric is `N/A`. Report observed p50/p95 latency with hardware, model, and warm/cold conditions. No throughput, model capacity, latency budget, or live inference timings have been measured. Complete the local inference pilot and report unrun evaluation explicitly.
+| Reference | Accepted if |
+| --- | --- |
+| A label | Both models give the same value after the conversions, at first or after reading the report again. |
+| A calculation | Both meanings of the question give the same result over the agreed labels, and the result needs no disputed label. |
+| Relevant reports for a text question | Both scans of all reports name them. A report that only one names is ignored in scoring. |
+| An unanswerable question | Neither scan finds a report that answers it. |
+| A question that needs clarification | Both models call it ambiguous. |
+
+On a disputed label, each model is told the other's value before it reads the report again, so the second reading is no longer blind. A question that fails is kept in the quarantine with its reason. Because disputed cases are left out, the benchmark is easier than real use. These references are model-audited silver-standard labels, and no person has checked them. C also judges, so its own errors can repeat.
+
+A calculated answer is compared twice. `Right calculation` uses the app's own records, which shows whether it understood the question. `Right result` uses the agreed labels, which also needs correct records. Abstention is the positive class: recall is `TP / (TP + FN)` and precision `TP / (TP + FP)`. Asking back is neither an abstention nor an answer, and is reported apart. Operational failures count as failures. A metric without cases is `N/A`. Results are in [EVALUATION.md](EVALUATION.md).
