@@ -1,16 +1,18 @@
 # Storm Desk flow
 
-Status: offline preparation and the question workflow are implemented. HTTP routes and the page are proposed. Source: [Project specification, §§5 and 7–12](PROJECT_SPEC.md#5-ingestion-and-extraction). Module names describe planned ownership. Update these paths once actual entry points and call order exist. Runtime never runs the assessment evaluation pipeline.
+Status: offline preparation and the question workflow are implemented. The HTTP API is implemented, and the page is proposed. Source: [Project specification, §§5 and 7–12](PROJECT_SPEC.md#5-ingestion-and-extraction). Module names describe planned ownership. Update these paths once actual entry points and call order exist. Runtime never runs the assessment evaluation pipeline.
 
 ## Startup and read resources
 
-| Entry | Planned path | Failure behavior |
+| Entry | Path | Failure behavior |
 | --- | --- | --- |
-| Documented startup command | Load configuration → verify prepared data/version compatibility → load DuckDB → load or rebuild inexpensive enabled search index → start API and frontend. | Surface incomplete data readiness. Do not run 300 extraction calls on startup. |
-| `GET /health` | Read prepared data readiness and inference state separately → return typed health. | Ready data can coexist with unavailable inference. |
-| `GET /dataset` | Read prepared metadata → compute report count, dates, coordinate coverage, and status counts. | Return a processing error if prepared data cannot supply the summary. |
-| `GET /reports/{id}` | Lookup source ID → assemble original text, metadata, extracted values and source evidence → validate and serialize. | Return not found for an unknown ID when data is ready. |
-| Optional `GET /reports` | Validate implemented filters/page options → query prepared data → return rows and pagination metadata. | Optional contract under D-07. Baseline report inspection works via ID. |
+| `uvicorn backend.main:app` | `lifespan` → `inference.check` sets up the provider in a background thread. No data is loaded. | The app starts without data or a model, and `/health` says so. |
+| Single startup command (planned) | Load configuration → verify prepared data/version compatibility → load DuckDB → load or rebuild inexpensive enabled search index → start API and frontend. | Surface incomplete data readiness. Do not run 300 extraction calls on startup. |
+| `GET /health` | `store.open_prepared` → `inference.check` retries a missing provider in the background → last known state. | 503 for unusable data. Ready data can coexist with unavailable inference. |
+| `GET /dataset` | `open_data` → count reports, dates, coordinate coverage and statuses in SQL. | 503 `data_not_ready`. |
+| `GET /reports/{id}` | `open_data` → one row by ID → values paired with `field_evidence` → `ReportDetail`. | 404 for an unknown ID, 503 without data. |
+| `POST /ask` | Validate `Question` → `open_data` → `inference.provider()` → `ask` → `Answer`. | `known_failure` maps `ArtifactError`, `ProviderError`, `PlanError`, `EvidenceError` and anything else to a safe envelope. |
+| `GET /reports` (not implemented) | Validate implemented filters/page options → query prepared data → return rows and pagination metadata. | Optional contract under D-07. Baseline report inspection works via ID. |
 
 ## Offline preparation
 
@@ -34,7 +36,7 @@ The overall path is: explicit ingestion command → CSV validation → model A r
 
 ## Question request
 
-Implemented entry: `ask(question, prepared, provider, trace_id=None)` in `backend/workflow/ask.py` returns an `Answer`. No API route calls it yet. To try it: `uv run python -m backend.workflow.ask "QUESTION"`, with `--source`, `--export` and `--prepared` for another prepared set.
+Implemented entry: `ask(question, prepared, provider, trace_id=None)` in `backend/workflow/ask.py` returns an `Answer`. `POST /ask` calls it. From the command line: `uv run python -m backend.workflow.ask "QUESTION"`, with `--source`, `--export` and `--prepared` for another prepared set.
 
 1. `ask` opens one DuckDB cursor and calls `make_query`. That sends the planner prompt, validates the reply as a `Plan`, and calls `engine.resolve` to type each filter value and check that the question states it. `checks.check_conditions` then refuses a plan that ignores, changes or misplaces a plain condition of the question. One invalid reply gets one repair, and a second raises `PlanError`. A hail comparison without an authorized size raises `NeedsClarification`, which becomes a question to the user.
 2. `clarification` and `unsupported` return here, without IDs.
@@ -55,7 +57,7 @@ flowchart TD
     Check -->|no| Error[Operational error or supported clarification]
     Planner -->|valid output| Route
     Route -->|analytical| SQL[Compile and run exact SQL]
-    Route -->|hybrid when enabled| Hybrid[Run exact SQL then fetch scoped result evidence]
+    Route -->|hybrid| Hybrid[Run exact SQL then fetch scoped result evidence]
     Route -->|retrieval| Search[Filter eligible IDs then rank narratives]
     Route -->|unsupported or ambiguous| State[Determine answerability]
     SQL --> State
@@ -68,7 +70,7 @@ flowchart TD
 
 1. The browser submits a question. FastAPI validates the body and invokes the workflow with the enabled route capabilities and current prepared artifacts.
 2. The planner provides a typed interpretation. Validate route, filters, operation, metric, grouping and compatible options before dispatch. Invalid plan output gets one repair attempt if possible. A domain ambiguity that can be identified becomes a focused clarification.
-3. Analytics operates over all eligible report IDs and retains the exact matching cohort, typed calculations, coverage, group contributors and ties. Retrieval filters first and yields report-level ranked matches. If hybrid is enabled, it uses SQL and then fetches evidence within the analytical result scope. Disabled dynamic analytics has no execution path in the baseline.
+3. Analytics operates over all eligible report IDs and retains the exact matching cohort, typed calculations, coverage, group contributors and ties. Retrieval filters first and yields report-level ranked matches. Hybrid uses SQL and then fetches evidence within the analytical result scope. Disabled dynamic analytics has no execution path in the baseline.
 4. Assess answerability and assemble exact quotes, claim links, result scope and map points. Match and contributor sets are independent, and coordinates are relevant only for plotting.
 5. Final validation checks numbers, evidence, and correspondence to the actual result. Return a typed completed outcome or a safe operational error. A valid partial result may be returned with an explicit limitation.
 

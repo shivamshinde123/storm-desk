@@ -71,3 +71,11 @@ GPT-6.2 Sol High reported nine findings. Seven were fixed with tests: an account
 Claude Code Opus 5.5 High implemented this in the same thread, for the embedding part of the request quoted under issue #16.
 
 GPT-6.2 Sol High reported nine findings. An unusable embedding setting blocked all questions, an embedding rate limit blocked the answer step, and extreme, repeated or differently sized vectors were not caught. These were fixed with tests, and vectors are now stored at length 1. Two suggestions were declined: rechecking the local model's digest on every request, and adding a search note when every eligible report was read anyway.
+
+## GitHub issue #6 · HTTP API
+
+Claude Code Opus 5.5 High implemented this issue directly in the project thread.
+
+> it is required for sure. update project specification. and then let's start on the issue 6
+
+The first sentence answers D-02: questions that combine a calculation and a description are required.
