@@ -230,15 +230,83 @@ def test_invents_no_hail_conversion(text, item):
     assert item[0] in result.notes[0]
 
 
-def test_unsupported_hail_hides_a_smaller_known_maximum():
-    text = "Quarter size hail. Later, tennis ball size hail."
-    result = hail(
-        text,
-        ("Quarter size hail", "Quarter", None, None),
-        ("tennis ball size hail", "tennis ball", None, None),
+@pytest.mark.parametrize(
+    ("text", "known", "unsupported", "value"),
+    [
+        # Nothing in the text orders the two sizes.
+        (
+            "Hail measured 3.25 inches. Later, hail up to the size of ping pongs fell.",
+            ("3.25 inches", "3.25", None, "inches"),
+            ("size of ping pongs", "ping pongs", None, None),
+            "3.25",
+        ),
+        # The range shows only that the unknown top exceeds 1.00, not that it exceeds 1.75.
+        (
+            "Golf ball size hail fell. Quarter to half dollar size hail fell later.",
+            ("Golf ball size hail", "Golf ball", None, None),
+            ("Quarter to half dollar size", "Quarter", "half dollar", None),
+            "1.75",
+        ),
+        # The text itself shows larger hail than the known size.
+        (
+            "Quarter to half dollar size hail fell. Hail of at least quarter size fell later.",
+            ("at least quarter size", "quarter", None, None),
+            ("Quarter to half dollar size", "Quarter", "half dollar", None),
+            None,
+        ),
+        (
+            "Quarter size hail fell. The largest stones were softball size.",
+            ("Quarter size hail", "Quarter", None, None),
+            ("softball size", "softball", None, None),
+            None,
+        ),
+        (
+            "The largest stones were softball size and most were quarter size.",
+            ("quarter size", "quarter", None, None),
+            ("softball size", "softball", None, None),
+            None,
+        ),
+        (
+            "Quarter size hail fell. Softball size stones were the largest.",
+            ("Quarter size", "Quarter", None, None),
+            ("Softball size", "Softball", None, None),
+            None,
+        ),
+        (
+            "Quarter size hail fell. Larger softball size hail fell later.",
+            ("Quarter size", "Quarter", None, None),
+            ("softball size", "softball", None, None),
+            None,
+        ),
+    ],
+)
+def test_unsupported_hail_blocks_a_known_size_only_when_the_text_shows_it_is_larger(
+    text, known, unsupported, value
+):
+    result = hail(text, known, unsupported)
+    if value is None:
+        assert (result.status, result.value) == ("unsupported_normalization", None)
+    else:
+        assert (result.status, result.value, result.review) == ("known", Decimal(value), True)
+        assert result.quote == known[0]
+    assert unsupported[0] in result.notes[-1]
+
+
+def test_an_unresolved_upper_limit_still_blocks_a_smaller_hail_size():
+    text = "Hail was 1 inch wide. Other hail was under 2 inches."
+    items = [("1 inch", "1", None, "inch"), ("under 2 inches", "2", None, "inches")]
+    assert hail(text, *items).status == "ambiguous"
+
+
+@pytest.mark.parametrize(
+    ("raw_value", "raw_high"), [("tennis ball or baseball", None), ("tennis ball", "baseball")]
+)
+def test_treats_hail_comparisons_joined_with_or_as_alternatives(raw_value, raw_high):
+    quote = "Tennis ball or baseball sized hailstones fell"
+    result = hail(quote + ".", (quote, raw_value, raw_high, None))
+    assert (result.status, result.value, result.quote, result.review) == (
+        "known", Decimal("2.75"), quote, True
     )
-    assert (result.status, result.value) == ("unsupported_normalization", None)
-    assert result.candidates[0].value == 1
 
 
 def test_an_explicit_largest_size_settles_unsupported_hail():
@@ -249,6 +317,25 @@ def test_an_explicit_largest_size_settles_unsupported_hail():
         ("The largest stone was about the size of a quarter", "quarter", None, None),
     )
     assert (result.status, result.value) == ("known", 1)
+
+
+def test_the_largest_hail_wording_applies_to_its_own_clause():
+    text = "Marble size hail fell, but the largest stone was quarter size."
+    result = hail(
+        text, ("Marble size hail", "Marble", None, None), ("quarter size", "quarter", None, None)
+    )
+    assert (result.status, result.value, result.review) == ("known", 1, False)
+
+
+def test_a_smaller_reported_maximum_does_not_override_larger_convertible_hail():
+    text = "The largest stone was quarter size. Later, 2 inch hail and marble size hail fell."
+    result = hail(
+        text,
+        ("quarter size", "quarter", None, None),
+        ("2 inch hail", "2", None, "inch"),
+        ("marble size hail", "marble", None, None),
+    )
+    assert (result.status, result.value, result.review) == ("known", 2, True)
 
 
 @pytest.mark.parametrize(
@@ -338,7 +425,16 @@ def test_rejects_counts_of_something_else(text, field, raw):
     ("text", "field", "raw"),
     [
         ("Several people were injured.", "injuries", "Several"),
-        ("The guide died.", "deaths", "The guide"),
+        ("Some were found dead.", "deaths", "Some"),
+        ("The victims died.", "deaths", "The victims"),
+        ("The teenagers died.", "deaths", "The teenagers"),
+        ("No young driver was killed.", "deaths", "driver"),
+        ("The driver and passenger died.", "deaths", "The driver"),
+        ("The driver was not injured.", "injuries", "The driver"),
+        ("The driver was uninjured.", "injuries", "The driver"),
+        ("He nearly drowned.", "deaths", "He"),
+        ("The storm nearly killed the driver.", "deaths", "the driver"),
+        ("The driver was injured.", "injuries", "The driver"),
         ("None of the injuries were life-threatening.", "injuries", "None"),
         ("No serious injuries were reported.", "injuries", "No"),
     ],
@@ -349,9 +445,106 @@ def test_inexact_casualties_stay_ambiguous(text, field, raw):
     assert result.candidates[0].quote == text
 
 
-def test_counts_one_described_person():
-    result = count("A young man drowned.", "deaths", ("A young man drowned", "A"))
-    assert (result.status, result.value) == ("known", 1)
+def test_described_person_count_checks_a_denial_outside_the_quote():
+    result = count("No driver was killed.", "deaths", ("driver was killed", "driver"))
+    assert (result.status, result.value) == ("ambiguous", None)
+
+
+@pytest.mark.parametrize(
+    ("text", "raw", "review"),
+    [
+        ("A young man drowned.", "A", False),
+        ("The other, an 18 year old male, was pronounced dead.", "an", False),
+        ("The victim was pronounced dead at the hospital.", "The victim", True),
+        ("The guide had traumatic injuries and died.", "The guide", True),
+        ("He was taken to a clinic where he was pronounced dead.", "he", True),
+        ("The driver hit a tree and died.", "driver", True),
+        ("The storm killed the driver.", "The", True),
+        ("The other, an 18 year old male, was pronounced dead.", "The other", True),
+        ("A kayaker drowned.", "A", True),
+        ("The teenager died.", "The teenager", True),
+    ],
+)
+def test_counts_one_described_person(text, raw, review):
+    result = count(text, "deaths", (text, raw))
+    assert (result.status, result.value, result.review) == ("known", 1, review)
+
+
+def test_retains_existing_single_injury_with_an_indefinite_article():
+    text = "A driver was injured."
+    result = count(text, "injuries", (text, "A"))
+    assert (result.status, result.value, result.review) == ("known", 1, False)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The victim was pronounced dead at the hospital.",
+        "He was taken to a clinic where he was pronounced dead.",
+        "The storm killed the guide.",
+    ],
+)
+def test_checks_described_death_even_when_model_writes_an_implied_count(text):
+    result = count(text, "deaths", (text, "One"))
+    assert (result.status, result.value, result.review) == ("known", 1, True)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The victim was not pronounced dead.",
+        "No young driver was killed.",
+        "The guide nearly drowned.",
+        "The driver and passenger died.",
+        "Several people died.",
+    ],
+)
+def test_never_uses_an_implied_count_without_clear_singular_evidence(text):
+    result = count(text, "deaths", (text, "1"))
+    assert result.value is None
+
+
+def test_an_unstated_number_does_not_reinterpret_other_model_counts():
+    text = "The victim was pronounced dead."
+    result = count(text, "deaths", (text, "two"))
+    assert result.value is None
+
+
+def test_restores_exact_quote_when_one_source_passage_differs_only_in_case():
+    text = "He was taken to a clinic where he was pronounced dead."
+    result = count(text, "deaths", ("He was pronounced dead", "One"))
+    assert (result.value, result.quote, result.review) == (1, "he was pronounced dead", True)
+    assert "restored source capitalization" in result.notes[0]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "At the clinic he was declared dead.",
+        "Here he was pronounced dead. Later it was repeated that he was pronounced dead.",
+    ],
+)
+def test_case_recovery_needs_one_match_with_the_same_words(text):
+    result = count(text, "deaths", ("He was pronounced dead", "One"))
+    assert result.value is None
+
+
+def test_a_described_person_is_not_added_to_a_stated_count():
+    text = "One person drowned. The victim was pronounced dead."
+    result = count(
+        text,
+        "deaths",
+        ("One person drowned", "One"),
+        ("The victim was pronounced dead", "The victim"),
+    )
+    assert (result.value, result.review) == (1, True)
+    two = "Two people drowned. The driver died."
+    assert (
+        count(
+            two, "deaths", ("Two people drowned", "Two"), ("The driver died", "The driver")
+        ).status
+        == "ambiguous"
+    )
 
 
 def test_uses_a_stated_total_and_never_adds_components():

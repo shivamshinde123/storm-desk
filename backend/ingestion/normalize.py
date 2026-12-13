@@ -189,7 +189,7 @@ def _qualified(item: Measurement | CountCandidate | MoneyCandidate, reading: Rea
     """Keep a verbatim qualifier. Drop an invented one and say so."""
     if not item.qualifier or not item.qualifier.strip():
         return reading
-    if item.qualifier in item.quote:
+    if item.qualifier in reading.quote:
         return reading.model_copy(update={"qualifier": item.qualifier})
     note = "; ".join(filter(None, (reading.note, "dropped a qualifier absent from the quote")))
     return reading.model_copy(update={"note": note})
@@ -266,7 +266,20 @@ _VAGUE_SIZE = re.compile(
     re.I,
 )
 _RANGE_CONTINUES = re.compile(r"(?:[\s-]*siz\w*)?\s+to\s+(?!the\b)", re.I)
+_HAIL_OBJECT = re.compile(r"[A-Za-z]+(?:[ -]+[A-Za-z]+)*")
 _LARGEST = re.compile(r"\b(?:largest|biggest|maximum)\b", re.I)
+_LARGER_BEFORE = re.compile(r"\b(?:larger|bigger)(?:[-\s]+siz\w*)?\s*$", re.I)
+_CLAUSE_BREAK = re.compile(r"[;.!?]|\b(?:and|but|however|while|whereas|although|or)\b", re.I)
+_LARGEST_AFTER = re.compile(
+    r"\s*(?:[ -]*siz\w*)?(?:\s+(?:hail(?:stones?)?|stones?))?\s+(?:was|were)\s+(?:the\s+)?"
+    r"(?:largest|biggest|maximum)\b", re.I
+)
+
+
+def _calls_largest(text: str, span: Span) -> bool:
+    before = text[max(0, span[0] - 100) : span[0]]
+    clause = _CLAUSE_BREAK.split(before)[-1]
+    return bool(_LARGEST.search(clause) or _LARGEST_AFTER.match(text, span[1]))
 
 
 def _descriptor(raw: str) -> str:
@@ -356,7 +369,8 @@ def _measurement(text: str, item: Measurement, field: str) -> tuple[Reading, Spa
         return Reading(quote=quote, status="excluded", value=ends[-1], note=note), span
     if ends[-1] is None:
         note = "no authorized conversion for this wording"
-        return Reading(quote=quote, status="unsupported", note=note), span
+        # A range's supported lower end is kept: the unconverted size is above it.
+        return Reading(quote=quote, status="unsupported", value=ends[0], note=note), span
     # An unconvertible lower end cannot raise the maximum.
     value = max(end for end in ends if end is not None)
     if field == "wind" and _NOT_OBSERVED.search(_sentence(text, span)):
@@ -400,8 +414,26 @@ def _hail_mentions(text: str) -> Iterator[tuple[Decimal | None, str]]:
             yield HAIL_SIZE_IN.get(_descriptor(raw)), match[0]
 
 
+def _hail_alternatives(item: Measurement) -> tuple[Measurement, ...]:
+    if (item.raw_unit or "").strip():
+        return (item,)
+    if item.raw_high is None:
+        values = re.split(r"\s+or\s+", item.raw_value.strip(), flags=re.I)
+    else:
+        values = [item.raw_value.strip(), item.raw_high.strip()]
+    if len(values) < 2 or not all(_HAIL_OBJECT.fullmatch(value) for value in values):
+        return (item,)
+    # Split only when the original quote actually joins these objects with “or”.
+    alternatives = r"\s+or\s+".join(_token(value) for value in values)
+    if not re.search(alternatives, item.quote, re.I):
+        return (item,)
+    return tuple(item.model_copy(update={"raw_value": value, "raw_high": None}) for value in values)
+
+
 def normalize_maximum(text: str, items: list[Measurement], field: str) -> FieldResult:
     """Select the largest supported wind (mph) or hail (inches) value after conversion."""
+    if field == "hail":
+        items = [alternative for item in items for alternative in _hail_alternatives(item)]
     located = [_measurement(text, item, field) for item in items]
     pairs = [
         (_qualified(item, reading), span)
@@ -431,21 +463,38 @@ def normalize_maximum(text: str, items: list[Measurement], field: str) -> FieldR
             # "119 m/s (266 mph)": the narrative supplies its own equivalent.
             own = re.compile(r"[\s-]*(?:siz\w*)?\s*\([^)]*\)", re.I).match(text, span[1])
             if not own or not any(own.start() <= at < own.end() for _, (at, _end) in known):
-                blockers.append(reading)
+                blockers.append((reading, span))
         elif reading.status == "ambiguous" and (best is None or reading.value > best.value):
-            blockers.append(reading)
+            blockers.append((reading, span))
     if not blockers:
         return _known(best, readings) if best else _not_stated(readings)
 
-    # An explicit overall hail maximum settles wording that cannot be converted.
-    largest = [r for r, span in known if _LARGEST.search(_sentence(text, span))]
-    if field == "hail" and largest:
-        best = max(largest, key=lambda r: r.value)
-        return _known(best, readings, "the narrative calls this its largest size")
-    unsupported = any(b.status == "unsupported" for b in blockers)
+    unresolved = [b for b, _ in blockers]
+    notes = [f"a possibly larger value is unresolved: {b.quote!r} ({b.note})" for b in unresolved]
+    unsupported = [pair for pair in blockers if pair[0].status == "unsupported"]
+    if field == "hail" and best:
+        # An explicit overall maximum settles wording that cannot be converted, unless the
+        # narrative also calls that wording the largest.
+        rival = any(
+            _calls_largest(text, span)
+            or _LARGER_BEFORE.search(text[max(0, span[0] - 30) : span[0]])
+            for _, span in unsupported
+        )
+        # Otherwise export the largest convertible size for review (D-17). Stay unresolved if
+        # the narrative itself shows a larger one, as "quarter to half dollar" does for 1.00.
+        larger = rival or any(b.value is not None and b.value >= best.value for b in unresolved)
+        if not larger:
+            explicit = next(
+                (r for r, span in known if r.value == best.value and _calls_largest(text, span)),
+                None,
+            )
+            if explicit:
+                return _known(explicit, readings, "the narrative calls this its largest size")
+            result = _known(best, readings)
+            return result.model_copy(update={"notes": [*result.notes, *notes], "review": True})
     return FieldResult(
         status="unsupported_normalization" if unsupported else "ambiguous",
-        notes=[f"a possibly larger value is unresolved: {b.quote!r} ({b.note})" for b in blockers],
+        notes=notes,
         candidates=readings,
     )
 
@@ -512,8 +561,35 @@ _STOP = re.compile(
     re.I,
 )
 _PERSON = (
-    r"(?:person|man|woman|male|female|individual|boy|girl|child|teen\w*|adult|resident|driver"
+    r"(?:person|man|woman|male|female|individual|boy|girl|child|teen(?:ager)?|adult|resident|driver"
     r"|swimmer|skier|snowmobiler|hiker|worker|employee|motorist|passenger|firefighter|victim)"
+)
+_DEATH_PERSON = (
+    rf"(?:{_PERSON}|surfer|boater|kayaker|fisherman|climber|camper|guide|farmer|student"
+    r"|motorcyclist|pedestrian|occupant|patient)"
+)
+# One person described without a number. A plural or a possessive does not match.
+_A_PERSON = re.compile(rf"an?\b(?:\W+[\w-]+){{0,3}}?\W+{_PERSON}\b(?!['’]s)", re.I)
+_DESCRIBED_PERSON = re.compile(
+    rf"(?:(?:(?:the|an?)\b(?:\W+[\w-]+){{0,3}}?\W+)?{_DEATH_PERSON}|s?he"
+    r"|the other(?:, an? [^,]*)?(?=,|\s+(?:was|died|drowned)))"
+    r"\b(?!['’]s)",
+    re.I,
+)
+_DEATH_SUBJECT = re.compile(rf"\b(?:{_DEATH_PERSON}|s?he)\b(?!['’]s)", re.I)
+_DESCRIBED = "counted one person whom the narrative describes without a number"
+_RESTORED_CASING = "restored source capitalization from one matching passage"
+# Wording that stops a description from establishing a casualty: "the driver was not injured".
+_NOT_A_CASUALTY = re.compile(
+    r"\b(?:not|never|neither|nearly|almost|without|may|might|could|feared|presumed)\b|\bun$", re.I
+)
+_NEGATED_PERSON = re.compile(
+    r"\b(?:no|neither)\s+(?:(?!(?:and|or|the|that|while|when|but|of)\b)[\w-]+\s+){0,3}$",
+    re.I,
+)
+_COORDINATED_PERSON = re.compile(
+    rf"\b(?:and|or)\s+(?:[\w-]+\s+){{0,3}}?(?:{_DEATH_PERSON}s?|people|men|women|children)\b",
+    re.I,
 )
 _COUNTED = re.compile(
     rf"\s+(?:{_PERSON}s?|people|men|women|children|fatalit(?:y|ies)|deaths?|injur(?:y|ies))$", re.I
@@ -528,43 +604,82 @@ _THING = re.compile(
 def _count(text: str, item: CountCandidate, field: str) -> Reading:
     quote = item.quote
     if problem := quote_problem(text, quote):
+        if field == "deaths" and quote.strip() and parse_number(item.raw_value) == 1:
+            # Keep the raw model quote in the checkpoint. An exact source quote is recoverable
+            # when the only difference is capitalization and only one passage matches.
+            matches = list(re.finditer(re.escape(quote), text, re.I | re.ASCII))
+            if len(matches) == 1:
+                corrected = item.model_copy(update={"quote": matches[0][0]})
+                reading = _count(text, corrected, field)
+                if reading.status == "known":
+                    note = "; ".join(filter(None, (reading.note, _RESTORED_CASING)))
+                    return reading.model_copy(update={"note": note})
         return _rejected(quote, problem)
     raw = _COUNTED.sub("", item.raw_value.strip())
     target, other = _CASUALTY[field], _CASUALTY["injuries" if field == "deaths" else "deaths"]
-    for start, end in _locate(quote, quote, raw, None, None):
+    offset = text.find(quote)
+    unclear = None
+    spans = _locate(quote, quote, raw, None, None)
+    if not spans and field == "deaths" and parse_number(raw) == 1:
+        # A model may write "one" for a described death. Check the person in the quote
+        # independently of the model's count, and leave multiple descriptions unresolved.
+        people = list(_DEATH_SUBJECT.finditer(quote))
+        if people and (
+            len({match[0].casefold() for match in people}) != 1 or len(target.findall(quote)) > 1
+        ):
+            note = "the quote does not isolate one described death"
+            return Reading(quote=quote, status="ambiguous", note=note)
+        spans = [match.span() for match in people]
+    for start, end in spans:
         if raw.lower() == "one" and quote[:start].lower().endswith("no "):
             continue
+        article_person = _A_PERSON.match(quote, start)
+        described = _DESCRIBED_PERSON.match(quote, start) if field == "deaths" else None
+        person = article_person or described
+        if person:
+            end = max(end, person.end())  # past an age, as in "an 18 year old male"
         # The count belongs to the casualty wording after it, up to the next count, or else
         # to the wording before it.
         stop = _STOP.search(quote, end)
         following = quote[end : stop.start() if stop else len(quote)]
         if hit := target.search(following):
             between = following[: hit.start()]
+            casualty_wording = between
         else:
             earlier = [m.end() for m in _STOP.finditer(quote, 0, start)]
             preceding = quote[earlier[-1] if earlier else 0 : start]
             if other.search(following) or not target.search(preceding):
                 continue
             between = ""
+            casualty_wording = preceding
         if raw.lower() in _ZERO:
             if _NOT_ALL.search(between):
                 return Reading(quote=quote, status="ambiguous", note="denies only some casualties")
             return Reading(quote=quote, status="known", value=Decimal(0))
+        if person:
+            prefix = text[max(0, offset + start - 64) : offset + start]
+            if _NOT_A_CASUALTY.search(casualty_wording) or _NEGATED_PERSON.search(prefix):
+                note = "the wording denies or qualifies the casualty"
+                return Reading(quote=quote, status="ambiguous", note=note)
+            if described and _COORDINATED_PERSON.search(between):
+                note = "the wording describes multiple possible casualties"
+                return Reading(quote=quote, status="ambiguous", note=note)
+            note = _DESCRIBED if described and not article_person else None
+            return Reading(quote=quote, status="known", value=Decimal(1), note=note)
         if _THING.search(between):
             continue
-        if re.match(rf"an?\b(?:\W+[\w-]+){{0,3}}?\W+{_PERSON}\b", quote[start:], re.I):
-            note = "counted one person described without a number"
-            return Reading(quote=quote, status="known", value=Decimal(1), note=note)
         value = parse_number(raw)
         if value is None:
             if _ANY_NUMBER.search(raw):
                 return _rejected(quote, f"{raw!r} must be only the count as written")
-            return Reading(quote=quote, status="ambiguous", note=f"no exact count in {raw!r}")
+            # A later occurrence may be the person, as in "the storm killed the driver".
+            note = f"no exact count in {item.raw_value!r}"
+            unclear = Reading(quote=quote, status="ambiguous", note=note)
+            continue
         if value != value.to_integral_value():
             return _rejected(quote, f"{raw!r} is not a whole number of people")
-        at = text.find(quote)
-        return _bounded(text, (at + start, at + end), quote, value)
-    return _rejected(quote, f"it does not tie {raw!r} to {field}")
+        return _bounded(text, (offset + start, offset + end), quote, value)
+    return unclear or _rejected(quote, f"it does not tie {item.raw_value!r} to {field}")
 
 
 def normalize_count(text: str, items: list[CountCandidate], field: str) -> FieldResult:
@@ -572,7 +687,12 @@ def normalize_count(text: str, items: list[CountCandidate], field: str) -> Field
         return _unlisted([], [mention[0]])
     result = _one_amount(text, [_qualified(item, _count(text, item, field)) for item in items])
     if result.status == "known":
-        return result.model_copy(update={"value": int(result.value)})
+        needs_review = any(
+            _DESCRIBED in note or _RESTORED_CASING in note for note in result.notes
+        )
+        return result.model_copy(
+            update={"value": int(result.value), "review": result.review or needs_review}
+        )
     return result
 
 

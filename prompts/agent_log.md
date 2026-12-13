@@ -25,3 +25,11 @@ Claude Code Opus 5.5, High effort.
 During implementation, the parent verified that local Ollama model `qwen2.5:7b` (digest prefix `845dbda0ea48`) produced schema-constrained JSON for a synthetic prompt. The source pilot was planned for eight reports covering wind, hail, casualties, and a property damage estimate.
 
 GPT-6.2 Sol High reviewed the implementation and tightened checkpoint writes, loopback inference, and evidence checks. All 258 tests passed on Python 3.12 and 3.14. The [eight-report pilot](../docs/data-extraction-specification.md#local-extraction-pilot) produced three validated and five partial records. Checkpoint replay matched all 13 targeted field checks. The provisional casualty and hail rules in D-14 and D-17 remain documented for grader confirmation.
+
+## Issue #3 follow-up · Death counts and hail evidence
+
+Claude Code Opus 5.5 High proposed counting one clearly described death and retaining the largest convertible hail size for review unless the narrative shows a larger unconvertible size. The project owner approved the two changes in the coding thread.
+
+> I like your suggestions. Implement them
+
+GPT-6.2 Sol High reviewed the follow-up, kept the new singular-person inference limited to deaths, and tested casualty denials and hail comparison context. All 282 tests passed on Python 3.12 and 3.14. Hand-written candidates against eight supplied narratives reproduced the expected outcomes. The grader's interpretation remains open pending the assignment PDF.
