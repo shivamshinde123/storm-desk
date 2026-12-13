@@ -61,7 +61,7 @@ For D-17, parse object comparisons joined by `or` as separate hail size candidat
 | --- | --- | --- |
 | `known` | One supported value, including an explicit zero | Value and quote |
 | `not_stated` | No candidate, and no contrary wording found. A missing event type is `ambiguous` instead. | Null, or `[]` |
-| `explicit_none` | `damaged` only. The narrative denies damage. | `[]` |
+| `explicit_none` | `damaged` only. The narrative denies all damage. A denial about one thing, such as "no damage to homes", is `not_stated`, because it says nothing about other assets. | `[]` |
 | `ambiguous` | The wording gives no single supported value, or states one that the model did not list | Null |
 | `unsupported_normalization` | No size is convertible, or the text shows that an unconvertible one is larger. For wind, any unresolved unit. | Null |
 | `partial` | Some damage pairs or optional residual excerpts were rejected. | The valid damage pairs. Residual text stays internal. |

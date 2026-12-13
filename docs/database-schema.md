@@ -55,7 +55,7 @@ The diagram models per-report relationships across files and indexes. `CSV_REPOR
 | `wind_speed_mph` | Nullable `DECIMAL(18, 6)` | Nonnegative report-level highest supported wind speed. |
 | `tornado_rating` | Nullable string enum | `EF0` through `EF5` supported by narrative evidence. |
 | `damaged` | Non-null `VARCHAR[]` | Distinct permitted asset categories, for `list_contains(damaged, 'homes')`. Quotes are in `field_evidence`. `[]` when none is supported. |
-| `field_evidence` | Non-null JSON | One quote or null per scalar field, and `damaged` as value/quote pairs. A known extracted value requires evidence. |
+| `field_evidence` | Non-null JSON | One quote or null per scalar field, and `damaged` as value/quote pairs. `no_damage` holds the quote that denies damage, if the audit has one. A known extracted value requires evidence. |
 | `summary` | Non-null text | Grounded sentence of at most 30 words for display. |
 | `remaining_information` | Nullable text | Joined validated verbatim residual spans where the proposed feature is included. |
 | `extraction_status` | Nullable enum-like string | `validated`, `partial` or `review_required`. Null means unknown: the export came without a matching audit entry. Pending and failed reports block publication, so they never appear. |

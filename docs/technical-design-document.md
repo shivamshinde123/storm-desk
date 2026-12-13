@@ -13,15 +13,20 @@ Planning status: proposed. Source: [Project specification, §§3–10 and 12–1
 
 ## Query plan and execution
 
+Status: implemented in `backend/schemas/plan.py`, `backend/analytics/engine.py` and `backend/workflow/`, except for embeddings, rank fusion and dynamic analytics.
+
 The planner receives the question, supported fields, operators, metric definitions, allowed routes and coverage rules. It does not need the full corpus and receives no tools for source discovery. Pydantic validates the plan before deterministic dispatch. Planner repair is bounded to one attempt as proposed in §9.4. Treat unresolved meaning as `needs_clarification`. If a failed planner cannot establish meaning or answerability, return an operational error.
 
 | Plan element | Planned validation and use |
 | --- | --- |
-| `route` | `analytical`, `retrieval`, `hybrid` if enabled, `unsupported`, or `clarification`. `dynamic_analytics` is reserved for the optional stretch route and disabled in the baseline. |
-| `filters` | An array of validated `field`, `op`, and typed `value` constraints. Resolve categories, geography, and dates against the schema and known dataset values. Examples in the specification use `eq`, `gte`, and `lt`, with exact category membership for damaged assets. |
-| `operation` and `metric` | Report counts, known-value counts, supported sums, averages, minima and maxima, grouped aggregation, sorting, top-N, and defined percentages. Validate combinations through the metric registry. The final operator/field matrix is `TBD` under D-09. |
-| `group_by`, `sort`, and `limit` | Allow only supported groupings, sorting fields, and typed limits. Preserve all tied extrema. Top-N cutoff tie policy remains `TBD` under D-09. |
-| `retrieval_query` and `requires_explanation` | Retrieval text for qualitative execution and a flag for whether evidence synthesis is needed. Hybrid execution fetches the relevant analytical result IDs or scoped result cohort first. |
+| `route` | `analytical`, `retrieval`, `hybrid`, `unsupported`, or `clarification`. `dynamic_analytics` is reserved for the optional stretch route. The plan schema rejects it, and a question that needs it is `unsupported` with the reason `unmodeled_calculation`. |
+| `filters` | An array of validated `field`, `op`, and typed `value` constraints. Resolve categories, geography, and dates against the schema and known dataset values. The operators are `eq`, `ne`, `in`, `known`, `unknown`, and, for numbers, dates, times and ratings, `gt`, `gte`, `lt`, `lte`. All filters apply together. The planner copies a measurement as written, and Python converts it with the extraction rules. |
+| `operation` and `metric` | Report counts, known-value counts, supported sums, averages, minima and maxima, grouped aggregation, sorting, top-N, and defined percentages. `METRICS` in `backend/schemas/plan.py` is the registry of allowed combinations. A wind or hail sum is rejected. |
+| `group_by`, `sort`, and `limit` | Allow only supported groupings, sorting fields, and typed limits. Preserve all tied extrema. A limit needs a sort, and everything tied with the last place is kept. Group keys are `state`, `county`, `month`, `event_type`, `tornado_rating` and `damaged`. |
+| `percentage_of` | The condition whose share is asked. `filters` select the reports it applies to. |
+| `complete` | True if the question insists on the complete figure. Missing values then make the status partial. |
+| `retrieval_query` | Retrieval text for the retrieval and hybrid routes. The route itself states whether an explanation is needed. |
+| `clarification`, `unsupported_reason` | The question to ask the user, or one fixed reason that selects the wording. |
 
 ### Analytical path
 
@@ -30,12 +35,30 @@ The planner receives the question, supported fields, operators, metric definitio
 - Compute aggregate values from known inputs. Keep matching, known, and unknown counts separate, and disclose incomplete extraction when it can affect the result. Average wind speed means the mean of each report's highest supported wind speed. A property damage sum covers stated per-report amounts and can include overlapping reports. An all-null metric yields no supported value, while zero matches yields a valid count of zero.
 - Render typed values, units, scope, coverage, ties and display rounding in deterministic templates. A numeric fact quoted directly from a narrative may be cited in qualitative prose. Qualitative synthesis performs no arithmetic.
 
+A condition on an extracted field has three outcomes. It is null when the report has no usable value, and SQL then leaves the report out of the match. These reports are counted as `undetermined_reports` and disclosed, because a miss there is not a no. A damaged asset that is not listed counts as a no only if asset extraction finished. A percentage is the share of all matching reports that are known to meet the condition. The limitation gives the share among the reports that could be checked. If no report matches and some could not be checked, the count is partial, because zero is not established.
+
+### Checks of the plan against the question
+
+`backend/workflow/checks.py` and `_checked` in the engine compare the typed plan with plain forms in the question. They read text with fixed patterns and can miss other phrasings, so the filters are also shown under every answer.
+
+| In the question | Requirement |
+| --- | --- |
+| A measurement, amount or casualty number | A filter on that field has the same converted value and the same direction. Code corrects only the limit itself, such as `gte` for "over". A value of zero or one that the question does not state is accepted only to say that something occurred or not. |
+| A state | It is included, or excluded if the question excludes it. This also covers states without reports. |
+| A date, month or year | The date filters select exactly that period, with "after", "since", "on or before" and similar words. If the exact days are not certain, such as "late March", "Q1" or "March 1 or 15", the filters only have to be near the named month or year. |
+| A report ID or EF rating | A filter uses it. |
+| "Percentage of X that Y" | X is in `filters` and Y in `percentage_of`. |
+
 ### Retrieval and hybrid paths
+
+Retrieval filters only by source metadata and event type. Reports with an unknown event type stay eligible and are disclosed, because their text can settle what extraction left open. A hybrid explanation reads the winning reports of a minimum, maximum or list, and otherwise every matching report of the shown groups or cohort. If a question ranks groups, as in "which state had the highest", the explanation reads the whole winning group and starts with the winning report.
+
+Implemented limits: BM25 returns up to 10 reports. The model reads them in rank order up to 8,000 characters of narrative. If at most 10 reports are eligible, all are candidates, and a search without hits still reads up to 10 eligible reports before abstaining. Each claim has one report ID and one exact quote. Code checks both and extends the quote to its full sentences, so that a part cannot lose its "no". The answer shows those sentences, and no words of the model. The model still decides which passages are relevant, so relevance needs the independent evaluation. A question that counts, totals or compares a field cannot use the retrieval route, unless it names one report.
 
 - Resolve exact filters in DuckDB before ranking. Use BM25 for lexical ranking. Where enabled, score normalized embeddings with NumPy, fuse rankings with reciprocal rank fusion (provisional `k=60`), and deduplicate on report ID. Treat ranking parameters as starting configurations to validate, with `K=10` used for the proposed Recall@10 evaluation.
 - Start with one index entry per original narrative. Inspect tokenizer lengths for the selected embedding model. Split overlong input into overlapping chunks with original offsets if needed, and collapse ranked chunks to report IDs. The BM25 baseline can still operate at report granularity.
 - Provide the synthesis model with selected original narratives and IDs. Ask for structured claims linked to exact source evidence. Validate the quote belongs to the claimed report, is an exact substring, and supports the linked field or claim. Record retrieval scope. Broaden search or inspect eligible text when warranted before stating evidence was not found. A top-K miss or similarity score cannot establish dataset-wide absence.
-- If hybrid is enabled, perform analytics first. Use the winning report IDs or selected result cohort to scope qualitative evidence. Propagate ties and coverage from the analytical result. A failure in the qualitative stage may leave a validated analytical portion that can be shown with a limitation.
+- If hybrid is enabled, perform analytics first. Use the winning report IDs or selected result cohort to scope qualitative evidence. Propagate ties and coverage from the analytical result. A failed retrieval explanation is an operational error. In hybrid, a failure in the qualitative stage may leave a validated analytical portion that can be shown with a limitation.
 - If dynamic analytics is later enabled, enumerate all eligible narratives, extract evidence-bearing candidates for the attribute, apply only supported units, and compute deterministically with coverage. A stretch route should never estimate exact totals from text search hits.
 
 ## Answerability and failure handling

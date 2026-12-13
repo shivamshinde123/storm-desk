@@ -1,6 +1,6 @@
 # Storm Desk API specification
 
-Planning status: proposed wire contract. Source: [Project specification, §§9–11 and 14](PROJECT_SPEC.md#111-api-design). Paths and purpose follow the source. Field names added to clarify the sketch, HTTP status mappings, and example payloads are proposed design choices. They are tracked under [D-07](decision.md#open-questions-for-discussion).
+Status: the `/ask` response contract is implemented in `backend/schemas/answer.py`. The HTTP routes are proposed. Source: [Project specification, §§9–11 and 14](PROJECT_SPEC.md#111-api-design). Paths and purpose follow the source. Field names added to clarify the sketch, HTTP status mappings, and example payloads are proposed design choices. They are tracked under [D-07](decision.md#open-questions-for-discussion).
 
 ## Conventions
 
@@ -29,9 +29,9 @@ Request body contains `question`, a nonempty string after trimming. The request 
 | `status` | `answerable`, `partially_answerable`, `unanswerable`, or `needs_clarification`. All four are completed workflow outcomes. |
 | `route` | `analytical`, `retrieval`, `hybrid`, `unsupported`, or `clarification`. `dynamic_analytics` is reserved for the disabled stretch route. |
 | `answer` | Plain-language answer, supported portion, abstention, or focused question. |
-| `computed` | Typed result object for the operation, or `null` when no computation is present. Aggregate objects expose the unit, denominator or known/unknown coverage where relevant. |
+| `computed` | Result of the analytical and hybrid routes, otherwise `null`. See [computed result](#computed-result). |
 | `sources` | Evidence references linked to report IDs and claims. Keep complete applicable sources accessible. |
-| `eligible_report_ids` | Full exact-filter cohort examined for eligibility when applicable. Empty when execution stops before a cohort is determined. |
+| `eligible_report_ids` | Full exact-filter cohort examined for eligibility when applicable. For retrieval it also includes reports whose event type is unknown, since their text is searched too. Empty when execution stops before a cohort is determined. |
 | `matching_report_ids` | Exact structured filter cohort for analytical and hybrid results. Relevance-ranked report hits for retrieval. The UI uses this complete set for the table and map. |
 | `contributing_report_ids` | IDs used directly in the returned result or explanation. For exact report counts this is the matching set, for known-value aggregates it contains contributing values, and for extrema it includes every tied winner. For qualitative claims it contains the supporting source reports. Grouped results retain contributors by group in the typed result. |
 | `match_scope` | `exact`, `ranked`, or `null` when no result set was established. The UI labels ranked matches as non-exhaustive. |
@@ -39,7 +39,20 @@ Request body contains `question`, a nonempty string after trimming. The request 
 | `limitations` | Array of plain-language scope, coverage, unsupported capability, or uncertainty explanations. |
 | `trace_id` | Diagnostic request identifier. |
 
-An evidence reference contains `report_id`, `field_or_claim`, `quote`, and `evidence_kind` (`narrative` or `metadata`). Narrative evidence has a nonempty exact quote. Metadata evidence identifies the metadata field or claim and may have a null quote. An optional narrative excerpt on metadata evidence is for inspection and remains verbatim. Optional `start_offset` and `end_offset` refer to the unaltered narrative. A displayed value is backed by relevant complete contributors and evidence, or an explicit valid empty result. When no supporting fact is returned, sources may be empty.
+An evidence reference contains `report_id`, `field_or_claim`, `quote`, and `evidence_kind` (`narrative` or `metadata`). Narrative evidence has a nonempty exact quote. Metadata evidence identifies the metadata field or claim and may have a null quote. Offsets are not sent, since the viewer can find an exact quote in the narrative. A displayed value is backed by relevant complete contributors and evidence, or an explicit valid empty result. When no supporting fact is returned, sources may be empty.
+
+### Computed result
+
+| Field | Meaning |
+| --- | --- |
+| `operation`, `metric`, `unit` | What was calculated. `unit` is `reports`, `percent`, `USD`, `inches`, `mph`, `people` or null. |
+| `value` | The single result. Null for groups, lists and a metric without known values. Numbers are not rounded. Only the answer text rounds, to two decimal places. |
+| `matching_reports` | Reports that match every filter. |
+| `known_reports`, `missing_reports` | Matching reports with and without a value for the metric or the percentage condition. |
+| `undetermined_reports` | Reports left out of the match because a filtered field has no usable value. |
+| `satisfying_reports` | For a percentage, the reports known to meet the condition. `value` is their share of `matching_reports`. Otherwise null. |
+| `groups` | `key`, `value`, `matching_reports`, `known_reports`, `satisfying_reports` and `contributing_report_ids` per group. |
+| `reports` | `report_id` and `value` per listed report. |
 
 Illustrative contract example using the wind value and quote documented for SD-0001 and the coordinate pair in the supplied CSV.
 
@@ -47,14 +60,27 @@ Illustrative contract example using the wind value and quote documented for SD-0
 {
   "status": "answerable",
   "route": "analytical",
-  "answer": "Report SD-0001 gives an estimated peak wind of 115 mph.",
+  "answer": "The highest reported wind speed is 115 mph, in SD-0001.\nFilters: report ID is SD-0001.",
   "computed": {
-    "wind_speed_mph": 115,
+    "operation": "maximum",
+    "metric": "wind_speed_mph",
+    "unit": "mph",
+    "value": 115.0,
     "matching_reports": 1,
-    "known_wind_reports": 1,
-    "missing_wind_reports": 0
+    "known_reports": 1,
+    "missing_reports": 0,
+    "undetermined_reports": 0,
+    "satisfying_reports": null,
+    "groups": [],
+    "reports": []
   },
   "sources": [
+    {
+      "report_id": "SD-0001",
+      "field_or_claim": "id",
+      "quote": null,
+      "evidence_kind": "metadata"
+    },
     {
       "report_id": "SD-0001",
       "field_or_claim": "wind_speed_mph",
