@@ -19,7 +19,8 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from backend.ingestion import normalize
 from backend.ingestion.load import load_reports
-from backend.llm.ollama import Message, OllamaProvider, ProviderError
+from backend.llm.ollama import Message, ProviderError
+from backend.llm.provider import from_env
 from backend.schemas.extraction import (
     AssetCandidate,
     ExtractionResult,
@@ -382,7 +383,7 @@ def describe(run: Run) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Extract selected reports with a local model.")
+    parser = argparse.ArgumentParser(description="Extract selected reports.")
     parser.add_argument("ids", nargs="*", default=PILOT_IDS, metavar="REPORT_ID")
     parser.add_argument("--source", type=Path, default=SOURCE)
     parser.add_argument("--checkpoints", type=Path, default=CHECKPOINTS)
@@ -392,7 +393,7 @@ def main(argv: list[str] | None = None) -> int:
     if unknown := [i for i in args.ids if i not in reports]:
         parser.error(f"unknown report IDs: {', '.join(unknown)}")
     try:
-        provider = OllamaProvider.from_env()
+        provider = from_env()
     except ProviderError as error:
         parser.error(str(error))
 

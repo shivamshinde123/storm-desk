@@ -1,0 +1,223 @@
+"""Hosted model adapter, exercised against a stub server on this machine."""
+
+import json
+import threading
+import time
+from email.utils import formatdate
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+
+from backend.llm import openrouter
+from backend.llm.ollama import ProviderError
+from backend.llm.openrouter import OpenRouterProvider
+from backend.llm.provider import from_env
+
+MODEL = "maker/model:free"
+MODELS = [
+    {
+        "id": MODEL,
+        "canonical_slug": "maker/model-20260101",
+        "supported_parameters": ["structured_outputs"],
+    },
+    {"id": "maker/loose:free", "supported_parameters": ["response_format"]},
+]
+DONE = {"choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}]}
+
+
+@pytest.fixture
+def server(monkeypatch):
+    class Handler(BaseHTTPRequestHandler):
+        def _send(self, status, headers, body):
+            server.keys.append(self.headers["Authorization"])
+            data = json.dumps(body).encode()
+            self.send_response(status)
+            for name, value in headers.items():
+                self.send_header(name, value)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            self._send(*server.listing)
+
+        def do_POST(self):
+            server.body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            # The last reply repeats.
+            self._send(*(server.replies.pop(0) if len(server.replies) > 1 else server.replies[0]))
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    server.listing = (200, {}, {"data": MODELS})
+    server.replies = [(200, {}, DONE)]
+    server.keys, server.waits = [], []
+    server.url = f"http://127.0.0.1:{server.server_port}"
+    monkeypatch.setattr(openrouter.time, "sleep", server.waits.append)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+def connect(server, model=MODEL):
+    return OpenRouterProvider(model, "secret", 5, server.url)
+
+
+def test_sends_a_free_schema_constrained_request_without_tools(server):
+    provider = connect(server)
+    assert provider.identity.startswith("openrouter/maker/model-20260101 ")
+    messages = [{"role": "user", "content": "hi"}]
+    assert provider.chat(messages, {"type": "object"}) == "{}"
+    assert server.keys == ["Bearer secret"] * 2
+    assert server.body["model"] == MODEL
+    assert server.body["messages"] == messages
+    assert server.body["response_format"]["json_schema"]["schema"] == {"type": "object"}
+    assert server.body["provider"]["max_price"] == {"prompt": 0, "completion": 0}
+    assert server.body["provider"]["require_parameters"] is True
+    assert server.body["plugins"] == [{"id": "web", "enabled": False}]
+    assert not {"tools", "models"} & server.body.keys()
+
+
+@pytest.mark.parametrize(
+    ("model", "message"),
+    [
+        ("maker/model", "not free"),
+        ("openrouter/free", "not free"),
+        ("maker/other:free", "not available"),
+        ("maker/loose:free", "structured outputs"),
+    ],
+)
+def test_refuses_unsuitable_models(server, model, message):
+    with pytest.raises(ProviderError, match=message):
+        connect(server, model)
+
+
+def test_never_sends_the_key_to_a_redirect_target(server):
+    server.listing = (302, {"Location": server.url + "/elsewhere"}, {})
+    with pytest.raises(ProviderError, match="HTTP 302"):
+        connect(server)
+    assert len(server.keys) == 1
+
+
+@pytest.mark.parametrize(
+    ("failure", "wait"),
+    [
+        ((429, {"Retry-After": "7"}, {"error": {"code": 429}}), 7),
+        ((502, {}, {"error": {"code": 502}}), 2),
+        # An upstream failure can arrive as a success.
+        ((200, {}, {"error": {"code": 503, "message": "overloaded"}}), 2),
+        ((200, {}, {"error": {"message": "no code"}}), 2),
+        ((200, {}, {"choices": [{"error": {"code": 502}, "finish_reason": "error"}]}), 2),
+        ((429, {"Retry-After": "nan"}, {}), 2),
+        ((429, {"Retry-After": "Mon, 01 Jan 1900 00:00:00 -0000", "X-RateLimit-Reset": "0"}, {}), 1),
+    ],
+)
+def test_waits_out_temporary_failures(server, failure, wait):
+    provider = connect(server)
+    server.replies = [failure, (200, {}, DONE)]
+    assert provider.chat([], {}) == "{}"
+    assert server.waits == [wait]
+
+
+def test_waits_until_the_rate_limit_resets(server):
+    provider = connect(server)
+    reset = str(int((time.time() + 30) * 1000))
+    server.replies = [(429, {"X-RateLimit-Reset": reset}, {}), (200, {}, DONE)]
+    provider.chat([], {})
+    assert 20 < server.waits[0] <= 30
+
+
+def test_reads_a_date_as_the_end_of_the_wait(server):
+    provider = connect(server)
+    end = formatdate(time.time() + 60, usegmt=True)
+    server.replies = [(429, {"Retry-After": end}, {}), (200, {}, DONE)]
+    provider.chat([], {})
+    assert 50 < server.waits[0] <= 60
+
+
+def test_stops_sending_until_the_daily_limit_resets(server):
+    provider = connect(server)
+    reset = str(int((time.time() + 3600) * 1000))
+    server.replies = [(429, {"X-RateLimit-Reset": reset}, {}), (200, {}, DONE)]
+    with pytest.raises(ProviderError, match="HTTP 429"):
+        provider.chat([], {})
+    with pytest.raises(ProviderError, match="still in force"):
+        provider.chat([], {})
+    assert len(server.replies) == 1 and len(server.keys) == 2  # the listing and one attempt
+
+
+def test_retries_a_dropped_connection_but_not_a_timeout(server, monkeypatch):
+    provider = connect(server)
+    failures = [BrokenPipeError("reset"), TimeoutError("slow")]
+
+    def fail(*args, **kwargs):
+        raise failures.pop(0)
+
+    monkeypatch.setattr(provider._opener, "open", fail)
+    with pytest.raises(ProviderError, match="slow"):
+        provider.chat([], {})
+    assert server.waits == [2]
+
+
+@pytest.mark.parametrize(
+    ("reply", "message", "waits"),
+    [
+        ((401, {}, {"error": "bad key"}), "HTTP 401.*bad key", 0),
+        ((429, {"X-RateLimit-Reset": "99999999999999"}, {"error": "daily"}), "429.*daily", 0),
+        ((503, {}, {"error": "down"}), "HTTP 503.*down", openrouter.ATTEMPTS - 1),
+        ((401, {}, {"error": "Bearer secret"}), r"Bearer \[key\]", 0),
+        ((200, {}, {"choices": []}), "no completed message", 0),
+        ((200, {}, {"choices": [None]}), "no completed message", 0),
+        ((200, {}, {"choices": [{"message": {"content": ""}}]}), "no completed message", 0),
+        (
+            (200, {}, {"choices": [{"message": {"content": "{"}, "finish_reason": "error"}]}),
+            "no completed message",
+            0,
+        ),
+        ((200, {}, []), "unexpected reply", 0),
+    ],
+)
+def test_reports_lasting_failures(server, reply, message, waits):
+    provider = connect(server)
+    server.replies = [reply]
+    with pytest.raises(ProviderError, match=message):
+        provider.chat([], {})
+    assert len(server.waits) == waits
+
+
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [
+        ({}, "installed local Ollama model"),  # nothing leaves the machine by default
+        ({"LLM_PROVIDER": "OpenRouter", "APP_MODEL": MODEL}, "OPENROUTER_API_KEY"),
+        ({"LLM_PROVIDER": "openrouter", "OPENROUTER_API_KEY": "x"}, "APP_MODEL"),
+        ({"LLM_PROVIDER": "other"}, "must be ollama or openrouter"),
+        (
+            {
+                "LLM_PROVIDER": "openrouter",
+                "APP_MODEL": MODEL,
+                "OPENROUTER_API_KEY": "x",
+                "OPENROUTER_TIMEOUT_SECONDS": "abc",
+            },
+            "invalid openrouter setting",
+        ),
+    ],
+)
+def test_chooses_the_configured_provider(monkeypatch, settings, message):
+    for name in ("LLM_PROVIDER", "APP_MODEL", "OPENROUTER_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in settings.items():
+        monkeypatch.setenv(name, value)
+    with pytest.raises(ProviderError, match=message):
+        from_env()
+
+
+def test_never_shows_a_malformed_key(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openrouter")
+    monkeypatch.setenv("APP_MODEL", MODEL)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-secret\nrest")
+    with pytest.raises(ProviderError) as caught:
+        from_env()
+    assert "secret" not in str(caught.value)

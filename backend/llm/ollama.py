@@ -20,8 +20,8 @@ class ProviderError(RuntimeError):
     """Inference could not run. This says nothing about the report."""
 
 
-class _NoRedirects(urllib.request.HTTPRedirectHandler):
-    """Keep every Ollama request at the configured address."""
+class NoRedirects(urllib.request.HTTPRedirectHandler):
+    """Keep every request at the configured address."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -43,7 +43,7 @@ class OllamaProvider:
         self._url = base_url.rstrip("/")
         self._timeout = timeout
         # An empty proxy map keeps a configured HTTP proxy from seeing loopback traffic.
-        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirects())
+        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirects())
 
         names = (model, f"{model}:latest")
         installed = self._request("/api/tags").get("models", [])
