@@ -9,6 +9,7 @@ import datetime as dt
 import json
 import logging
 import sys
+from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
@@ -32,6 +33,7 @@ from evaluation.models import (
     Proposal,
     Proposals,
     RelevantBatch,
+    different,
     prompt,
 )
 from evaluation.reference import UNSETTLED, Outcome, Row, Unsettled
@@ -94,31 +96,38 @@ def _label(model: Model, batch: Sequence[SourceReport], hints: dict[str, str]) -
         ) + "\n".join(f"- {key}: {text}" for key, text in hints.items())
     problem = ""
     for _ in range(2):
-        found = {item.id: item for item in model.ask(system, user + problem, LabelBatch).reports}
-        wrong = [
-            f"{r.id}: {quote!r}"
+        reply = model.ask(system, user + problem, LabelBatch).reports
+        counts = Counter(item.id for item in reply)
+        found = {item.id: item for item in reply if counts[item.id] == 1}
+        wrong = [f"{r.id} has {counts[r.id]} entries" for r in batch if r.id not in found] + [
+            f"{r.id}, {name}: {quote!r} is not in the report"
             for r in batch
             if r.id in found
-            for quote in reference.misquoted(found[r.id], r.text)
-        ] + [f"{r.id} is missing" for r in batch if r.id not in found]
+            for name, quote in reference.misquoted(found[r.id], r.text)
+        ]
         if not wrong:
             break
-        problem = "\n\nAn earlier attempt had these mistakes in its quotes:\n" + "\n".join(wrong)
+        problem = "\n\nAn earlier attempt had these mistakes:\n" + "\n".join(wrong)
     return [found[report.id] for report in batch if report.id in found]
 
 
 def _hint(row: Row, other: Row) -> str:
     """Tell one model what the other one found, without saying who is right."""
-    parts = [f"{n} = {other[n]}" for n in reference.SCALARS if row[n] != other[n]]
+    parts = [
+        f"{n} = {'no clear value' if other[n] is UNSETTLED else other[n]}"
+        for n in reference.SCALARS
+        if row[n] != other[n]
+    ]
     for asset in reference.ASSETS:
         if row["damaged"][asset] != other["damaged"][asset]:
-            verb = "listed" if other["damaged"][asset] else "not listed"
+            verb = "not listed" if other["damaged"][asset] is False else "listed"
             parts.append(f"damaged: {asset} {verb}")
     return "the other reader has " + "; ".join(parts).replace("None", "null")
 
 
 def make_labels(reports: Sequence[SourceReport], b: Model, c: Model) -> dict[str, Any]:
     """Return the settled labels per report, and how often the models agreed at first."""
+    texts = {report.id: report.text for report in reports}
 
     def both(batch: Sequence[SourceReport], hints: tuple[dict, dict] = ({}, {})) -> list[Labels]:
         return [*_label(b, batch, hints[0]), *_label(c, batch, hints[1])]
@@ -126,12 +135,13 @@ def make_labels(reports: Sequence[SourceReport], b: Model, c: Model) -> dict[str
     def rows(batches: list[list[Labels]]) -> dict[str, list[Row]]:
         result: dict[str, list[Row]] = {}
         for item in (labels for batch in batches for labels in batch):
-            result.setdefault(item.id, []).append(reference.values(item))
+            result.setdefault(item.id, []).append(reference.values(item, texts[item.id]))
         return {key: pair for key, pair in result.items() if len(pair) == 2}
 
     first = rows(_parallel(both, _chunks(reports, LABEL_BATCH)))
     log.info("labelled %d reports", len(first))
-    open_ = [r for r in reports if r.id in first and first[r.id][0] != first[r.id][1]]
+    agreed = {key: reference.agree(*pair) for key, pair in first.items()}
+    open_ = [r for r in reports if r.id in first and reference.disputed(agreed[r.id])]
 
     def again(batch: Sequence[SourceReport]) -> list[Labels]:
         pairs = {r.id: first[r.id] for r in batch}
@@ -145,8 +155,9 @@ def make_labels(reports: Sequence[SourceReport], b: Model, c: Model) -> dict[str
 
     second = rows(_parallel(again, _chunks(open_, LABEL_BATCH)))
     log.info("labelled %d reports again after a disagreement", len(second))
-    settled = {key: reference.agree(*(second.get(key) or pair)) for key, pair in first.items()}
-    return {"settled": settled, "first": {k: reference.agree(*p) for k, p in first.items()}}
+    again_agreed = {key: reference.agree(*pair) for key, pair in second.items()}
+    settled = {k: reference.repaired(row, again_agreed.get(k, row)) for k, row in agreed.items()}
+    return {"settled": settled, "first": agreed}
 
 
 # --- Questions ---------------------------------------------------------------------------
@@ -198,6 +209,8 @@ def outcome_json(outcome: Outcome) -> dict[str, Any]:
         "matching": sorted(outcome.matching),
         "used": sorted(outcome.used),
         "missing": outcome.missing,
+        "undetermined": outcome.undetermined,
+        "listed": {key: _plain(value) for key, value in outcome.listed.items()},
     }
 
 
@@ -205,6 +218,8 @@ def _agreed_result(one: Meaning, two: Meaning, rows: dict[str, Row]) -> tuple[In
     """Return the result of a question, or raise ValueError or Unsettled with the reason."""
     if not one.intent or not two.intent:
         raise ValueError("one model gave no calculation")
+    if any(reference.needs_denials(meaning.intent) for meaning in (one, two)):
+        raise ValueError("the labels do not tell which reports deny damage")
     results = [reference.calculate(meaning.intent, rows) for meaning in (one, two)]
     if not reference.same(*results):
         raise ValueError("the two readings give different results")
@@ -212,13 +227,16 @@ def _agreed_result(one: Meaning, two: Meaning, rows: dict[str, Row]) -> tuple[In
         raise ValueError("no report matches")
     if one.insists_on_complete != two.insists_on_complete:
         raise ValueError("the models disagree on whether the question insists on completeness")
+    gaps = [(result.missing, result.undetermined) for result in results]
+    if one.insists_on_complete and gaps[0] != gaps[1]:
+        raise ValueError("the two readings cover different reports")
     return one.intent, results[0]
 
 
 def _calculated(question: str, one: Meaning, two: Meaning, rows: dict[str, Row]) -> dict[str, Any]:
     intent, outcome = _agreed_result(one, two, rows)
     known = outcome.value is not None or outcome.groups
-    partial = one.insists_on_complete and outcome.missing and known
+    partial = one.insists_on_complete and known and (outcome.missing or outcome.undetermined)
     status = "partially_answerable" if partial else "answerable" if known else "unanswerable"
     return {
         "question": question,
@@ -242,7 +260,9 @@ def make_questions(
         user = f"Write {count} different questions. {task}"
         if category == "text":
             user += f"\n\nSample of the reports:\n{sample}"
-        proposals += [(category, p) for p in b.ask(write, user, Proposals).questions[:count]]
+        found = b.ask(write, user, Proposals).questions[:count]
+        log.info("%s: %d of %d questions written", category, len(found), count)
+        proposals += [(category, proposal) for proposal in found]
     texts = [proposal.question for _, proposal in proposals]
     audits: list[Meaning | None] = []
     for batch in _chunks(texts, 10):
@@ -340,9 +360,15 @@ def make_follow_ups(
     }
     accepted: list[dict] = []
     rejected: list[dict] = []
+    seen: set[tuple[str, str]] = set()
     for category, task in tasks.items():
         limit = FOLLOW_UPS if category == "clear" else ASK_BACK
         found = b.ask(write, f"{task}\n\n{told}", FollowUps).follow_ups
+        rejected += [
+            {"category": category, "question": item.follow_up, "reason": "no such conversation"}
+            for item in found
+            if not 1 <= item.conversation <= len(talks)
+        ]
         found = [item for item in found if 1 <= item.conversation <= len(talks)]
         for batch in _chunks(found, 8):
             user = "Each item is the last message of a conversation.\n\n" + "\n\n".join(
@@ -360,6 +386,9 @@ def make_follow_ups(
                 first = talks[item.conversation - 1]
                 case = {"category": category, "first": first["id"], "question": item.follow_up}
                 try:
+                    if (first["id"], item.follow_up.casefold()) in seen:
+                        raise ValueError("repeated follow-up")
+                    seen.add((first["id"], item.follow_up.casefold()))
                     if category == "ask_back":
                         if audit.kind != "ambiguous":
                             raise ValueError(f"the auditor reads it as {audit.kind}")
@@ -437,6 +466,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     try:
         b, c = Model.named("BENCHMARK_MODEL"), Model.named("EVALUATOR_MODEL")
+        different(b, c)
         reports = load_reports(SOURCE)[: args.sample]
         labels = make_labels(reports, b, c)
         WORK.mkdir(parents=True, exist_ok=True)
@@ -448,7 +478,10 @@ def main(argv: list[str] | None = None) -> int:
         rows = load_rows(reports)
         questions, rejected = make_questions(reports, rows, b, c)
         follow_ups, more = make_follow_ups(questions, reports, rows, b, c)
-    except ProviderError as error:
+        kept = Counter(case["category"] for case in [*questions, *follow_ups])
+        if empty := {*ASK, "clear", "ask_back"} - kept.keys():
+            raise ValueError(f"no question was accepted for {', '.join(sorted(empty))}")
+    except (ProviderError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)  # the replies so far are kept
         return 1
     _write(QUESTIONS, [*questions, *follow_ups])
@@ -462,6 +495,8 @@ def main(argv: list[str] | None = None) -> int:
             path.name: bytes_hash(path.read_bytes())[:16]
             for path in sorted(Path("prompts").glob("benchmark_*.md"))
         },
+        "questions": dict(kept),
+        "rejected": dict(Counter(case["category"] for case in [*rejected, *more])),
         "files": {name: file_hash(WORK / name) for name in (LABELS, QUESTIONS, QUARANTINE)},
     }
     (WORK / FROZEN).write_text(json.dumps(frozen, indent=2), "utf-8")

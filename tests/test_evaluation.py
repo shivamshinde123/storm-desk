@@ -6,9 +6,10 @@ from decimal import Decimal
 
 import pytest
 
+from backend.llm.ollama import ProviderError
 from backend.schemas.storm import SourceReport
-from evaluation import benchmark, evaluate, reference
-from evaluation.models import Intent, LabelBatch, Labels, Meaning, Proposal, Reply, _bare
+from evaluation import benchmark, evaluate, models, reference
+from evaluation.models import Intent, LabelBatch, Labels, Meaning, Model, Proposal, Reply, _bare
 from evaluation.reference import UNSETTLED, Unsettled, agree, calculate, same, values
 
 
@@ -21,7 +22,7 @@ def labels(id="R1", **changes):
 
 
 def row(id, state="OHIO", month=1, **changes):
-    result = values(labels(id)) | {
+    result = values(labels(id), "") | {
         "id": id, "state": state, "county": "A", "date": dt.date(2025, month, 1),
         "time": dt.time(12),
     }  # fmt: skip
@@ -61,23 +62,24 @@ ROWS = {
         (["Golf-ball sized", "quarters"], "1.75"),
         (["baseballs"], "2.75"),
         (["1.5 inches"], "1.5"),
+        (["quarter inch"], "0.25"),
         (["ping pong ball"], None),  # the assignment gives no conversion
         ([], None),
     ],
 )
 def test_hail_uses_only_the_given_conversions(sizes, expected):
-    found = values(labels(hail=[{"value": s, "quote": "q"} for s in sizes]))["hail_size_in"]
+    found = values(labels(hail=[{"value": s, "quote": "q"} for s in sizes]), "q")["hail_size_in"]
     assert found == (expected and Decimal(expected))
 
 
 def test_hail_with_a_size_that_cannot_be_compared_is_unsettled():
     hail = [{"value": s, "quote": "q"} for s in ("quarter", "softball")]
-    assert values(labels(hail=hail))["hail_size_in"] is UNSETTLED
+    assert values(labels(hail=hail), "q")["hail_size_in"] is UNSETTLED
 
 
 def test_wind_is_the_highest_after_the_conversion():
     winds = [{"value": v, "unit": u, "quote": "q"} for v, u in ((60, "knots"), (65, "mph"))]
-    assert values(labels(wind=winds))["wind_speed_mph"] == Decimal("69")
+    assert values(labels(wind=winds), "q")["wind_speed_mph"] == Decimal("69")
 
 
 def test_only_equal_labels_are_settled():
@@ -91,7 +93,22 @@ def test_only_equal_labels_are_settled():
 def test_a_quote_must_stand_in_the_report():
     item = labels(deaths={"value": 1, "quote": "One man  died"}, wind=[])
     assert reference.misquoted(item, "One man\ndied.") == []
-    assert reference.misquoted(item, "One man was killed.") == ["One man  died"]
+    assert reference.misquoted(item, "One man was killed.") == [("deaths", "One man died")]
+    assert values(item, "One man was killed.")["deaths"] is UNSETTLED
+    blank = labels(damaged=[{"value": "homes", "quote": " "}])
+    assert values(blank, "One man died.")["damaged"]["homes"] is UNSETTLED
+
+
+def test_a_wind_in_another_unit_is_unsettled():
+    winds = [{"value": v, "unit": u, "quote": "q"} for v, u in ((100, "other"), (55, "mph"))]
+    assert values(labels(wind=winds), "q")["wind_speed_mph"] is UNSETTLED
+
+
+def test_a_second_reading_settles_only_what_was_disputed():
+    first = agree(row("R1", deaths=2, injuries=1), row("R1", deaths=2))
+    second = row("R1", deaths=None, injuries=3)
+    settled = reference.repaired(first, second)
+    assert (settled["deaths"], settled["injuries"]) == (2, 3)
 
 
 # --- Calculation -------------------------------------------------------------------------
@@ -108,7 +125,9 @@ def test_a_quote_must_stand_in_the_report():
         (intent("count", conditions=[("damaged", "eq", "trees")]), 2, {"R1", "R3"}),
         (intent("count", conditions=[("wind_speed_mph", "gt", "60 knots")]), 2, {"R2", "R3"}),
         (intent("count", conditions=[("date", "gte", "2025-02-01")]), 3, {"R3", "R4", "R5"}),
-        (intent("percentage", share=[("deaths", "gt", 0)]), 40, {"R1", "R4"}),
+        (intent("percentage", share=[("deaths", "gt", 0)]), 40, {"R1", "R2", "R4"}),
+        (intent("percentage", share=[("injuries", "gt", 0)]), None, set()),
+        (intent("count", conditions=[("damaged", "ne", "homes")]), 1, {"R3"}),
         (intent("sum", "property_damage_usd"), None, set()),
     ],
 )
@@ -123,6 +142,26 @@ def test_groups_keep_ties_and_leave_out_unknown_values():
     deaths = calculate(intent("sum", "deaths", group_by="state"), ROWS)
     assert deaths.groups == {"OHIO": 2, "TEXAS": 3}
     assert calculate(intent("count", group_by="month"), ROWS).groups == {"2025-01": 2, "2025-02": 3}
+
+
+def test_a_limit_cuts_only_if_it_was_asked():
+    ranked = calculate(intent("count", group_by="state", rank="highest"), ROWS)
+    assert ranked.groups == {"OHIO": 2, "TEXAS": 2, "IOWA": 1}
+    two = calculate(intent("list", "deaths", rank="lowest", top=2), ROWS)
+    assert two.listed == {"R2": 0, "R1": 2}
+
+
+def test_silence_about_damage_is_no_denial():
+    asked = intent("count", conditions=[("damaged", "ne", "homes")])
+    rows = {"R2": ROWS["R2"], "R5": ROWS["R5"] | {"denied": True}}
+    assert calculate(asked, rows).matching == {"R5"}
+    assert reference.needs_denials(asked)
+    assert not reference.needs_denials(intent("count", conditions=[("damaged", "eq", "homes")]))
+
+
+def test_gaps_are_counted():
+    deaths = calculate(intent("sum", "deaths", [("wind_speed_mph", "gt", 70)]), ROWS)
+    assert (deaths.missing, deaths.undetermined) == (1, 2)
 
 
 def test_an_unsettled_label_stops_only_the_calculations_that_need_it():
@@ -225,44 +264,60 @@ def test_the_object_is_found_in_a_wordy_reply():
 # --- Scores ------------------------------------------------------------------------------
 
 
-def computed(value=None, groups=(), reports=(), operation="sum", used=()):
+def computed(operation="sum", value=None, groups=(), reports=(), used=(), metric="deaths"):
     return {
+        "route": "analytical",
         "computed": {
             "operation": operation,
+            "metric": metric,
             "value": value,
             "groups": [{"key": {"state": k}, "value": v} for k, v in groups],
-            "reports": [{"report_id": i} for i in reports],
+            "reports": [{"report_id": i, "value": v} for i, v in reports],
         },
         "contributing_report_ids": list(used),
     }
 
 
-def wanted(value=None, groups=None, used=(), ranked=False):
-    return {"value": value, "groups": groups or {}, "used": list(used), "ranked": ranked}
+def wanted(value=None, groups=None, used=(), listed=None):
+    return {"value": value, "groups": groups or {}, "used": list(used), "listed": listed or {}}
 
 
 AB = [("A", 3), ("B", 1)]
+COUNT, SUM, MOST = intent("count"), intent("sum", "deaths"), intent("maximum", "deaths")
+LIST, TOP = intent("list"), intent("list", "deaths", rank="highest", top=2)
+BEST = intent("count", group_by="state", rank="highest", top=1)
+BY_STATE = intent("sum", "deaths", group_by="state")
+HIGHEST = intent("maximum", "deaths", group_by="state", rank="highest", top=1)
 
 
 @pytest.mark.parametrize(
-    ("answer", "operation", "expected", "right"),
+    ("answer", "asked", "expected", "right"),
     [
-        ({"computed": None}, "count", wanted(2), False),
-        (computed(59.8), "maximum", wanted(59.800000001), True),
-        (computed(None), "sum", wanted(0), False),
-        (computed(0), "sum", wanted(None), False),
-        (computed(reports=["R1", "R2"]), "list", wanted(2, used=["R2", "R1"]), True),
-        (computed(reports=["R1"]), "list", wanted(2, used=["R2", "R1"]), False),
-        (computed(reports=["R1"], operation="list_reports"), "count", wanted(1), True),
-        (computed(groups=AB), "count", wanted(groups={"A": 3}, ranked=True), True),
-        (computed(groups=AB), "count", wanted(groups={"B": 1}, ranked=True), False),
-        (computed(groups=[("A", 3)]), "count", wanted(groups={"A": 3, "B": 1}), False),
-        (computed(9, used=["R1"]), "maximum", wanted(groups={"A": 9}, used=["R1"]), True),
-        (computed(9, used=["R2"]), "maximum", wanted(groups={"A": 9}, used=["R1"]), False),
+        ({"computed": None}, COUNT, wanted(2), False),
+        (computed("sum", 59.8), SUM, wanted(59.800000001), True),
+        (computed("sum", 2, metric="injuries"), SUM, wanted(2), False),
+        (computed("sum", 2), COUNT, wanted(2), False),  # another calculation with the same number
+        (computed("sum", None), SUM, wanted(0), False),
+        (computed("sum", 0), SUM, wanted(None), False),
+        (computed("maximum", 3, used=["R1", "R2"]), MOST, wanted(3, used=["R1", "R2"]), True),
+        (computed("maximum", 3, used=["R1"]), MOST, wanted(3, used=["R1", "R2"]), False),
+        (computed("list_reports", reports=AB), LIST, wanted(2, used=["B", "A"]), True),
+        (computed("list_reports", reports=AB[:1]), LIST, wanted(2, used=["B", "A"]), False),
+        (computed("list_reports", reports=AB), TOP, wanted(2, listed={"B": 1, "A": 3}), True),
+        (computed("list_reports", reports=AB[::-1]), TOP, wanted(2, listed=dict(AB)), False),
+        (computed("list_reports", reports=AB), TOP, wanted(2, listed={"A": 3, "B": 2}), False),
+        (computed("list_reports", reports=AB), COUNT, wanted(2), True),
+        (computed("count_reports", groups=AB), BEST, wanted(groups={"A": 3}), True),
+        (computed("count_reports", groups=AB[::-1]), BEST, wanted(groups={"A": 3}), False),
+        (computed("count_reports", groups=AB), BEST, wanted(groups={"B": 1}), False),
+        (computed("sum", groups=AB[:1]), BY_STATE, wanted(groups=dict(AB)), False),
+        (computed("sum", groups=[*AB, ("C", None)]), BY_STATE, wanted(groups=dict(AB)), True),
+        (computed("maximum", 9, used="R"), HIGHEST, wanted(groups={"A": 9}, used="R"), True),
+        (computed("maximum", 9, used="S"), HIGHEST, wanted(groups={"A": 9}, used="R"), False),
     ],
-)  # fmt: skip
-def test_when_a_result_is_right(answer, operation, expected, right):
-    assert evaluate.correct(answer, operation, expected) is right
+)
+def test_when_a_result_is_right(answer, asked, expected, right):
+    assert evaluate.correct(answer, asked, expected) is right
 
 
 def test_scalar_scores_count_nulls_apart():
@@ -278,9 +333,10 @@ def test_abstention_counts():
         ("unanswerable", "unanswerable"), ("unanswerable", "answerable"),
         ("unanswerable", "needs_clarification"), ("answerable", "unanswerable"),
         ("answerable", "answerable"), ("answerable", "needs_clarification"),
-        ("partially_answerable", "unanswerable"),
+        ("partially_answerable", "unanswerable"), ("unanswerable", "failed"),
+        ("answerable", "failed"),
     ]  # fmt: skip
-    expected = {"tp": 1, "fn": 2, "fp": 1, "tn": 1, "asked": 1}
+    expected = {"tp": 1, "fn": 3, "fp": 1, "tn": 1, "asked": 1, "failed": 1}
     assert evaluate.abstention(pairs) == expected
     assert evaluate.ratio(0, 0).startswith("N/A")
 
@@ -292,3 +348,37 @@ def test_retrieval_ignores_disputed_reports():
 
 def test_percentile():
     assert [evaluate.percentile([3, 1, 2], share) for share in (0.5, 0.95)] == [2, 3]
+
+
+def test_a_run_is_not_continued_with_another_setup(tmp_path):
+    evaluate.same_setup(tmp_path / "setup.json", {"app": "one"})
+    evaluate.same_setup(tmp_path / "setup.json", {"app": "one"})
+    with pytest.raises(ValueError, match="changed since this run began: app"):
+        evaluate.same_setup(tmp_path / "setup.json", {"app": "two"})
+
+
+class Canned(Model):
+    """The real checks and cache, over replies that are given here."""
+
+    identity = _model = "maker/canned"
+
+    def __init__(self, *replies):
+        self.replies = list(replies)
+
+    def chat(self, messages, schema):
+        return self.replies.pop(0)
+
+
+def test_invalid_replies_are_not_kept(tmp_path, monkeypatch):
+    monkeypatch.setattr(models, "WORK", tmp_path)
+    model = Canned("a", "b", "c", '{"reports": []}')
+    with pytest.raises(ProviderError):
+        model.ask("s", "u", LabelBatch)
+    assert model.ask("s", "u", LabelBatch).reports == []
+    assert model.ask("s", "u", LabelBatch).reports == []  # kept, so nothing is asked
+
+
+def test_one_model_cannot_play_two_roles():
+    one, two = Canned(), Canned()
+    with pytest.raises(ValueError, match="different models"):
+        models.different(one, two)

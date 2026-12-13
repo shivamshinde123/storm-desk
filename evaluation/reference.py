@@ -37,6 +37,8 @@ type Row = dict[str, Any]  # a value, None, or UNSETTLED; `damaged` maps each as
 def _inches(size: str) -> Decimal | None:
     """Convert a size by the three allowed comparisons, or a plain number of inches."""
     text = size.lower().replace("-", " ").replace("golfball", "golf ball").strip()
+    if text in ("quarter inch", "quarter of an inch"):
+        return Decimal("0.25")  # a fraction and not the coin
     for word in ("sized", "size", "inches", "inch", "in", "diameter", '"'):
         text = text.removesuffix(word).strip()
     text = text.removesuffix("s")
@@ -49,37 +51,49 @@ def _inches(size: str) -> Decimal | None:
     return value if 0 < value < 20 else None
 
 
-def values(labels: Labels) -> Row:
-    """Turn the labels of one model into comparable values, with the assignment's rules."""
-    winds = [
-        Decimal(str(wind.value)) * (KNOT if wind.unit == "knots" else 1)
-        for wind in labels.wind
-        if wind.unit != "other"
-    ]
+def values(labels: Labels, text: str) -> Row:
+    """Turn the labels of one model into comparable values, with the assignment's rules.
+
+    A value whose quote is not in the report has no evidence, so it is unsettled.
+    """
+    winds = [Decimal(str(w.value)) * (KNOT if w.unit == "knots" else 1) for w in labels.wind]
+    wind: Any = max(winds, default=None)
+    if any(item.unit == "other" for item in labels.wind):
+        wind = UNSETTLED  # the rules convert only knots
     sizes = [_inches(hail.value) for hail in labels.hail]
     known = [size for size in sizes if size is not None]
     hail: Any = max(known, default=None)
     if known and len(known) < len(sizes):
         hail = UNSETTLED  # the larger size may be the one that no rule converts
     money = labels.property_damage_usd
-    return {
+    row = {
         "event_type": labels.event_type,
         "deaths": labels.deaths and labels.deaths.value,
         "injuries": labels.injuries and labels.injuries.value,
         "property_damage_usd": money and Decimal(str(money.value)),
         "hail_size_in": hail,
-        "wind_speed_mph": max(winds, default=None),
+        "wind_speed_mph": wind,
         "tornado_rating": labels.tornado_rating and labels.tornado_rating.value,
         "damaged": {asset: any(d.value == asset for d in labels.damaged) for asset in ASSETS},
     }
+    for name, _ in misquoted(labels, text):
+        (row if name in row else row["damaged"])[name] = UNSETTLED
+    return row
 
 
-def misquoted(labels: Labels, text: str) -> list[str]:
-    """Return the quotes that the report does not contain, apart from spacing."""
-    single = [labels.deaths, labels.injuries, labels.property_damage_usd, labels.tornado_rating]
-    items = [item for item in single if item] + [*labels.hail, *labels.wind, *labels.damaged]
-    plain = " ".join(text.split())
-    return [item.quote for item in items if " ".join(item.quote.split()) not in plain]
+def misquoted(labels: Labels, text: str) -> list[tuple[str, str]]:
+    """Return each field or asset with a quote that the report does not contain."""
+    items = [
+        (name, item)
+        for name in ("deaths", "injuries", "property_damage_usd", "tornado_rating")
+        if (item := getattr(labels, name))
+    ]
+    items += [("hail_size_in", item) for item in labels.hail]
+    items += [("wind_speed_mph", item) for item in labels.wind]
+    items += [(item.value, item) for item in labels.damaged]
+    plain = " ".join(text.split())  # spacing may differ
+    quotes = [(name, " ".join(item.quote.split())) for name, item in items]
+    return [(name, quote) for name, quote in quotes if not quote or quote not in plain]
 
 
 def agree(one: Row, two: Row) -> Row:
@@ -87,6 +101,16 @@ def agree(one: Row, two: Row) -> Row:
     result = {n: one[n] if one[n] == two[n] else UNSETTLED for n in SCALARS}
     result["damaged"] = {
         a: one["damaged"][a] if one["damaged"][a] == two["damaged"][a] else UNSETTLED
+        for a in ASSETS
+    }
+    return result
+
+
+def repaired(first: Row, second: Row) -> Row:
+    """Take the second agreement only for what was disputed at first."""
+    result = {n: second[n] if first[n] is UNSETTLED else first[n] for n in SCALARS}
+    result["damaged"] = {
+        a: second["damaged"][a] if first["damaged"][a] is UNSETTLED else first["damaged"][a]
         for a in ASSETS
     }
     return result
@@ -105,13 +129,21 @@ def metadata(report: SourceReport) -> Row:
     return {n: getattr(report, n) for n in ("id", "state", "county", "date", "time")}
 
 
-def exported(record: StormRecord) -> Row:
-    """The app's record in the form of a reference row."""
+def exported(record: StormRecord, denied: bool = False) -> Row:
+    """The app's record in the form of a reference row. `denied` means that it states no damage."""
     row: Row = {name: getattr(record, name).value for name in SCALARS}
     for name in ("property_damage_usd", "hail_size_in", "wind_speed_mph"):
         row[name] = None if row[name] is None else Decimal(str(row[name]))
     found = {item.value for item in record.damaged}
-    return row | {"damaged": {asset: asset in found for asset in ASSETS}}
+    return row | {"damaged": {asset: asset in found for asset in ASSETS}, "denied": denied}
+
+
+def needs_denials(intent: Intent) -> bool:
+    """Whether a result depends on reports that deny any damage, which the labels do not hold."""
+    asked = [*intent.conditions, *(intent.share if intent.group_by else [])]
+    return any(
+        item.field == "damaged" and (item.op != "eq" or item in intent.share) for item in asked
+    )
 
 
 # --- Calculation -------------------------------------------------------------------------
@@ -125,7 +157,9 @@ class Outcome:
     used: set[str] = field(default_factory=set)
     value: Any = None
     groups: dict[str, Any] = field(default_factory=dict)
-    missing: int = 0
+    missing: int = 0  # matching reports without the value
+    undetermined: int = 0  # reports that an unknown fact keeps out, or out of the groups
+    listed: dict[str, Any] = field(default_factory=dict)  # the value of each listed report
 
 
 def _typed(name: str, raw: str | float) -> Any:
@@ -152,6 +186,8 @@ def _holds(row: Row, item: Condition) -> bool | None:
             raise ValueError(f"no asset {item.value!r}")
         if found is UNSETTLED:
             return UNSETTLED
+        if not found and not any(row["damaged"].values()) and not row.get("denied"):
+            return None  # silence about damage does not deny it
         return found if item.op == "eq" else not found
     actual = row[item.field]
     if actual is None or actual is UNSETTLED:
@@ -168,16 +204,14 @@ def _holds(row: Row, item: Condition) -> bool | None:
     }[item.op]
 
 
-def _select(rows: Mapping[str, Row], conditions: Iterable[Condition]) -> set[str]:
-    chosen = set()
-    for key, row in rows.items():
-        verdicts = [_holds(row, item) for item in conditions]
-        if any(verdict is None or verdict is False for verdict in verdicts):
-            continue  # out, whatever an unsettled label would say
-        if any(verdict is UNSETTLED for verdict in verdicts):
-            raise Unsettled(f"a condition for {key}")
-        chosen.add(key)
-    return chosen
+def _meets(row: Row, conditions: Iterable[Condition]) -> bool | None:
+    """Combine all conditions. One that fails decides, whatever the others would say."""
+    verdicts = [_holds(row, item) for item in conditions]
+    if any(verdict is False for verdict in verdicts):
+        return False
+    if any(verdict is UNSETTLED for verdict in verdicts):
+        raise Unsettled(f"a condition for {row['id']}")
+    return None if any(verdict is None for verdict in verdicts) else True
 
 
 def _metric(row: Row, name: str) -> Any:
@@ -192,15 +226,23 @@ def _reduce(intent: Intent, rows: Mapping[str, Row], ids: set[str]) -> Outcome:
         result.value = len(ids)
         return result
     if intent.operation == "percentage":
-        result.used = _select({key: rows[key] for key in ids}, intent.share)
-        result.value = Decimal(100 * len(result.used)) / len(ids) if ids else None
+        if not intent.share:
+            raise ValueError("a percentage needs a share")
+        verdicts = {key: _meets(rows[key], intent.share) for key in ids}
+        result.used = {key for key, verdict in verdicts.items() if verdict is not None}
+        result.missing = len(ids) - len(result.used)
+        if result.used:  # of all matching reports, like the app
+            yes = sum(verdict is True for verdict in verdicts.values())
+            result.value = Decimal(100 * yes) / len(ids)
         return result
     if not intent.field or intent.field == "damaged":
         raise ValueError(f"{intent.operation} needs another field")
     known = {key: value for key in ids if (value := _metric(rows[key], intent.field)) is not None}
     result.used, result.missing = set(known), len(ids) - len(known)
-    if intent.operation in ("count", "list"):
-        result.value = len(known)
+    if intent.operation == "count":
+        result.value, result.missing = len(known), 0
+    elif intent.operation == "list":
+        result.value, result.listed = len(known) or None, known
     elif known and intent.operation in ("minimum", "maximum"):
         result.value = (min if intent.operation == "minimum" else max)(known.values())
         result.used = {key for key, value in known.items() if value == result.value}
@@ -208,6 +250,19 @@ def _reduce(intent: Intent, rows: Mapping[str, Row], ids: set[str]) -> Outcome:
         total = sum(Decimal(value) for value in known.values())
         result.value = total / len(known) if intent.operation == "average" else total
     return result
+
+
+def _leading(intent: Intent, found: Mapping[str, Any]) -> dict[str, Any]:
+    """Keep the asked number of names, and every tie with the last of them."""
+    if not intent.rank or not intent.top:
+        return dict(found)
+    highest = intent.rank == "highest"
+    cut = sorted(found.values(), reverse=highest)[: intent.top][-1] if found else None
+    return {
+        name: value
+        for name, value in found.items()
+        if value == cut or (value > cut if highest else value < cut)
+    }
 
 
 def _keys(row: Row, name: str) -> list[str]:
@@ -223,43 +278,44 @@ def _keys(row: Row, name: str) -> list[str]:
     return [] if value is None else [value]
 
 
+def simple(intent: Intent) -> Intent:
+    """Read "the one report with the highest wind" as the question for the highest wind."""
+    if intent.operation != "list" or not intent.rank or intent.top != 1 or intent.group_by:
+        return intent
+    operation = "maximum" if intent.rank == "highest" else "minimum"
+    return intent.model_copy(update={"operation": operation})
+
+
 def calculate(intent: Intent, rows: Mapping[str, Row]) -> Outcome:
     """Run one intent, or raise Unsettled or ValueError. Ties are always kept."""
-    if intent.operation == "list" and intent.rank and intent.top == 1 and not intent.group_by:
-        highest = intent.rank == "highest"  # the same question as for the highest value
-        intent = intent.model_copy(update={"operation": "maximum" if highest else "minimum"})
-    ids = _select(rows, intent.conditions)
+    intent = simple(intent)
+    verdicts = {key: _meets(row, intent.conditions) for key, row in rows.items()}
+    ids = {key for key, verdict in verdicts.items() if verdict}
+    undetermined = sum(verdict is None for verdict in verdicts.values())
     if not intent.group_by:
         result = _reduce(intent, rows, ids)
-        if intent.operation == "list" and intent.rank and intent.top and intent.field:
-            ranked = sorted(
-                (rows[key][intent.field] for key in result.used), reverse=intent.rank == "highest"
-            )
-            if ranked:
-                cut = ranked[: intent.top][-1]
-                result.used = {
-                    key
-                    for key in result.used
-                    if (rows[key][intent.field] >= cut) == (intent.rank == "highest")
-                    or rows[key][intent.field] == cut
-                }
-        return result
-    members = defaultdict(set)
-    for key in ids:
-        for name in _keys(rows[key], intent.group_by):
-            members[name].add(key)
-    parts = {name: _reduce(intent, rows, group) for name, group in members.items()}
-    groups = {name: part.value for name, part in parts.items() if part.value is not None}
-    if intent.rank and groups:
-        ranked = sorted(groups.values(), reverse=intent.rank == "highest")
-        cut = ranked[: intent.top or 1][-1]
-        groups = {
-            name: value
-            for name, value in groups.items()
-            if value == cut or (value > cut) == (intent.rank == "highest")
-        }
-    used = set().union(*(parts[name].used for name in groups)) if groups else set()
-    return Outcome(matching=ids, used=used, groups=groups)
+        if result.listed:
+            result.listed = _leading(intent, result.listed)
+            result.used = set(result.listed)
+            result.value = len(result.used)
+    else:
+        members = defaultdict(set)
+        for key in ids:
+            names = _keys(rows[key], intent.group_by)
+            undetermined += not names
+            for name in names:
+                members[name].add(key)
+        parts = {name: _reduce(intent, rows, group) for name, group in members.items()}
+        known = {name: part.value for name, part in parts.items() if part.value is not None}
+        groups = _leading(intent, known)
+        result = Outcome(
+            matching=ids,
+            used={key for name in groups for key in parts[name].used},
+            groups=groups,
+            missing=sum(part.missing for part in parts.values()),
+        )
+    result.undetermined = undetermined
+    return result
 
 
 def same(one: Outcome, two: Outcome) -> bool:

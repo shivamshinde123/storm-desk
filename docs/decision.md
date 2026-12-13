@@ -177,6 +177,7 @@ These rules settle details that the assignment leaves open. They are provisional
 | Use free models of Meta and Google for B and C, and NVIDIA's for the app. | Models of one developer can share mistakes. These two promise JSON but no schema, so code checks each reply and sends errors back. | They are withdrawn. |
 | Calculate references in `evaluation/reference.py`, without the app's normalization or SQL. | One mistake cannot hide on both sides. The conversions are written twice. | Never. |
 | Leave out a question whose result depends on a disputed label. | Its expected number would be a guess. Questions over all reports are affected most. | People check the disputed labels. |
+| Leave out "did not damage" and shares of damage by group. | The labels do not record that a report denies damage, only that it names none. | Such questions matter. |
 | Leave out calculations that match no report. | Two wrong readings also agree on "nothing". Tests cover empty results. | Never. |
 | Keep the benchmark and answers in `data/evaluation/`, outside Git, and publish the numbers. | They contain words of the supplied reports. | The supplier allows publication. |
 

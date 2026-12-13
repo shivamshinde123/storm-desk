@@ -7,6 +7,7 @@ and these contracts, never the app's output while references are made.
 import hashlib
 import json
 import os
+import uuid
 from pathlib import Path
 from typing import Any, Literal
 
@@ -182,8 +183,10 @@ class Model(OpenRouterProvider):
             },
             {"role": "user", "content": user},
         ]
+        paths = []
         for _ in range(ATTEMPTS):
-            text = self._kept(messages)
+            text, path = self._kept(messages)
+            paths.append(path)
             try:
                 return form.model_validate_json(_bare(text))
             except ValidationError as error:
@@ -192,18 +195,22 @@ class Model(OpenRouterProvider):
                 {"role": "assistant", "content": text},
                 {"role": "user", "content": f"This is not valid: {problem}\nReturn it corrected."},
             ]
+        for path in paths:  # a rerun starts over
+            path.unlink(missing_ok=True)
         raise ProviderError(f"{self._model} returned no valid reply: {problem}")
 
-    def _kept(self, messages: list[Message]) -> str:
+    def _kept(self, messages: list[Message]) -> tuple[str, Path]:
         key = json.dumps([self.identity, messages], sort_keys=True).encode()
         path = WORK / "replies" / f"{hashlib.sha256(key).hexdigest()[:32]}.json"
         if path.exists():
-            return json.loads(path.read_text("utf-8"))["reply"]
+            return json.loads(path.read_text("utf-8"))["reply"], path
         text = self.chat(messages, {})
         path.parent.mkdir(parents=True, exist_ok=True)
         entry: dict[str, Any] = {"model": self.identity, "messages": messages, "reply": text}
-        path.write_text(json.dumps(entry, ensure_ascii=False), "utf-8")
-        return text
+        partial = path.with_suffix(f".{uuid.uuid4().hex}.tmp")
+        partial.write_text(json.dumps(entry, ensure_ascii=False), "utf-8")
+        partial.replace(path)  # an interrupted write is never read
+        return text, path
 
     def _format(self, schema: dict[str, Any]) -> dict[str, Any]:
         return {"type": "json_object"}
@@ -213,3 +220,10 @@ def _bare(text: str) -> str:
     """Drop a code fence or words around the object."""
     start, end = text.find("{"), text.rfind("}")
     return text[start : end + 1] if 0 <= start < end else text
+
+
+def different(*models: Any) -> None:
+    """Raise ValueError if two roles are played by one model, also under two names."""
+    names = [model.identity.split(" ")[0] for model in models]
+    if len(set(names)) < len(names):
+        raise ValueError(f"the roles need different models, not {', '.join(names)}")

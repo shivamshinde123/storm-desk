@@ -11,7 +11,7 @@ import math
 import sys
 import time
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Iterable, Sequence
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -29,7 +29,16 @@ from backend.workflow.ask import TOP_K, EvidenceError, ask
 from backend.workflow.planner import PlanError
 from evaluation import benchmark, reference
 from evaluation.benchmark import outcome_json, read_lines
-from evaluation.models import WORK, AnswerVerdict, Intent, Model, RecordVerdicts, prompt
+from evaluation.models import (
+    ROOT,
+    WORK,
+    AnswerVerdict,
+    Intent,
+    Model,
+    RecordVerdicts,
+    different,
+    prompt,
+)
 from evaluation.reference import UNSETTLED, Row
 
 log = logging.getLogger(__name__)
@@ -46,6 +55,8 @@ ROUTES = {
 CALCULATED = ("calculation", "complete", "both", "clear")
 ANSWERS = ("answerable", "partially_answerable")
 STATUSES = (*ANSWERS, "unanswerable", "needs_clarification")
+FAILED = "failed"  # no answer at all, for whatever reason
+COUNTS = {"count_reports", "count_known", "list_reports"}  # a list also states its length
 RECORD_BATCH = 10
 
 type Case = dict[str, Any]
@@ -76,11 +87,13 @@ def _ask(case: Case, done: dict[str, Case], prepared: store.Prepared, provider: 
     return result | {"seconds": round(time.perf_counter() - start, 2)}
 
 
-def _rankings(question: str, prepared: store.Prepared, provider: Provider) -> dict[str, list[str]]:
+def rankings(question: str, prepared: store.Prepared, provider: Provider) -> dict[str, list[str]]:
     """Rank all reports for the plain question, by words, by meaning and by both."""
     ids = sorted(prepared.index.report_ids)
     words = [hit.report_id for hit in prepared.index.search(question, ids, TOP_K)]
     model = prepared.manifest.embedding_model
+    if not model:
+        return {"words": words}
     with prepared.connection.cursor() as connection:
         meaning = semantic.search(connection, provider, model, question, ids, TOP_K)
     return {"words": words, "meaning": meaning, "both": semantic.fuse(words, meaning)[:TOP_K]}
@@ -93,14 +106,55 @@ def run_app(cases: Sequence[Case], path: Path, provider: Provider) -> dict[str, 
         for case in cases:
             if case["id"] in done:
                 continue
-            result = _ask(case, done, prepared, provider)
-            if case["category"] == "text":
-                result["rankings"] = _rankings(case["question"], prepared, provider)
-            done[case["id"]] = result
+            result = done[case["id"]] = _ask(case, done, prepared, provider)
             file.write(json.dumps(result, ensure_ascii=False) + "\n")
             file.flush()
             log.info("%s %s", case["id"], result["error"] or result["answer"]["status"])
     return done
+
+
+def run_rankings(cases: Sequence[Case], path: Path, provider: Provider) -> dict[str, Case]:
+    """Rank the reports for each text question, apart from the answers of the app."""
+    if path.exists():
+        return json.loads(path.read_text("utf-8"))
+    with store.open_prepared() as prepared:
+        found = {
+            case["id"]: rankings(case["question"], prepared, provider)
+            for case in cases
+            if case["category"] == "text"
+        }
+    path.write_text(json.dumps(found), "utf-8")
+    return found
+
+
+def denials() -> set[str]:
+    """The reports that the app read as denying any damage, which the export does not show."""
+    with store.open_prepared() as prepared:
+        rows = prepared.connection.execute(
+            "SELECT id FROM storm_reports"
+            " WHERE json_extract_string(field_status, '$.damaged') = 'explicit_none'"
+        ).fetchall()
+    return {report_id for (report_id,) in rows}
+
+
+def same_setup(path: Path, setup: Case) -> None:
+    """Keep what a run was made with. Raise ValueError if a later part would differ."""
+    if not path.exists():
+        path.write_text(json.dumps(setup, indent=1), "utf-8")
+    elif changed := [k for k, v in json.loads(path.read_text("utf-8")).items() if setup[k] != v]:
+        raise ValueError(f"changed since this run began: {', '.join(changed)}; use another --run")
+
+
+def app_code() -> str:
+    """Hash the code and prompts that answer questions."""
+    files = sorted([*(ROOT / "backend").rglob("*.py"), *(ROOT / "prompts").glob("*.md")])
+    names = ("benchmark_", "evaluation_", "agent_log")
+    parts = [
+        f"{path.relative_to(ROOT).as_posix()}\n{path.read_text('utf-8')}"
+        for path in files
+        if not path.name.startswith(names)
+    ]
+    return store.bytes_hash("".join(parts).encode())
 
 
 def _lines(path: Path) -> list[Case]:
@@ -116,17 +170,23 @@ def described(answer: Case) -> list[Case]:
 
 
 def judge_answer(judge: Model, case: Case, answer: Case) -> Case:
+    """Judge the passages of an answer. A verdict that skips one is asked for again, once."""
     passages = described(answer)
+    numbers = range(1, len(passages) + 1)
     listed = "\n".join(f"{n}. {s['report_id']}: {s['quote']}" for n, s in enumerate(passages, 1))
     user = f"Question: {case['question']}\n\nAnswer:\n{answer['answer']}\n\nPassages:\n{listed}"
-    verdict = judge.ask(prompt("evaluation_judge"), user, AnswerVerdict)
-    helps = {item.passage: item.helps for item in verdict.passages}
+    helps: dict[int, bool] = {}
+    for again in ("", f"\n\nGive a verdict for every passage from 1 to {len(passages)}."):
+        verdict = judge.ask(prompt("evaluation_judge"), user + again, AnswerVerdict)
+        helps = {p.passage: p.helps for p in verdict.passages if p.passage in numbers} | helps
+        if len(helps) == len(passages):
+            break
     return {
         "id": case["id"],
         "answers": verdict.answers_question,
         "passages": len(passages),
-        "judged": sum(n in helps for n in range(1, len(passages) + 1)),
-        "helpful": sum(helps.get(n, False) for n in range(1, len(passages) + 1)),
+        "judged": len(helps),
+        "helpful": sum(helps.values()),
         "reason": verdict.reason,
     }
 
@@ -146,9 +206,14 @@ def judge_records(judge: Model, records: dict[str, StormRecord], texts: dict[str
     """Count the supported values and summaries over all records."""
 
     def check(ids: Sequence[str]) -> list[Any]:
-        user = "\n\n".join(_record_text(records[i], texts[i]) for i in ids)
-        found = judge.ask(prompt("evaluation_records"), user, RecordVerdicts).records
-        return [item for item in found if item.id in ids]
+        found: dict[str, Any] = {}
+        for _ in range(2):  # a record that the reply skips is sent again, once
+            rest = [key for key in ids if key not in found]
+            if rest:
+                user = "\n\n".join(_record_text(records[key], texts[key]) for key in rest)
+                reply = judge.ask(prompt("evaluation_records"), user, RecordVerdicts).records
+                found |= {item.id: item for item in reply if item.id in rest}
+        return list(found.values())
 
     batches = benchmark._parallel(check, benchmark._chunks(sorted(records), RECORD_BATCH))
     verdicts = {item.id: item for batch in batches for item in batch}
@@ -211,39 +276,68 @@ def macro_f1(pairs: Sequence[tuple[Any, Any]]) -> float | None:
     return sum(s for s in scores if s is not None) / len(scores) if scores else None
 
 
-def _found(computed: Case) -> dict[str, Any]:
-    """The app's groups by the names that the reference uses."""
-    return {", ".join(group["key"].values()): group["value"] for group in computed["groups"]}
+def _ordered(values: Sequence[Any], rank: str | None) -> bool:
+    """Whether a ranking runs in the asked direction. Without one, any order is right."""
+    ranked = sorted(values, reverse=rank == "highest")
+    return rank is None or all(close(one, two) for one, two in zip(values, ranked, strict=True))
 
 
-def correct(answer: Case, operation: str, wanted: Case) -> bool:
+def _same_values(found: dict[str, Any], wanted: dict[str, Any], rank: str | None) -> bool:
+    return (
+        found.keys() == wanted.keys()
+        and all(close(found[name], wanted[name]) for name in found)
+        and _ordered(list(found.values()), rank)
+    )
+
+
+def correct(answer: Case, intent: Intent, wanted: Case) -> bool:
     """Whether the calculated part of an answer is the expected result."""
     computed = answer["computed"]
     if not computed:
         return False
-    ids = [row["report_id"] for row in computed["reports"]]
-    value, used = computed["value"], set(wanted["used"])
-    if not wanted["groups"]:
-        if operation == "list":
-            return set(ids) == used
-        if operation == "count" and computed["operation"] == "list_reports":
-            return len(ids) == wanted["value"]  # a list also states how many reports match
-        return value is not None and close(value, wanted["value"])
-    if computed["groups"]:
-        # A full ranking also answers which groups lead, if those come first.
-        first = dict(list(_found(computed).items())[: len(wanted["groups"])])
-        ranked = len(first) == len(computed["groups"]) or wanted.get("ranked", False)
+    operation, rank = reference.simple(intent).operation, intent.rank
+    asked = COUNTS if operation in ("count", "list") else {operation}
+    if computed["operation"] not in asked:
+        return False
+    if operation not in ("count", "list", "percentage") and computed["metric"] != intent.field:
+        return False
+    if wanted["groups"]:
+        found = {
+            ", ".join(group["key"].values()): group["value"]
+            for group in computed["groups"]
+            if group["value"] is not None
+        }
+        if found:
+            # A longer ranking also tells which groups lead, if those come first.
+            if rank and intent.top and _ordered(list(found.values()), rank):
+                found = dict(list(found.items())[: len(wanted["groups"])])
+            return _same_values(found, wanted["groups"], rank)
+        # "Which state had the highest wind" is also answered by the value and its reports.
         return (
-            ranked
-            and first.keys() == wanted["groups"].keys()
-            and all(close(first[name], wanted["groups"][name]) for name in first)
+            operation in ("maximum", "minimum")
+            and bool(rank and intent.top)
+            and all(close(computed["value"], other) for other in wanted["groups"].values())
+            and _uses(answer, wanted)
         )
-    # "Which state had the highest wind" is also answered by the value and its reports.
-    return (
-        operation in ("maximum", "minimum")
-        and all(close(value, other) for other in wanted["groups"].values())
-        and set(answer["contributing_report_ids"]) == used
-    )
+    if computed["groups"]:
+        return False
+    rows = {row["report_id"]: row["value"] for row in computed["reports"]}
+    if operation == "list":
+        if not wanted["listed"]:
+            return rows.keys() == set(wanted["used"]) and computed["operation"] == "list_reports"
+        rows = {key: value for key, value in rows.items() if value is not None}
+        return _same_values(rows, wanted["listed"], rank)
+    if operation == "count" and computed["operation"] == "list_reports":
+        return len(rows) == wanted["value"]
+    if operation in ("maximum", "minimum") and not _uses(answer, wanted):
+        return False  # a tie was left out
+    return close(computed["value"], wanted["value"])
+
+
+def _uses(answer: Case, wanted: Case) -> bool:
+    """Whether the number rests on the expected reports. Descriptions can add others."""
+    found, used = set(answer["contributing_report_ids"]), set(wanted["used"])
+    return used <= found if answer["route"] == "hybrid" else used == found
 
 
 def retrieval_scores(ranked: Sequence[str], relevant: set[str], disputed: set[str]) -> Case:
@@ -259,15 +353,20 @@ def retrieval_scores(ranked: Sequence[str], relevant: set[str], disputed: set[st
 
 
 def abstention(pairs: Iterable[tuple[str, str]]) -> dict[str, int]:
-    """Count (expected, actual) statuses. Asking back is neither an abstention nor an answer."""
+    """Count (expected, actual) statuses. Asking back is neither an abstention nor an answer.
+
+    A failure on an unanswerable question is a miss, since nothing told the user why.
+    """
     counts = Counter()
     for expected, actual in pairs:
         if expected == "unanswerable":
             counts["tp" if actual == "unanswerable" else "fn"] += 1
         elif expected == "answerable":
-            name = {"unanswerable": "fp", "needs_clarification": "asked"}.get(actual, "tn")
+            name = {
+                "unanswerable": "fp", "needs_clarification": "asked", FAILED: FAILED
+            }.get(actual, "tn")  # fmt: skip
             counts[name] += 1
-    return {name: counts[name] for name in ("tp", "fn", "fp", "tn", "asked")}
+    return {name: counts[name] for name in ("tp", "fn", "fp", "tn", "asked", FAILED)}
 
 
 def percentile(values: Sequence[float], share: float) -> float:
@@ -334,7 +433,7 @@ def extraction_report(gold: dict[str, Row], app: dict[str, Row], labelled: int) 
 
 def question_report(
     cases: Sequence[Case], done: dict[str, Case], verdicts: dict[str, Case],
-    app: dict[str, Row], texts: dict[str, str],
+    app: dict[str, Row], texts: dict[str, str], searches: dict[str, Case],
 ) -> str:  # fmt: skip
     answered = [(case, done[case["id"]]["answer"]) for case in cases if done[case["id"]]["answer"]]
     failures = [(case, done[case["id"]]["error"]) for case in cases if done[case["id"]]["error"]]
@@ -349,37 +448,38 @@ def question_report(
         total = sum(case["category"] == category for case in cases)
         right = sum(a["route"] in ROUTES[category] for _, a in group)
         status = sum(a["status"] == c["status"] for c, a in group)
-        plans = ends = judged = "-"
+        plans = used = ends = judged = "-"
+        end: dict[str, bool] = {}
         if category in CALCULATED:
-            own = {
-                c["id"]: _wanted(outcome_json(reference.calculate(_intent(c), app)), c)
-                for c, _ in group
-            }
-            operation = {c["id"]: _operation(c) for c, _ in group}
-            good = {c["id"]: correct(a, operation[c["id"]], own[c["id"]]) for c, a in group}
-            end = {
-                c["id"]: correct(a, operation[c["id"]], _wanted(c["result"], c)) for c, a in group
-            }
+            own = {c["id"]: outcome_json(reference.calculate(_intent(c), app)) for c, _ in group}
+            good = {c["id"]: correct(a, _intent(c), own[c["id"]]) for c, a in group}
+            end = {c["id"]: correct(a, _intent(c), c["result"]) for c, a in group}
             plans, ends = ratio(sum(good.values()), total), ratio(sum(end.values()), total)
+            used = ratio(sum(_uses(a, own[c["id"]]) for c, a in group), total)
             for case, _ in group:
                 key = case["id"]
                 if not end[key]:
                     why = "other records" if good[key] else "other calculation"
                     failed.append((key, case["question"], f"wrong result: {why}"))
         if category in ("text", "both"):
-            found = [verdicts[c["id"]]["answers"] for c, _ in group if c["id"] in verdicts]
-            judged = ratio(found.count("yes"), total)
+            # The judge does not check numbers, so a wrong one keeps the answer incomplete.
+            full = [
+                verdicts[c["id"]]["answers"] == "yes" and end.get(c["id"], True)
+                for c, _ in group
+                if c["id"] in verdicts
+            ]
+            judged = ratio(sum(full), total)
         for case, answer in group:
             if answer["status"] != case["status"] or answer["route"] not in ROUTES[category]:
                 failed.append(
                     (
                         case["id"],
                         case["question"],
-                        f"{answer['route']}, {answer['status']} instead of {case['status']}",
+                        f"{answer['route']}, {answer['status']}; expected {case['status']}",
                     )
                 )
         rows.append(
-            [category, total, ratio(right, total), ratio(status, total), plans, ends, judged]
+            [category, total, ratio(right, total), ratio(status, total), plans, used, ends, judged]
         )
     parts.append(
         table(
@@ -389,6 +489,7 @@ def question_report(
                 "Route",
                 "Status",
                 "Right calculation",
+                "Same reports",
                 "Right result",
                 "Judged complete",
             ],
@@ -396,8 +497,12 @@ def question_report(
         )
     )
 
-    counts = abstention((c["status"], a["status"]) for c, a in answered)
-    tp, fn, fp, tn, asked = counts.values()
+    states = [
+        (c["status"], (done[c["id"]]["answer"] or {"status": FAILED})["status"]) for c in cases
+    ]
+    tp, fn, fp, tn, asked, broken = abstention(states).values()
+    answerable = fp + tn + asked + broken
+    unclear = [actual for expected, actual in states if expected == "needs_clarification"]
     score = f1(tp, tp + fp, tp + fn)
     parts.append(
         table(
@@ -406,53 +511,56 @@ def question_report(
                 ["Abstention recall", ratio(tp, tp + fn)],
                 ["Abstention precision", ratio(tp, tp + fp)],
                 ["Abstention F1", "N/A" if score is None else f"{score:.3f}"],
-                ["Declined an answerable question", ratio(fp, fp + tn + asked)],
-                ["Asked back without need", ratio(asked, fp + tn + asked)],
+                ["Declined an answerable question", ratio(fp, answerable)],
+                ["Asked back without need", ratio(asked, answerable)],
                 [
                     "Asked back when needed",
-                    ratio(
-                        sum(
-                            a["status"] == "needs_clarification"
-                            for c, a in answered
-                            if c["status"] == "needs_clarification"
-                        ),
-                        sum(c["status"] == "needs_clarification" for c, _ in answered),
-                    ),
+                    ratio(unclear.count("needs_clarification"), len(unclear)),
                 ],
             ],
         )
     )
-    matrix = Counter((c["status"], a["status"]) for c, a in answered)
+    matrix = Counter(states)
     parts.append(
         table(
-            ["Expected / actual", *STATUSES],
-            ([one, *(matrix[one, two] for two in STATUSES)] for one in STATUSES),
+            ["Expected / actual", *STATUSES, FAILED],
+            ([one, *(matrix[one, two] for two in (*STATUSES, FAILED))] for one in STATUSES),
         )
     )
 
-    searches = [(c, done[c["id"]]) for c in cases if c["category"] == "text"]
-    ways: dict[str, Callable[[Case], list[str]]] = {
-        "The app": lambda item: item["answer"]["matching_report_ids"] if item["answer"] else [],
-        "Words only": lambda item: item["rankings"]["words"],
-        "Meaning only": lambda item: item["rankings"]["meaning"],
-        "Words and meaning": lambda item: item["rankings"]["both"],
+    # The app appends reports that it quotes without a search hit, so its row includes reading.
+    text_cases = [case for case in cases if case["category"] == "text"]
+    ways = {"The app, search and reading": {}} | {
+        name: {key: found[kind] for key, found in searches.items() if kind in found}
+        for name, kind in (
+            ("Words only", "words"),
+            ("Meaning only", "meaning"),
+            ("Words and meaning", "both"),
+        )
     }
+    for case in text_cases:
+        answer = done[case["id"]]["answer"]
+        ways["The app, search and reading"][case["id"]] = (
+            answer["matching_report_ids"] if answer and answer["route"] == "retrieval" else []
+        )
     rows = []
-    for name, get in ways.items():
+    for name, ranked in ways.items():
         scores = [
-            retrieval_scores(get(item), set(case["relevant"]), set(case["disputed"]))
-            for case, item in searches
+            retrieval_scores(ranked[case["id"]], set(case["relevant"]), set(case["disputed"]))
+            for case in text_cases
+            if case["id"] in ranked
         ]
         mean = {k: sum(s[k] for s in scores) / len(scores) for k in scores[0]} if scores else {}
-        rows.append([name, *(f"{mean[k]:.3f}" if mean else "N/A" for k in
-                     ("recall", "possible", "precision", "rank"))])  # fmt: skip
+        names = ("recall", "possible", "precision", "rank")
+        rows.append([name, *(f"{mean[k]:.3f}" if mean else "N/A" for k in names)])
     parts.append(
         table(["Search", "Recall@10", "Highest possible", "Precision@10", "MRR"], rows)
-        + f"\n\nText questions: {len(searches)}"
+        + f"\n\nText questions: {len(text_cases)}"
     )
 
     valid, quotes = map(sum, zip(*(citations(a, texts) for _, a in answered), strict=True))
     passages = sum(v["judged"] for v in verdicts.values())
+    quoted = sum(v["passages"] for v in verdicts.values())
     helpful = sum(v["helpful"] for v in verdicts.values())
     times = [done[c["id"]]["seconds"] for c, _ in answered]
     parts.append(
@@ -461,6 +569,7 @@ def question_report(
             [
                 ["Quotes found word for word in the named report", ratio(valid, quotes)],
                 ["Passages that help to answer (judge)", ratio(helpful, passages)],
+                ["Passages with a verdict", ratio(passages, quoted)],
                 ["Median time", f"{percentile(times, 0.5):.1f} s"],
                 ["95th percentile time", f"{percentile(times, 0.95):.1f} s"],
             ],
@@ -481,18 +590,6 @@ def _intent(case: Case) -> Intent:
     return Intent.model_validate(case["intent"])
 
 
-def _operation(case: Case) -> str:
-    """A list of one is the report with the extreme value, as in the reference."""
-    intent = _intent(case)
-    if intent.operation == "list" and intent.rank and intent.top == 1 and not intent.group_by:
-        return "maximum" if intent.rank == "highest" else "minimum"
-    return intent.operation
-
-
-def _wanted(result: Case, case: Case) -> Case:
-    return result | {"ranked": bool(case["intent"]["rank"])}
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--run", default="first", help="a name; a known one is continued")
@@ -504,10 +601,20 @@ def main(argv: list[str] | None = None) -> int:
         directory.mkdir(parents=True, exist_ok=True)
         reports = load_reports(store.SOURCE)
         records = read_export(store.EXPORT.read_bytes(), reports)
-        provider = from_env()
+        provider, judge = from_env(), Model.named("EVALUATOR_MODEL")
+        different(provider, judge, Model.named("BENCHMARK_MODEL"))
+        setup = {
+            "app": provider.identity,
+            "embedding": provider.embedding,
+            "judge": judge.identity,
+            "code": app_code(),
+            "export": store.file_hash(store.EXPORT),
+            "benchmark": frozen["files"],
+        }
+        same_setup(directory / "setup.json", setup)
         cases = read_lines(benchmark.QUESTIONS)
         done = run_app(cases, directory / "answers.jsonl", provider)
-        judge = Model.named("EVALUATOR_MODEL")
+        searches = run_rankings(cases, directory / "rankings.json", provider)
         judged = [
             (case, done[case["id"]]["answer"])
             for case in cases
@@ -520,11 +627,15 @@ def main(argv: list[str] | None = None) -> int:
         }
         texts = {report.id: report.text for report in reports}
         support = judge_records(judge, records, texts)
+        denied = denials()
     except (OSError, ValueError, ProviderError, store.ArtifactError) as error:
         print(f"error: {error}", file=sys.stderr)  # kept answers and replies are used again
         return 1
     gold = benchmark.load_rows(reports)
-    app = {r.id: reference.metadata(r) | reference.exported(records[r.id]) for r in reports}
+    app = {
+        r.id: reference.metadata(r) | reference.exported(records[r.id], r.id in denied)
+        for r in reports
+    }
     text = "\n\n".join(
         [
             f"App: {provider.identity}\n\nB: {frozen['benchmark_model']}\n\n"
@@ -535,8 +646,9 @@ def main(argv: list[str] | None = None) -> int:
             f"Values that their quote supports (judge): "
             f"{ratio(support['supported'], support['values'])}\n\n"
             f"Summaries without unsupported statements (judge): "
-            f"{ratio(support['grounded'], support['summaries'])}",
-            f"## Questions\n\n{question_report(cases, done, verdicts, app, texts)}",
+            f"{ratio(support['grounded'], support['summaries'])}\n\n"
+            f"Records with a verdict: {ratio(support['summaries'], len(records))}",
+            f"## Questions\n\n{question_report(cases, done, verdicts, app, texts, searches)}",
         ]
     )
     (directory / "judged.json").write_text(
