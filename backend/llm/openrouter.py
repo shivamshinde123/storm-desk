@@ -158,7 +158,14 @@ class OpenRouterProvider:
         vectors = []
         for start in range(0, len(texts), EMBEDDING_BATCH):
             batch = [*texts[start : start + EMBEDDING_BATCH]]
-            body = {"model": self.embedding_model, "input": batch}
+            # The free and the paid endpoint of one model can differ in what they assume without
+            # an input type, and then their vectors cannot be compared. Reports are embedded like
+            # questions, which ranked the text questions of the evaluation equally well.
+            body = {
+                "model": self.embedding_model,
+                "input": batch,
+                "input_type": "search_query",
+            }
             paid = {"model": self.embedding_model.removesuffix(":free")}
             items = self._post("/embeddings", body, paid, MAX_EMBEDDING_PRICE).get("data")
             try:

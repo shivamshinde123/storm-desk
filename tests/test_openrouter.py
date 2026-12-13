@@ -95,7 +95,7 @@ def test_embeds_in_batches_and_restores_the_order(server, monkeypatch):
     second, first = {"index": 1, "embedding": [0, 2]}, {"index": 0, "embedding": [1, 0]}
     server.replies = [(200, {}, {"data": [second, first]}), (200, {}, {"data": [first]})]
     assert provider.embed(["a", "b", "c"]) == [[1, 0], [0, 1], [1, 0]]
-    assert server.body["input"] == ["c"]
+    assert (server.body["input"], server.body["input_type"]) == (["c"], "search_query")
     assert server.body["provider"]["max_price"] == {"prompt": 0, "request": 0}
     for items in ([first], [first, second, first]):
         server.replies = [(200, {}, {"data": items})]
@@ -330,6 +330,7 @@ def test_a_paid_search_caps_the_fees(server):
     server.replies = [(429, {"Retry-After": "3600"}, USED_UP), (200, {}, reply)]
     provider.embed(["a"])
     assert (server.body["model"], provider.spent) == ("maker/embed", 0.0001)
+    assert server.body["input_type"] == "search_query"  # like the free one, or nothing matches
     assert server.body["provider"]["max_price"] == {"prompt": 0.2, "request": 0}
 
 
