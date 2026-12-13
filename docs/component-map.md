@@ -49,7 +49,9 @@ flowchart TD
 | --- | --- |
 | CSV loader and extraction runner (`backend/ingestion/load.py`, `extract.py`) | Parse source columns, preserve narrative text, and request raw candidates and evidence from model A. |
 | Normalizer and validators (`backend/ingestion/normalize.py`) | Apply PDF-only conversion, evidence/enum validation, and report-level selection. Flag ambiguous or failed fields. |
-| Export and artifact preparation | Produce strict `records.jsonl`, validate coverage, load DuckDB and create compatible local search artifacts. |
+| Export and artifact preparation (`backend/ingestion/prepare.py`) | Produce strict `records.jsonl`, validate coverage, and publish the DuckDB table and search index as one set. |
+| Prepared store (`backend/store.py`) | Define and build the table, and open a set only if its hashes, code version and report IDs match. Also used at runtime. |
+| Lexical index (`backend/retrieval/lexical.py`) | Build, store and search BM25 over original narratives, restricted to eligible IDs. Also used at runtime. |
 | Benchmark generation, audit and scoring | Use models B/C to create and audit reference cases. Freeze labels, quarantine unresolved cases, and score model A with deterministic checks and independent semantic judgments. |
 
 The browser depends on API contracts. HTTP handlers call workflows and report data access, and workflows call analytics, retrieval, evidence validation and inference. The evaluation harness consumes interfaces or outputs. It has no call path in normal question answering.

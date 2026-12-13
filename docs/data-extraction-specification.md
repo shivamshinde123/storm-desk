@@ -1,6 +1,6 @@
 # Storm Desk data extraction specification
 
-Status: loading, extraction, normalization and checkpoints are implemented. The full-corpus run, export file and artifacts are planned (issue #4). Source: [Project specification, §§2 and 4–6](PROJECT_SPEC.md#4-data-contracts-and-storage). `data/storm_reports.csv` supplies event facts. The specification describes the assignment PDF rules for evidence, schema and conversions. Input and output validation applies across all 300 reports.
+Status: loading, extraction, normalization, checkpoints, the validated export and artifact preparation are implemented. The full-corpus run has not been completed. Source: [Project specification, §§2 and 4–6](PROJECT_SPEC.md#4-data-contracts-and-storage). `data/storm_reports.csv` supplies event facts. The specification describes the assignment PDF rules for evidence, schema and conversions. Input and output validation applies across all 300 reports.
 
 ```mermaid
 flowchart LR
@@ -92,11 +92,40 @@ All eight reports yielded structurally valid records. A replay of the saved repl
 
 Report processing took 19 minutes 15 seconds in total. At the mean pilot rate, a sequential 300-report run would take about 12 hours. This is an extrapolation from eight selected reports. Measure a faster configuration and check evidence quality before committing to a full-corpus run.
 
+### Issue #4 throughput and artifact verification
+
+The comparison used the supplied narratives and ran locally with cloud inference disabled. The field counts describe these samples only.
+
+| Configuration | Reports completed | Elapsed seconds | Targeted field checks |
+| --- | ---: | ---: | --- |
+| Qwen2.5 1.5B, sequential CPU | 6 of 6 | 178.1 | 6 of 10 matched |
+| Qwen3 1.7B, sequential Intel GPU | 6 of 6 | 191.8 | 8 of 10 matched |
+| Qwen2.5 7B, sequential Intel GPU | 4 of 4 | 297.9 | 7 of 7 matched |
+| Qwen2.5 7B, four concurrent Intel GPU requests | 3 of 4 | 211.4 | One request timed out |
+
+The faster compact models left supported target fields unresolved. The four-request 7B trial projects roughly 5½ hours for the 285 remaining reports at its completed-report rate. No complete assessment export was produced. The 15 compatible 7B checkpoints were revalidated and reused in a separately named local sample. The sample produced an export, DuckDB table, and BM25 index, and passed an offline rebuild. Its outcomes were three validated, two review required, and ten partial. The default 300-report check rejected the 15-report sample as intended.
+
 ## Export contract
 
 Implemented in `backend/schemas/storm.py`. `StormRecord` checks structure, types, enums, bounds, value/quote pairing, and summary length. It uses a heuristic to check sentence count. `validate_against_source` checks the report ID and that each quote is an exact substring of that narrative. The field checks and semantic review described above assess whether a quote supports its value and whether the summary is grounded.
 
 Write one serialized JSON object per line with exactly `id`, `event_type`, `deaths`, `injuries`, `property_damage_usd`, `hail_size_in`, `wind_speed_mph`, `tornado_rating`, `damaged`, and `summary`. The seven scalar extracted fields are value/quote objects. `damaged` is an array of `{"value": "<category>", "quote": "<verbatim excerpt>"}` pairs. `summary` is a grounded single sentence of at most 30 words, with abbreviation-aware validation. Use a JSON serializer for escaping. Compare input/output ID sets and line cardinality across the full dataset before accepting the export.
+
+### Implemented export and preparation
+
+`backend/ingestion/prepare.py` has three modes. All use a 300-report corpus unless `--expected-reports` says otherwise.
+
+| Command | Effect |
+| --- | --- |
+| `python -m backend.ingestion.prepare` | Extract every report, reusing compatible checkpoints. Publish the export, the audit and the artifacts only if every report has a usable record. |
+| `... --from-export` | Validate the existing CSV and `records.jsonl`, then rebuild the artifacts. No model is needed and the export is not changed. |
+| `... --check` | Open the published set and print its contents. Nothing changes. |
+
+`read_export` checks the exact bytes to be published in both write modes. It rejects invalid JSON, repeated or extra keys, `NaN`, blank lines, duplicate, unknown or missing IDs, and any quote that is not an exact substring of that report's own narrative. It cannot show that a hand-edited value agrees with its quote.
+
+A report is *failed* if no reply gave a usable record and *pending* if inference did not run. Either one blocks publication, even if a result or audit entry with that status holds a record: the command lists those IDs, exits with 1 and leaves the published files alone. The expected report count must be at least 1. *Partial* and *review required* records are valid and are exported with nulls where needed. The final summary counts every record and field status and lists the IDs that are not fully validated.
+
+`data/generated/prepared/extraction_audit.jsonl` holds one `ExtractionResult` per report: model, prompt and schema identity, statuses, candidates, notes and residual wording. With `--from-export`, an entry is used only if its record and narrative hash still match. Otherwise the status and provenance of that report are unknown. A complete extraction run replaces `records.jsonl`, including manual edits.
 
 | Enum | Allowed values |
 | --- | --- |

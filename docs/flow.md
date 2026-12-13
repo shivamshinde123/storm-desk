@@ -1,6 +1,6 @@
 # Storm Desk flow
 
-Planning status: proposed call paths. Source: [Project specification, §§5 and 7–12](PROJECT_SPEC.md#5-ingestion-and-extraction). Module names describe planned ownership. Update these paths once actual entry points and call order exist. Runtime never runs the assessment evaluation pipeline.
+Status: offline preparation is implemented. Other call paths are proposed. Source: [Project specification, §§5 and 7–12](PROJECT_SPEC.md#5-ingestion-and-extraction). Module names describe planned ownership. Update these paths once actual entry points and call order exist. Runtime never runs the assessment evaluation pipeline.
 
 ## Startup and read resources
 
@@ -19,9 +19,18 @@ Pilot command: `uv run python -m backend.ingestion.extract [REPORT_ID ...]`, wit
 
 `extract_report(report, provider, checkpoints)` builds the checkpoint identity and loads matching raw replies. For each of at most three attempts it uses the saved reply or calls `provider.chat` and saves the reply. `_read` checks the report ID, merges a correction into the earlier reply and parses `RawExtraction`. `_assess` runs `normalize_*` for each field → `StormRecord` → `validate_against_source`. If problems remain, `_correction` asks for the open fields only. The loop stops when none remain, then saves and returns an `ExtractionResult`. `ProviderError` means that inference did not run. `run_reports` yields that report without a result and continues.
 
-Issue #4 can call `run_reports` for all reports and write each `result.record`. The rest of this path is planned.
+Preparation command: `uv run python -m backend.ingestion.prepare [--from-export | --check]`.
 
-Explicit ingestion command → CSV validation → model A raw extraction → typed validation → deterministic normalization → final record/evidence checks → checkpoint and strict export → DuckDB and local search preparation. Invalid model output may trigger bounded correction. If required evidence cannot be established, preserve uncertainty and failure status. Do not accept the export until every input ID is represented exactly once. See the [extraction specification](data-extraction-specification.md).
+1. Without options, `_extract` → `load_corpus` (300 unique reports) → `run_reports` for all of them, with one status line each. If any report is failed or pending, it prints a summary with `"published": false` and the command exits with 1.
+2. `prepare(results)` takes `write_lock(directory)` and holds it through step 6. It hashes and loads the CSV, and serializes the records and the audit. `prepare()` for `--from-export` reads both files instead.
+3. `read_export` validates the bytes against the CSV. `_read_audit` rejects a failed or pending entry and keeps those that match a record and its narrative.
+4. `store.build` writes a new DuckDB file and BM25 index under an unused name.
+5. After extraction, the audit and then `records.jsonl` are replaced atomically. The manifest is always replaced last.
+6. `store.open_prepared` checks the published set, `summarize` counts its statuses, and `remove_other_builds` deletes older builds. `main` prints the summary after the lock is released.
+
+`--check` runs only `open_prepared` and `summarize`, without the lock. Runtime code reads prepared data only through `open_prepared()`, which returns a read-only `connection` and an `index` or raises `ArtifactError`. `index.search(query, eligible_ids, limit)` ranks inside the IDs that a DuckDB filter selected. No API route calls it yet.
+
+The overall path is: explicit ingestion command → CSV validation → model A raw extraction → typed validation → deterministic normalization → final record/evidence checks → checkpoint and strict export → DuckDB and local search preparation. Invalid model output may trigger bounded correction. If required evidence cannot be established, preserve uncertainty and failure status. Do not accept the export until every input ID is represented exactly once. See the [extraction specification](data-extraction-specification.md).
 
 ## Question request
 

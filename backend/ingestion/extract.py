@@ -228,14 +228,17 @@ def _save(
         "replies": replies,
         "result": result and result.model_dump(mode="json"),  # null until extraction finishes
     }
+    write_atomic(path, json.dumps(content, ensure_ascii=False, indent=1).encode())
+
+
+def write_atomic(path: Path, data: bytes) -> None:
+    """Replace a file so that a reader or an interruption sees the old or the new one whole."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
-        with NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=path.parent, suffix=".tmp", delete=False
-        ) as file:
+        with NamedTemporaryFile(dir=path.parent, suffix=".tmp", delete=False) as file:
             temporary = Path(file.name)
-            json.dump(content, file, ensure_ascii=False, indent=1)
+            file.write(data)
         _replace_checkpoint(temporary, path)
     finally:
         if temporary is not None:
@@ -366,6 +369,18 @@ def run_reports(
         yield Run(report.id, time.perf_counter() - start, result, error)
 
 
+def describe(run: Run) -> dict[str, Any]:
+    """Return the progress line for one report."""
+    line: dict[str, Any] = {"id": run.report_id, "seconds": round(run.seconds, 1)}
+    if run.result is None:
+        return line | {"status": "pending", "error": run.error}
+    return line | {
+        "status": run.result.status,
+        "attempts": run.result.attempts,
+        "fields": {n: f.status for n, f in run.result.fields.items()},
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Extract selected reports with a local model.")
     parser.add_argument("ids", nargs="*", default=PILOT_IDS, metavar="REPORT_ID")
@@ -383,15 +398,7 @@ def main(argv: list[str] | None = None) -> int:
 
     incomplete = False
     for run in run_reports((reports[i] for i in args.ids), provider, args.checkpoints):
-        line: dict[str, Any] = {"id": run.report_id, "seconds": round(run.seconds, 1)}
-        if run.result is None:
-            line |= {"status": "pending", "error": run.error}
-        else:
-            line |= {
-                "status": run.result.status,
-                "attempts": run.result.attempts,
-                "fields": {n: f.status for n, f in run.result.fields.items()},
-            }
+        line = describe(run)
         incomplete |= line["status"] in ("pending", "failed")
         print(json.dumps(line), flush=True)
     return int(incomplete)
