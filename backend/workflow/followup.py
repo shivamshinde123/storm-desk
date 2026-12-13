@@ -86,8 +86,6 @@ _SAME_AS = re.compile(r"\bsame [\w ]+ as\b", re.I)
 _SHIFTS = re.compile(
     r"\b(?:next|following|previous|prior|preceding|before|after|later|earlier|last)\b", re.I
 )
-
-
 # The event types of the last answer, as `render.scope` writes them.
 _EVENT_FILTER = re.compile(r"^Filters: (?:.* and )?event type is (?!not )(.+?)(?: and |\.$)", re.M)
 _EVENT_STEMS = {
@@ -96,17 +94,32 @@ _EVENT_STEMS = {
     for word in re.findall(r"[a-z]{4,}", name.lower())
     if word not in ("coastal", "excessive", "extreme", "flow", "heavy", "high", "storm", "strong")
 }
-# "And hail?" asks about another event, but "winds over 60 mph" is a measurement.
+# "And hail?" asks about another event, but "winds over 60 mph" is a measurement and "broken
+# windows" is damage.
 _NEW_EVENT = re.compile(
-    rf"\b(?:{'|'.join(sorted(_EVENT_STEMS))})\w*\b"
+    r"\b(?:tornado(?:e?s)?|hail(?:storms?)?|(?:flash )?flood(?:s|ing)?|lightning|(?:wild)?fires?"
+    r"|blizzards?|avalanches?|droughts?|(?:dust|ice|winter|thunder|snow) ?storms?|heat(?:waves?)?"
+    r"|cold|rain(?:fall)?|snow(?:fall)?|rip currents?|debris flows?"
+    r"|(?:high|strong|damaging|thunderstorm) winds?|winds? (?:events?|reports?))\b"
     rf"(?! (?:sizes?|speeds?|diameters?|of|at|larger|bigger|stronger|faster|{_COMPARED})\b)",
     re.I,
 )
-_WIDENS = re.compile(r"\b(?:all|overall|total|altogether|every\w*|anywhere|general|whole)\b", re.I)
+_WIDENS = re.compile(
+    r"\b(?:overall|anywhere|everywhere|nationwide|in general|all (?:the )?(?:reports|states|events)"
+    r"|all year|any (?:state|time|month)|(?:whole|entire) (?:year|country|dataset))\b",
+    re.I,
+)
+_OTHER_STATES = re.compile(r"\b(?<!that )(?<!this )(?<!same )(?<!those )states?\b", re.I)
+_COUNTY = re.compile(rf"(?:{_STATE.pattern})(?=,? (?:County|Parish|City|River)\b)", re.I)
+_EXCLUDES = re.compile(r"\b(?:not|except|excluding|outside|other than|without)\b", re.I)
+ASKS_BACK = "Should the answer cover only {}, or also others?"
 
 # "How many reports are there in total?" needs nothing from the conversation.
+_ALL_REPORTS = re.compile(r"\breports?\b.*\b(?:in total|altogether|overall|in all)\b", re.I)
 _REFERS = re.compile(
-    r"\b(?:it|its|that|this|those|these|them|they|their|ones?|same|others?|and|but)\b", re.I
+    r"\b(?:it|its|that|this|those|these|them|they|their|ones?|same|others?|and|but"
+    r"|(?<!are )(?<!is )(?<!were )(?<!was )there)\b",
+    re.I,
 )
 
 
@@ -335,31 +348,49 @@ def _check(
             )
 
 
-def _dropped(message: str, question: str, last: Turn) -> str | None:
+def _dropped(message: str, question: str, history: Sequence[Turn]) -> str | None:
     """Return the limits of the last question that a rewritten message silently left out.
 
     Dropping one can be right or wrong, and only the user knows.
     """
     if re.findall(r"\w+", message.casefold()) == re.findall(r"\w+", question.casefold()):
         return None  # already complete
-    if _WIDENS.search(message) or _ids(question):
+    if _ids(question):
+        return None
+    # A reply settles only what the app asked about. The rest still comes from the question before.
+    asked = ""
+    start = ASKS_BACK.partition("{")[0]
+    while len(history) > 1 and history[-1].answer.startswith((start, NOT_UNDERSTOOD)):
+        asked += history[-1].answer
+        message = f"{history[-1].question} {message}"
+        history = history[:-1]
+    last = history[-1]
+    if _WIDENS.search(message):
         return None
 
     def names(stems: set[str], text: str) -> bool:
-        return any(re.search(rf"\b{stem}", text, re.I) for stem in stems)
+        return any(re.search(rf"\b(?!windows?\b){stem}", text, re.I) for stem in stems)
 
     event = state = period = ""
-    if found := _EVENT_FILTER.search(last.answer):
+    if (found := _EVENT_FILTER.search(last.answer)) and not _NEW_EVENT.search(message):
         stems = {w[:5] for w in re.findall(r"[a-z]+", found[1].lower())} & _EVENT_STEMS
         if names(stems, last.question) and not names(stems, question):
-            event = "" if _NEW_EVENT.search(message) else f"{found[1].lower()} "
-    if not (_states(question)[1] or re.search(r"\b(?:states?|count(?:y|ies))\b", question, re.I)):
-        places = sorted(_states(last.question)[0])
-        state = f" from {' or '.join(places).title()}" if places else ""
-    if not _dates(question)[0] and not re.search(
-        r"\b(?:when|dates?|days?|months?|latest|earliest)\b", question, re.I
+            event = f"{found[1].lower()} "
+    places = _states(_COUNTY.sub(" ", last.question))[0]
+    if not (
+        _OTHER_STATES.search(message)
+        or _states(_COUNTY.sub(" ", message))[0]
+        or places & _states(_COUNTY.sub(" ", question))[1]
     ):
+        names_of = " or ".join(sorted(places)).title()
+        state = f" from {names_of}" if places else ""
+        if places and _EXCLUDES.search(last.question):
+            state = " from the same places"
+    if not _dates(message)[0] and not any(date.month for date in _dates(question)[0]):
         period = " from the same period" if any(d.month for d in _dates(last.question)[0]) else ""
+    event, state, period = (
+        "" if part.strip() in asked else part for part in (event, state, period)
+    )
     if not (event or state or period):
         return None
     return f"{event}reports{state}{period}"
@@ -419,10 +450,8 @@ def standalone(
         except ValueError as error:
             problem = describe_problem(error)
         else:
-            if limits := _dropped(message, question, history[-1]):
-                raise NeedsClarification(
-                    f"Should the answer cover only {limits}, or also others?"
-                )
+            if limits := _dropped(message, question, history):
+                raise NeedsClarification(ASKS_BACK.format(limits))
             return question
         messages += [
             {"role": "assistant", "content": reply},
@@ -432,7 +461,7 @@ def standalone(
                 "Return the complete corrected JSON object.",
             },
         ]
-    if _WIDENS.search(message) and not _REFERS.search(message) and len(message.split()) > 4:
+    if _ALL_REPORTS.search(message) and not _REFERS.search(message):
         return message
     log.warning("no complete question for a follow-up: %s", problem)
     raise NeedsClarification(NOT_UNDERSTOOD)

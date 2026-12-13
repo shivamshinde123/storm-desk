@@ -177,8 +177,24 @@ FLOOD = Turn(
         (TORNADO, "And hail?", "How many hail reports are from Ohio in March?", None),
         (TORNADO, "which state has the most?", "Which state has the most tornado reports in March?",
          None),
+        (TORNADO, "and the second highest state?",
+         "Which state has the second most tornado reports in March?", None),
+        (TORNADO, "any injuries in that state?", "Did tornado reports in March have injuries?",
+         "reports from Ohio"),
         (TORNADO, "which of them is the latest?", "Which is the latest tornado report in Ohio?",
+         "reports from the same period"),
+        (TORNADO, "Did all of those have injuries?", "Did all Ohio reports in March have injuries?",
+         "tornado reports"),
+        (TORNADO, "How many were in Washington County?",
+         "How many tornado reports were in Washington County in March?", "reports from Ohio"),
+        (TORNADO, "Were windows broken?", "Did Ohio reports in March describe broken windows?",
+         "tornado reports"),
+        (TORNADO, "What about ice storms?", "How many ice storm reports are from Ohio in March?",
          None),
+        (TORNADO, "Washington County, Texas?",
+         "How many tornado reports are from Washington County, Texas in March?", None),
+        (TORNADO, "in April?", "How many tornado reports are from Ohio in April?", None),
+        (TORNADO, "and in all states?", "How many tornado reports were there in March?", None),
         (TORNADO, "and overall?", "How many reports are there?", None),
         (TORNADO, "How many reports are there", "How many reports are there?", None),
         (TORNADO, "what happened in SD-0001?", "What happened in SD-0001?", None),
@@ -207,6 +223,9 @@ def test_a_reply_to_the_question_back_is_not_asked_again(prepared):  # noqa: F81
     script = Script(reply(question))
     history = [TORNADO, ask_back]
     assert standalone("others too", history, prepared.connection, script) == question
+    script = Script(reply("How many tornado reports are from Texas?"))  # and March is lost
+    with pytest.raises(NeedsClarification, match="only reports from the same period"):
+        standalone("tornadoes only", history, prepared.connection, script)
 
 
 def test_a_question_about_everything_needs_no_rewrite(prepared):  # noqa: F811
@@ -216,7 +235,7 @@ def test_a_question_about_everything_needs_no_rewrite(prepared):  # noqa: F811
 
     question = "How many reports are there in total?"
     assert ask_with_a_confused_model(question) == question
-    for message in ("and in total?", "Did they all have injuries there?"):
+    for message in ("and in total?", "How much total damage was reported there?"):
         with pytest.raises(NeedsClarification):
             ask_with_a_confused_model(message)
 
@@ -267,10 +286,13 @@ def test_reads_dates_in_the_history(prepared, earlier, question):  # noqa: F811
         ("How many reports came from the county of Washington?", None),
         ("How many reports were in the same month as SD-0001?", "another report"),
         ("Did SD-0002 have the same wind speed as SD-0001?", None),
+        ("What happened in report 1?", None),
+        ("What about the other report?", "does not name SD-0001"),
     ],
 )
 def test_first_questions_about_counties_and_other_reports(prepared, question, problem):  # noqa: F811
     ids = [i for i in ("SD-0001", "SD-0002") if i in question]
+    ids = ids or (["SD-0001"] if question.startswith("What") else [])
     filters = [where("id", "in", ids)] if ids else []
     plan = Plan.model_validate(PLAN | {"operation": "count_reports", "filters": filters})
     query = resolve(prepared.connection, plan, question)

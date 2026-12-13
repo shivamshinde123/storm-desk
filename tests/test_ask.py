@@ -354,7 +354,7 @@ def test_list_ranks_known_values_and_a_single_missing_value_is_unanswerable(prep
     ]
     one = run(
         prepared, operation="list_reports", metric="hail_size_in",
-        filters=[where("id", "eq", "t-1")],
+        filters=[where("id", "eq", "t-1")], question="How big was the hail in t-1?",
     )
     assert (one.status, one.matching_report_ids) == ("unanswerable", ["T-1"])
 

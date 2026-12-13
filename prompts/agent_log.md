@@ -99,3 +99,5 @@ Claude Code Opus 5.5 High implemented this issue directly in the project thread.
 > What if we add functionality that asks follow-up questions? If the question is not clear enough it will ask a question to clarify it
 
 > yes do this and other fixes you said you would do now.
+
+GPT-6.2 Sol High tried 82 conversations and reported eight findings. Seven were fixed with tests: words such as "total", "latest", "windows" or a county name could hide a dropped limit, "ice storms" was not seen as another event, a reply to the app could lose a limit that nobody asked about, and a failed rewrite could be answered for all reports. A bare "OK" stays small talk. A live run also showed the model inventing a report ID, which the plan check now refuses.
