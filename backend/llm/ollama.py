@@ -24,11 +24,11 @@ class ProviderError(RuntimeError):
 
 
 class LimitReached(ProviderError):
-    """The provider refuses requests until a known time."""
+    """The provider refuses requests for a while."""
 
-    def __init__(self, message: str, until: float) -> None:
+    def __init__(self, message: str, until: float | None) -> None:
         super().__init__(message)
-        self.until = until  # seconds since 1970
+        self.until = until  # seconds since 1970, if the provider named a time
 
 
 def checked_vectors(vectors: Any, count: int) -> list[list[float]]:

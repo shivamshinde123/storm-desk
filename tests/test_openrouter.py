@@ -180,6 +180,16 @@ def test_stops_sending_until_the_daily_limit_resets(server):
     assert len(server.replies) == 1 and len(server.keys) == 2  # the listing and one attempt
 
 
+@pytest.mark.parametrize(("headers", "wait"), [({"Retry-After": "60"}, 60), ({}, None)])
+def test_a_lasting_short_limit_is_a_limit_too(server, headers, wait):
+    provider = connect(server)
+    server.replies = [(429, headers, {})] * openrouter.ATTEMPTS + [(200, {}, DONE)]
+    with pytest.raises(LimitReached) as reached:
+        provider.chat([], {})
+    assert reached.value.until == (wait and pytest.approx(time.time() + wait, abs=5))
+    assert provider.chat([], {}) == "{}"  # tried again at once
+
+
 def test_retries_a_dropped_connection_but_not_a_timeout(server, monkeypatch):
     provider = connect(server)
     failures = [BrokenPipeError("reset"), TimeoutError("slow")]
@@ -197,7 +207,13 @@ def test_retries_a_dropped_connection_but_not_a_timeout(server, monkeypatch):
     ("reply", "message", "waits"),
     [
         ((401, {}, {"error": "bad key"}), "HTTP 401.*bad key", 0),
-        ((429, {"X-RateLimit-Reset": "99999999999999"}, {"error": "daily"}), "429.*daily", 0),
+        ((429, {"Retry-After": "172800"}, {"error": "daily"}), "429.*daily", 0),
+        # No limit lasts that long, so the header is ignored.
+        (
+            (429, {"X-RateLimit-Reset": "99999999999999"}, {"error": "odd"}),
+            "429.*odd",
+            openrouter.ATTEMPTS - 1,
+        ),
         ((503, {}, {"error": "down"}), "HTTP 503.*down", openrouter.ATTEMPTS - 1),
         ((401, {}, {"error": "Bearer secret"}), r"Bearer \[key\]", 0),
         ((200, {}, {"choices": []}), "no completed message", 0),

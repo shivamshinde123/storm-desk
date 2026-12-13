@@ -1,7 +1,9 @@
 """The HTTP API, over the synthetic reports and scripted model of the question tests."""
 
 import datetime as dt
+import re
 import threading
+import time
 from contextlib import nullcontext
 
 import pytest
@@ -143,11 +145,31 @@ def test_a_processing_failure_is_not_an_abstention(api):
     assert main.inference.status == "available"
 
 
-def test_says_when_a_used_up_limit_ends(api):
-    end = dt.datetime(2026, 12, 13, 19, 0)  # local time
-    api.model(LimitReached("private", end.timestamp()))
-    message = assert_failure(post(api), 503, "inference_limit_reached")
-    assert "after 07:00 PM on December 13." in message
+@pytest.mark.parametrize(
+    ("second", "when"),
+    [
+        (0, r"after 07:00 PM \(.+\) on December 13\."),
+        (59, "after 07:01 PM"),  # never too early
+        (None, "in a few minutes"),
+    ],
+)
+def test_says_when_a_used_up_limit_ends(api, second, when):
+    end = second is not None and dt.datetime(2026, 12, 13, 19, 0, second).timestamp()  # local
+    api.model(LimitReached("private", end or None))
+    assert re.search(when, assert_failure(post(api), 503, "inference_limit_reached"))
+
+
+def test_a_limit_during_setup_is_remembered(api, monkeypatch):
+    calls = []
+
+    def limited():
+        calls.append(1)
+        raise LimitReached("private", time.time() + 3600)
+
+    monkeypatch.setattr(main, "from_env", limited)
+    for _ in range(2):
+        assert_failure(post(api), 503, "inference_limit_reached")
+    assert len(calls) == 1
 
 
 def test_status_follows_the_last_model_call_not_the_answer(api):

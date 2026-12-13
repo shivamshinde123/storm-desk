@@ -32,7 +32,7 @@ Only OpenRouter models with an ID ending in `:free` are accepted. Each request s
 token price of zero and turns off web search, which costs extra if an account enables it by
 default. Do not use an account that enforces the web plugin with "Prevent overrides", since that
 setting wins over the request. The model must support structured outputs.
-If the daily limit is used up, the page says when questions work again. Until then, reports can
+If the daily limit is used up, the page says when to try again. Until then, reports can
 still be read, or switch to Ollama. Free
 models need the free-model training option in your [privacy settings](https://openrouter.ai/settings/privacy).
 Models that Ollama runs in the cloud are refused.
