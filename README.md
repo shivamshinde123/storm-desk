@@ -45,6 +45,8 @@ uv sync --locked
 uv run --env-file .env uvicorn backend.main:app
 ```
 
+Without a `.env` file, leave out `--env-file .env`. Reports can be read without a model.
+
 It serves <http://127.0.0.1:8000>, with API docs at `/docs`. It needs the
 [prepared data](#export-all-reports-and-prepare-the-app-data), and a model only for questions:
 

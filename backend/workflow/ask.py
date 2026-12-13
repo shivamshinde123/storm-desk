@@ -205,9 +205,11 @@ def _read(
             found = [describe_problem(error)]
         else:
             valid, found = _checked(claims, narratives)
+            # An empty list means "not described" only at first. After a failed check it may
+            # just be the model giving up on its quotes, which is not evidence of absence.
+            if valid or not (found or dropped):
+                return Reading(read, valid, len(found), None)
             dropped = len(found)
-            if valid or not found:
-                return Reading(read, valid, dropped, None)
         messages += [
             {"role": "assistant", "content": reply},
             {

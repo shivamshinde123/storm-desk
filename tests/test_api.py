@@ -110,8 +110,9 @@ def test_refuses_an_invalid_question_before_using_the_model(api, body):
     assert main.inference.status == "unknown"
 
 
-def test_refuses_invalid_json(api):
-    response = api.post("/ask", content="{", headers={"Content-Type": "application/json"})
+@pytest.mark.parametrize("content", [b"{", b'{"question": "\xff"}'])
+def test_refuses_invalid_json(api, content):
+    response = api.post("/ask", content=content, headers={"Content-Type": "application/json"})
     assert_failure(response, 422, "invalid_request")
 
 
@@ -125,9 +126,45 @@ def test_a_processing_failure_is_not_an_abstention(api):
     assert main.inference.status == "available"
 
 
-def test_unverified_evidence_is_not_shown(api):
+def test_status_follows_the_last_model_call_not_the_answer(api):
+    plan = PLAN | {
+        "route": "hybrid", "operation": "maximum", "metric": "wind_speed_mph",
+        "retrieval_query": "damage",
+    }
+    api.model(plan, ProviderError("private"), "no plan", "no plan")
+    assert post(api, "What was the highest wind, and what was damaged?").status_code == 200
+    assert main.inference.status == "unavailable"
+    assert_failure(post(api), 500, "question_not_understood")  # the model did respond
+    assert main.inference.status == "available"
+
+
+def test_one_background_check_at_a_time(api, monkeypatch):
+    release, tries = threading.Event(), []
+
+    def slow():
+        tries.append(1)
+        release.wait(5)
+        raise ProviderError("private")
+
+    monkeypatch.setattr(main, "from_env", slow)
+    for _ in range(4):
+        assert api.get("/health").json()["inference_status"] == "unknown"
+    release.set()
+    settle()
+    assert len(tries) == 1
+
+
+def test_a_wrong_method_names_the_allowed_one(api):
+    response = api.post("/dataset")
+    assert_failure(response, 405, "method_not_allowed")
+    assert response.headers["allow"] == "GET"
+
+
+@pytest.mark.parametrize("second", [("T-1", "Nothing like this."), None])
+def test_unverified_evidence_is_not_shown(api, second):
     wrong = claims(("T-1", "Nothing like this."))
-    api.model(PLAN | {"route": "retrieval", "retrieval_query": "homes"}, wrong, wrong)
+    repaired = claims(second) if second else claims()  # an emptied list is no answer either
+    api.model(PLAN | {"route": "retrieval", "retrieval_query": "homes"}, wrong, repaired)
     assert_failure(post(api, "What happened to homes?"), 500, "evidence_not_verified")
 
 

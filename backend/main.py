@@ -3,10 +3,10 @@
 import json
 import logging
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterator, Mapping
 from contextlib import asynccontextmanager
 from threading import Lock, Thread
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -15,7 +15,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from backend import store
 from backend.ingestion.extract import Provider
-from backend.llm.ollama import ProviderError
+from backend.llm.ollama import Message, ProviderError
 from backend.llm.provider import from_env
 from backend.schemas.answer import Answer
 from backend.schemas.api import (
@@ -33,6 +33,29 @@ from backend.workflow.planner import PlanError
 log = logging.getLogger(__name__)
 
 
+class Watched:
+    """A provider that records whether its last model call worked.
+
+    The result of a question does not show that: a hybrid answer survives a failed call, and an
+    invalid plan comes from a model that did respond.
+    """
+
+    def __init__(self, provider: Provider, inference: "Inference") -> None:
+        self._provider, self._inference = provider, inference
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._provider, name)
+
+    def chat(self, messages: list[Message], schema: dict[str, Any]) -> str:
+        try:
+            reply = self._provider.chat(messages, schema)
+        except ProviderError:
+            self._inference.status = "unavailable"
+            raise
+        self._inference.status = "available"
+        return reply
+
+
 class Inference:
     """The model provider, created when first needed, and the outcome of its last use."""
 
@@ -40,13 +63,14 @@ class Inference:
         self.status: InferenceStatus = "unknown"
         self._provider: Provider | None = None
         self._lock = Lock()
+        self._check: Thread | None = None
 
     def provider(self) -> Provider:
         """Return the provider, or raise ProviderError. A failure is tried again next time."""
         with self._lock:
             if self._provider is None:
                 try:
-                    self._provider = from_env()
+                    self._provider = Watched(from_env(), self)
                 except ProviderError:
                     self.status = "unavailable"
                     raise
@@ -55,8 +79,9 @@ class Inference:
 
     def check(self) -> None:
         """Look for a missing provider in the background, since that can take minutes."""
-        if self._provider is None and not self._lock.locked():
-            Thread(target=self._try, daemon=True).start()
+        if self._provider is None and not (self._check and self._check.is_alive()):
+            self._check = Thread(target=self._try, daemon=True)
+            self._check.start()
 
     def _try(self) -> None:
         try:
@@ -158,14 +183,7 @@ def report(report_id: str, data: Data) -> ReportDetail:
 
 @app.post("/ask")
 def answer(body: Question, data: Data, request: Request) -> Answer:
-    provider = inference.provider()
-    try:
-        result = ask(body.question, data, provider, trace_id(request))
-    except ProviderError:
-        inference.status = "unavailable"
-        raise
-    inference.status = "available"
-    return result
+    return ask(body.question, data, inference.provider(), trace_id(request))
 
 
 # --- Errors ------------------------------------------------------------------------------
@@ -180,9 +198,15 @@ def trace_id(request: Request) -> str:
     return request.state.trace_id
 
 
-def failure(request: Request, status: int, code: str, message: str) -> JSONResponse:
+def failure(
+    request: Request,
+    status: int,
+    code: str,
+    message: str,
+    headers: Mapping[str, str] | None = None,
+) -> JSONResponse:
     body = Failure(error=Problem(code=code, message=message), trace_id=trace_id(request))
-    return JSONResponse(body.model_dump(), status)
+    return JSONResponse(body.model_dump(), status, headers)
 
 
 FAILURES = {
@@ -222,8 +246,10 @@ for kind in FAILURES:
 
 @app.exception_handler(StarletteHTTPException)
 def http_failure(request: Request, error: StarletteHTTPException) -> JSONResponse:
+    if error.status_code == 400:  # FastAPI could not decode the body
+        return failure(request, 422, "invalid_request", str(error.detail))
     code = {404: "not_found", 405: "method_not_allowed"}.get(error.status_code, "http_error")
-    return failure(request, error.status_code, code, str(error.detail))
+    return failure(request, error.status_code, code, str(error.detail), error.headers)
 
 
 @app.exception_handler(RequestValidationError)
