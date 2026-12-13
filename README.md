@@ -4,7 +4,7 @@ Source-grounded storm report search and deterministic analytics.
 
 **Status: extraction, prepared local data and question answering from the command line.**
 Reports can be extracted with a hosted or local model, exported, and loaded into DuckDB and a search
-index. Questions are answered over that data. The full 300-report run has not been completed.
+index. Questions are answered over that data. All 300 reports have been extracted once with the hosted model.
 The backend still returns a placeholder response and the frontend is a static page. The
 question API, the dashboard and one-command startup are not implemented yet. See
 [PLAN.md](PLAN.md) and [docs/](docs/) for the planned design.
@@ -82,9 +82,9 @@ for observed coverage and timing.
 uv run --env-file .env python -m backend.ingestion.prepare
 ```
 
-This extracts all 300 reports: about 25 minutes at the measured OpenRouter rate, or many
-hours with Ollama on a CPU. A report needs one to three requests, so the free limit of 50 a
-day without credit is not enough for one day. It reuses finished
+This extracts all 300 reports: about 20 minutes with OpenRouter, or many
+hours with Ollama on a CPU. The full run needed 406 requests, so it
+takes several days within the free limit of 50 a day without credit. It reuses finished
 checkpoints, so stop it at any time and run it again. It publishes `data/records.jsonl` and
 `data/generated/prepared/` only when every report has a valid record. Otherwise it lists the
 failed and pending IDs and exits with 1. The last line also counts partial records and

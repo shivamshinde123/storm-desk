@@ -1,6 +1,6 @@
 # Storm Desk data extraction specification
 
-Status: loading, extraction, normalization, checkpoints, the validated export and artifact preparation are implemented. The full-corpus run has not been completed. Source: [Project specification, §§2 and 4–6](PROJECT_SPEC.md#4-data-contracts-and-storage). `data/storm_reports.csv` supplies event facts. The specification describes the assignment PDF rules for evidence, schema and conversions. Input and output validation applies across all 300 reports.
+Status: loading, extraction, normalization, checkpoints, the validated export and artifact preparation are implemented. The full 300-report run is [recorded below](#full-run-on-2026-12-13). Source: [Project specification, §§2 and 4–6](PROJECT_SPEC.md#4-data-contracts-and-storage). `data/storm_reports.csv` supplies event facts. The specification describes the assignment PDF rules for evidence, schema and conversions. Input and output validation applies across all 300 reports.
 
 ```mermaid
 flowchart LR
@@ -108,6 +108,22 @@ The faster compact models left supported target fields unresolved. The four-requ
 ### Issue #16 hosted model on the same sample
 
 `nvidia/nemotron-3.5-super-vl:free` on OpenRouter extracted the same 15 reports in 65 seconds, one at a time, with five validated, five review required and five partial. Every wind, hail, casualty and dollar value matched the local 7B result. It filled six event types that the 7B model left empty, and found the damaged house in `SD-0001` and the RVs in `SD-0038`. This compares two models on 15 reports and does not measure accuracy.
+
+### Full run on 2026-12-13
+
+`nvidia/nemotron-3.5-super-vl:free` extracted all 300 reports in 19.4 minutes with 406 requests. None failed or stayed pending. The export passed the schema, ID and exact-quote checks: 198 records are validated, 44 need review and 58 are partial.
+
+| Field | Reports with a value | Unresolved |
+| --- | ---: | ---: |
+| Event type | 279 | 21 |
+| Deaths | 30 | 4 |
+| Injuries | 28 | 7 |
+| Property damage | 10 | 1 |
+| Hail size | 20 | 5 |
+| Wind speed | 102 | 3 |
+| Tornado rating | 36 | 5 |
+
+Most other reports do not state the value. Comparing all casualty, damage, hail and rating values and the 15 highest winds with their quotes showed no wrong value. A word search for missed values found that six wildfire reports state only a cost (`it had cost $ 5.0M`), which D-18 does not count as damage. It also found vague casualties, such as `multiple injuries`, which stay unresolved. This was not an independent evaluation, which is issue #8.
 
 ## Export contract
 

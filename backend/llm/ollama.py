@@ -138,11 +138,12 @@ class OllamaProvider:
             headers={"Content-Type": "application/json"},
         )
         try:
-            with self._opener.open(request, timeout=self._timeout) as response:
-                reply = json.load(response)
-        except urllib.error.HTTPError as error:
-            detail = error.read(500).decode(errors="replace")
-            raise ProviderError(f"Ollama returned HTTP {error.code}: {detail}") from error
+            try:
+                with self._opener.open(request, timeout=self._timeout) as response:
+                    reply = json.load(response)
+            except urllib.error.HTTPError as error:
+                detail = error.read(500).decode(errors="replace")
+                raise ProviderError(f"Ollama returned HTTP {error.code}: {detail}") from error
         # Unreachable, timed out, cut off, or not JSON.
         except (OSError, ValueError, http.client.HTTPException) as error:
             raise ProviderError(f"Ollama request failed: {error}") from error
