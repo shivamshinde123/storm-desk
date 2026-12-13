@@ -8,7 +8,7 @@ The following are proposed choices for the fixed 300-report dataset and local as
 | Inference | Configurable adapter with Ollama or a verified free API tier | Local execution fits the assessment and can limit sharing. A free hosted provider is an option if availability, data handling and the source-only boundary are verified. |
 | Workflow | LangGraph with one validated LLM planner | Explicit routes and request state support debugging and evaluation. Plain Python dispatch can run the same steps if LangGraph setup blocks progress. |
 | Structured analytics | DuckDB with a parameterized Python compiler | Embedded scans and grouped SQL cover the corpus. The runtime uses a read-only connection. SQLGlot applies only to any future raw-SQL extension outside the baseline. |
-| Lexical retrieval | BM25, with `rank-bm25` as an example | Supports transparent exact-term ranking over filtered narratives. BM25 alone is the timebox fallback for text search. |
+| Lexical retrieval | BM25 in standard Python (`backend/retrieval/lexical.py`) | Supports transparent exact-term ranking over filtered narratives without a dependency. BM25 alone is the timebox fallback for text search. |
 | Semantic retrieval and fusion | Sentence Transformers, NumPy, Python RRF | Exhaustive local vector scoring over eligible IDs is small enough to keep simple. `all-MiniLM-L6-v2` is an example to pilot for length and license. FAISS is optional and has no initial dependency. |
 | HTTP API | FastAPI and Uvicorn | Typed local HTTP contracts and a small startup footprint. |
 | Browser and styling | React, TypeScript, Vite, lightweight CSS or Tailwind CSS | Supports the single-page result and evidence workflow. Choose one simple styling approach during implementation. |

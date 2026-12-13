@@ -2,10 +2,11 @@
 
 Source-grounded storm report search and deterministic analytics.
 
-**Status: scaffold, data contracts and report-level extraction.** Selected
-reports can be extracted with a local model. The backend still returns a placeholder
-response and the frontend is a static page. The full 300-report export, question
-answering, the dashboard and one-command startup are not implemented yet. See
+**Status: extraction, validated export and prepared local data.** Reports can be
+extracted with a local model, exported, and loaded into DuckDB and a search index. The
+full 300-report run has not been completed. The backend still returns a placeholder
+response and the frontend is a static page. Question answering, the dashboard and
+one-command startup are not implemented yet. See
 [PLAN.md](PLAN.md) and [docs/](docs/) for the planned design.
 
 ## Prerequisites
@@ -59,6 +60,29 @@ read the report correctly, so compare the pilot records with their narratives.
 See the [pilot results](docs/data-extraction-specification.md#local-extraction-pilot)
 for observed coverage and timing.
 
+## Export all reports and prepare the app data
+
+```sh
+APP_MODEL=qwen2.5:7b uv run python -m backend.ingestion.prepare
+```
+
+This extracts all 300 reports, which can take many hours on a CPU. It reuses finished
+checkpoints, so stop it at any time and run it again. It publishes `data/records.jsonl` and
+`data/generated/prepared/` only when every report has a valid record. Otherwise it lists the
+failed and pending IDs and exits with 1. The last line also counts partial records and
+unresolved fields.
+
+If you already have the CSV and `data/records.jsonl`, no model is needed:
+
+```sh
+uv run python -m backend.ingestion.prepare --from-export
+uv run python -m backend.ingestion.prepare --check
+```
+
+The first command validates the export and rebuilds the data. The second only checks what is
+published. Run `--from-export` again after changing the CSV, the export, `backend/store.py` or
+`backend/retrieval/lexical.py`. Older data is refused until then.
+
 ## Check the setup
 
 ```sh
@@ -71,6 +95,6 @@ npm --prefix frontend run build
 
 Place the supplied assessment CSV at `data/storm_reports.csv`, creating `data/`
 if needed. The extraction command reads it. The tests use synthetic rows.
-Everything under `data/` is ignored by Git, including the CSV, the future
+Everything under `data/` is ignored by Git, including the CSV,
 `records.jsonl` and generated artifacts. Keep
 credentials in an untracked `.env` file.

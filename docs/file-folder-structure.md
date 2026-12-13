@@ -1,6 +1,6 @@
 # Storm Desk file and folder structure
 
-The working tree contains the Python and React scaffolds described in the README. The source CSV is supplied locally. `backend/schemas/extraction.py`, `backend/ingestion/{load,extract,normalize}.py`, `backend/llm/ollama.py` and `prompts/extraction.md` are implemented. The tree shows the target logical ownership for the remaining implementation. [Project specification, §13.2](PROJECT_SPEC.md#132-proposed-repository-layout)
+The working tree contains the Python and React scaffolds described in the README. The source CSV is supplied locally. `backend/schemas/{storm,extraction}.py`, `backend/ingestion/{load,extract,normalize,prepare}.py`, `backend/store.py`, `backend/retrieval/lexical.py`, `backend/llm/ollama.py` and `prompts/extraction.md` are implemented. The tree shows the target logical ownership for the remaining implementation. [Project specification, §13.2](PROJECT_SPEC.md#132-proposed-repository-layout)
 
 ```text
 storm-desk/
@@ -14,8 +14,9 @@ storm-desk/
 ├── backend/
 │   ├── main.py                  FastAPI and application startup
 │   ├── config.py                Runtime and model configuration
+│   ├── store.py                 Prepared table, manifest and compatibility checks
 │   ├── schemas/                 Extraction, plan and response contracts
-│   ├── ingestion/               Load, extract, normalize, validate and export
+│   ├── ingestion/               Load, extract, normalize, validate, export and prepare
 │   ├── retrieval/               Lexical, semantic and fusion implementations
 │   ├── analytics/               Metric registry, SQL compiler and execution
 │   ├── workflow/                Planner, evidence validation and answer flow

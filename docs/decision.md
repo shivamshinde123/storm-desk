@@ -48,6 +48,21 @@ These rules settle details that the assignment leaves open. They are provisional
 | D-18 | Costs other than damage, such as firefighting or debris removal | Not property damage. Repair and replacement costs count as damage. `No damage` does not mean zero dollars. |
 | D-19 | Hail fractions | `quarter inch` is 0.25. `quarter` without a unit is the coin, 1.00. |
 
+## 2026-12-12 export and prepared artifacts (issue #4)
+
+| Decision | Rationale and trade-off | Revisit when |
+| --- | --- | --- |
+| Publish only if all 300 reports have a usable record. Export partial records and disclose them. | A failed or pending report has no valid line, so the export would miss an ID. A partial record is valid and holds nulls for unresolved fields. | The assignment allows missing lines. |
+| Use one validation path for a new run and an existing export. | The exact bytes that get published are checked, and the app data can be rebuilt without a model. | The export contract changes. |
+| Write each build under a new name and switch with a manifest written last. | Several files cannot be replaced in one step. Hashes of the inputs and outputs turn an interruption into a refusal, not mixed data. Windows also cannot replace a DuckDB file that a running app holds open. | The artifacts fit in one file. |
+| Lock preparation with an exclusive SQLite transaction on an empty file. | Cleanup or publication by a second process could otherwise remove or mix builds. SQLite is in the standard library, locks the same way on Windows and POSIX, waits with a timeout, and loses the lock when its process dies. A file that only marks presence would stay behind after a crash. | The directory moves to a network drive, where file locks can be unreliable. |
+| Include a hash of the store and search code in the manifest. | An edited tokenizer or table cannot be used with old files. Any edit to those modules needs a rebuild, which takes seconds. | Rebuilding becomes slow. |
+| Implement BM25 in Python without `rank-bm25`. | The corpus has 300 short texts. The package adds NumPy, gives common terms a zero or adjusted weight, and has no filter. The index is readable JSON, with no pickle. Plural folding and EF forms are the only term rules. | Retrieval evaluation shows misses, or embeddings are added. |
+| Score with statistics from the whole corpus and filter before the limit. | A filter cannot change a score or push eligible reports out of the top results. An ID outside the index is an error. | Ranking within small cohorts proves poor. |
+| Store decimals as `DECIMAL(18, 6)` and `damaged` as a list of categories. | Sums and ties are exact. The list supports category filters without repeated rows, and its quotes stay in `field_evidence`. | D-05 sets a precision. |
+| Leave `extraction_status` null when no audit entry matches the record. | An export without its audit can be prepared, but nothing known about its extraction may be invented. | The audit becomes part of the submission. |
+| Omit `extracted_at`. | Checkpoints record no time, and adding one now would leave earlier replies without it. | Processing time is needed for evaluation. |
+
 ## Open questions for discussion
 
 | ID | Ambiguity or tension | Working interpretation and confirmation needed |
