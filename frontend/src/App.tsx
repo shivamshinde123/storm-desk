@@ -6,7 +6,7 @@ import {
 import { Exchange } from "./Exchange";
 import { ReportTable } from "./ReportTable";
 import { ReportViewer } from "./ReportViewer";
-import { show } from "./text";
+import { show, spent } from "./text";
 
 // Loaded apart, so that a map that cannot load or start does not stop the page.
 const ReportMap = lazy(() => import("./ReportMap"));
@@ -33,10 +33,12 @@ class MapBoundary extends Component<{ children: ReactNode }> {
   }
 }
 
-const Failure = ({ message, onRetry }: { message: string; onRetry: () => void }) => (
+const Failure = (props: { message: string; cost?: string; onRetry: () => void }) => (
   <div role="alert" className="error">
-    <p>{message}</p>
-    <button type="button" onClick={onRetry}>
+    <p>
+      {props.message} {props.cost}
+    </p>
+    <button type="button" onClick={props.onRetry}>
       Try again
     </button>
   </div>
@@ -66,8 +68,9 @@ export function App() {
   const [reports, setReports] = useState<ReportRow[]>();
   const [loadError, setLoadError] = useState<string>();
   const [turns, setTurns] = useState<{ asked: string; answer: Answer }[]>([]);
-  const [waiting, setWaiting] = useState<{ question: string; error?: RequestError }>();
+  const [waiting, setWaiting] = useState<{ question: string; pay: boolean; error?: RequestError }>();
   const [credits, setCredits] = useState(false); // whether the user agreed to pay
+  const [stopped, setStopped] = useState(false); // whether a question that may pay was stopped
   const [draft, setDraft] = useState("");
   const [viewed, setViewed] = useState<{ id: string; cited: Evidence[] }>();
   const request = useRef<AbortController>(null);
@@ -100,7 +103,8 @@ export function App() {
     const controller = new AbortController();
     request.current = controller;
     input.current!.focus(); // a suggestion or retry button goes away
-    setWaiting({ question });
+    setWaiting({ question, pay });
+    setStopped(false);
     setDraft("");
     const history = turns
       .slice(-TURNS_SENT)
@@ -113,14 +117,20 @@ export function App() {
       if (answer.status === "needs_clarification") input.current!.focus();
       if (!reports || !dataset) load();
     } catch (error) {
-      if (!controller.signal.aborted) setWaiting({ question, error: error as RequestError });
+      if (!controller.signal.aborted) setWaiting({ question, pay, error: error as RequestError });
     }
   }
 
-  function startOver() {
+  /** Stop the question. The API then sends no further paid request. */
+  function stop() {
     request.current?.abort();
-    setTurns([]);
+    setStopped(loading && waiting.pay);
     setWaiting(undefined);
+  }
+
+  function startOver() {
+    stop();
+    setTurns([]);
     setViewed(undefined);
     setDraft("");
     input.current!.focus();
@@ -169,7 +179,7 @@ export function App() {
   const announcement = loading
     ? "Checking the supplied reports…"
     : !waiting && latest
-      ? `${latest.status === "needs_clarification" ? "Please reply" : "Answer ready"}. ${latest.answer.slice(0, 300)}`
+      ? `${latest.status === "needs_clarification" ? "Please reply" : "Answer ready"}. ${latest.answer.slice(0, 300)} ${spent(latest.credits)}`
       : "";
 
   return (
@@ -214,7 +224,11 @@ export function App() {
                     }}
                   />
                 ) : waiting.error ? (
-                  <Failure message={waiting.error.message} onRetry={() => ask(waiting.question)} />
+                  <Failure
+                    message={waiting.error.message}
+                    cost={`${spent(waiting.error.credits)} ${credits ? "Trying again can use paid credits." : ""}`}
+                    onRetry={() => ask(waiting.question)}
+                  />
                 ) : (
                   <>
                     <p>Checking the supplied reports…</p>
@@ -291,6 +305,10 @@ export function App() {
                   className="link"
                   onClick={() => {
                     setCredits(false);
+                    if (loading && waiting.pay) {
+                      stop();
+                      setDraft(draft || waiting.question);
+                    }
                     input.current!.focus();
                   }}
                 >
@@ -298,6 +316,10 @@ export function App() {
                 </button>
               </p>
             )}
+            <p className="note" role="status">
+              {stopped &&
+                "The question was stopped. A paid request that was already running can still cost less than one cent."}
+            </p>
           </form>
         </section>
 

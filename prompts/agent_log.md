@@ -130,4 +130,6 @@ Claude Code Opus 5.5 High implemented this issue directly in the project thread.
 
 > If the free credits are completed then ask the question if projects should use the paid credits
 
-It was checked in Chrome with the real, used-up free limit: the page asked, `No` spent nothing, and each of five paid questions cost less than $0.0005.
+It was checked in Chrome with the real, used-up free limit: the page asked, `No` spent nothing, and each of eight paid questions cost less than $0.001.
+
+GPT-6.2 Sol High reported nine findings, all fixed: turning credits off did not stop a running question, a failed paid request was repeated and its cost lost, an error after the start of a free request led to payment, failed questions did not show their cost, fixed fees had no cap, an estimated cost looked like a real one, an empty account was not named in a partial answer, credits were offered where they could not help, and the spoken message left out the cost.

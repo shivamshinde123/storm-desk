@@ -6,12 +6,13 @@ import logging
 import math
 import time
 import uuid
-from collections.abc import AsyncIterator, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from contextlib import asynccontextmanager
 from copy import copy
 from threading import Lock, Thread
 from typing import Annotated, Any
 
+from anyio import from_thread
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -21,7 +22,7 @@ from backend import store
 from backend.ingestion.extract import Provider
 from backend.llm.ollama import LimitReached, Message, NoCredit, ProviderError
 from backend.llm.provider import from_env
-from backend.schemas.answer import Answer
+from backend.schemas.answer import Answer, Credits
 from backend.schemas.api import (
     Dataset,
     Failure,
@@ -51,10 +52,10 @@ class Watched:
     def __getattr__(self, name: str) -> Any:
         return getattr(self._provider, name)
 
-    def with_credits(self) -> "Watched":
+    def with_credits(self, may_pay: Callable[[], bool]) -> "Watched":
         """Return a copy for one question that may pay. A local model has nothing to pay."""
         provider = copy(self._provider)
-        provider.credits, provider.spent = True, 0.0
+        provider.may_pay, provider.spent, provider.settled = may_pay, 0.0, True
         return Watched(provider, self._inference)
 
     def chat(self, messages: list[Message], schema: dict[str, Any]) -> str:
@@ -76,6 +77,10 @@ class Inference:
         self._lock = Lock()
         self._limit: LimitReached | None = None  # met while creating the provider
         self._check: Thread | None = None
+
+    @property
+    def ready(self) -> bool:
+        return self._provider is not None
 
     def provider(self) -> Watched:
         """Return the provider, or raise ProviderError. A failure is tried again next time."""
@@ -224,11 +229,18 @@ def report(report_id: str, data: Data) -> ReportDetail:
 @app.post("/ask")
 def answer(body: Question, data: Data, request: Request) -> Answer:
     provider = inference.provider()
-    if not body.use_credits:
-        return ask(body.question, data, provider, trace_id(request), body.history)
-    provider = provider.with_credits()
+    if body.use_credits:
+        # A user who stops the question or turns credits off closes the connection.
+        provider = provider.with_credits(lambda: not from_thread.run(request.is_disconnected))
+        request.state.payer = provider
     result = ask(body.question, data, provider, trace_id(request), body.history)
-    return result.model_copy(update={"credits_usd": provider.spent})
+    return result.model_copy(update={"credits": credits(request)})
+
+
+def credits(request: Request) -> Credits | None:
+    """Return what the request has cost so far, if the user allowed paid credits."""
+    payer = getattr(request.state, "payer", None)
+    return payer and Credits(usd=payer.spent, complete=payer.settled)
 
 
 # --- Errors ------------------------------------------------------------------------------
@@ -250,7 +262,8 @@ def failure(
     message: str,
     headers: Mapping[str, str] | None = None,
 ) -> JSONResponse:
-    body = Failure(error=Problem(code=code, message=message), trace_id=trace_id(request))
+    problem = Problem(code=code, message=message)
+    body = Failure(error=problem, trace_id=trace_id(request), credits=credits(request))
     return JSONResponse(body.model_dump(), status, headers)
 
 
@@ -308,7 +321,9 @@ def limit_reached(request: Request, error: LimitReached) -> JSONResponse:
         "The free request limit of the model is reached. Try questions again"
         f" {when}. You can still read the reports."
     )
-    return failure(request, 503, "inference_limit_reached", message)
+    # The page offers paid credits for the first code. They do not help while the setup is limited.
+    code = "inference_limit_reached" if inference.ready else "inference_unavailable"
+    return failure(request, 503, code, message)
 
 
 @app.exception_handler(StarletteHTTPException)

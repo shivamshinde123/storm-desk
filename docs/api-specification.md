@@ -53,13 +53,13 @@ For a follow-up, `history` holds up to five earlier turns, oldest first. Each ha
 | `map_points` | Objects with `report_id`, `lat`, and `lon` for the subset of matching IDs with a valid coordinate pair from the same prepared data. |
 | `limitations` | Array of plain-language scope, coverage, unsupported capability, or uncertainty explanations. |
 | `trace_id` | Diagnostic request identifier. |
-| `credits_usd` | Dollars spent on this answer, 0 if free requests were enough. `null` without `use_credits`. |
+| `credits` | `usd` is the sum of the costs that OpenRouter reported for this answer, 0 if free requests were enough. `complete` is `false` if it did not report the cost of every paid request. `null` without `use_credits`. |
 
 An evidence reference contains `report_id`, `field_or_claim`, `quote`, and `evidence_kind` (`narrative` or `metadata`). Narrative evidence has a nonempty exact quote. Metadata evidence identifies the metadata field or claim and may have a null quote. Offsets are not sent, since the viewer can find an exact quote in the narrative. A displayed value is backed by relevant complete contributors and evidence, or an explicit valid empty result. When no supporting fact is returned, sources may be empty.
 
 ### Paid credits
 
-`use_credits` is `false` by default. With `true`, a request that meets the free limit of OpenRouter is sent again to the paid version of the same model. Free requests still come first. Send `true` only after the user agreed, as the page does after `inference_limit_reached`. Each paid request sets a maximum price of $0.20 per million input tokens and $0.60 per million output tokens. A question that fails after a paid request returns no cost. With Ollama the field has no effect.
+`use_credits` is `false` by default. With `true`, a request that meets the free limit of OpenRouter is sent again to the paid version of the same model. Free requests still come first. Send `true` only after the user agreed, as the page does after `inference_limit_reached`. Each paid request sets a maximum price of $0.20 per million input tokens and $0.60 per million output tokens, and allows no fixed fee. A paid request is repeated only if it was refused with 429, since another failure can cost something. Errors return `credits` too. If the client closes the connection, no further paid request is sent, but one that is running can still cost something. With Ollama the field has no effect.
 
 ### Computed result
 
@@ -116,7 +116,7 @@ Illustrative contract example using the wind value and quote documented for SD-0
   "map_points": [{"report_id": "SD-0001", "lat": 37.0264, "lon": -89.7649}],
   "limitations": [],
   "trace_id": "example-ask-001",
-  "credits_usd": null
+  "credits": null
 }
 ```
 
@@ -145,7 +145,7 @@ Example `/health` data response when report access is ready and inference is una
 | 200 | A completed answerability response, report/dataset resource, or health data ready result. Zero matches and genuine abstention are completed outcomes. |
 | 404 | Unknown report ID with data ready. |
 | 422 | Invalid request body or field value. |
-| 503 | `data_not_ready`: prepared data is missing or stale. `inference_unavailable`: the model cannot be reached or refused the request. `inference_limit_reached`: the provider still refuses requests after the retries because of a rate limit. The message says when to try again, in the local time of the server, or `in a few minutes` if the provider names no time. `no_credit`: with `use_credits`, the OpenRouter account has no credit left. |
+| 503 | `data_not_ready`: prepared data is missing or stale. `inference_unavailable`: the model cannot be reached or refused the request. `inference_limit_reached`: the provider still refuses requests after the retries because of a rate limit. The message says when to try again, in the local time of the server, or `in a few minutes` if the provider names no time. If this happens while the provider is set up, the code is `inference_unavailable`, since paid credits do not help then. `no_credit`: with `use_credits`, the OpenRouter account has no credit left. |
 | 500 | `question_not_understood`: no valid plan after one repair. `evidence_not_verified`: no quote passed the checks, also if the model then withdrew its quotes. `internal_error`: anything else. |
 
 404 uses the code `not_found`, 405 `method_not_allowed` and 422 `invalid_request`. Every error except the health response has the same envelope. Paths and provider replies go only to the server log, under the same trace ID. For example, an unavailable planner returns:

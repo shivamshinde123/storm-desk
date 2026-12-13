@@ -35,7 +35,7 @@ setting wins over the request. The model must support structured outputs.
 If the daily limit is used up, the page says when to try again and asks whether to use
 your paid OpenRouter credits. Nothing is spent without a yes. After a yes, the paid version of the
 same model answers, but only while free requests are refused, and each answer shows what it cost.
-Test questions cost less than $0.001 each. `Turn off` or a reload ends it. Extraction and the command
+Test questions cost less than $0.001 each. `Turn off` or a reload ends it and stops a running question. Extraction and the command
 line never use credits. Free
 models need the free-model training option in your [privacy settings](https://openrouter.ai/settings/privacy).
 Models that Ollama runs in the cloud are refused.

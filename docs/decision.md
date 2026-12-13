@@ -164,6 +164,8 @@ These rules settle details that the assignment leaves open. They are provisional
 | Keep the consent in the page until it is turned off or reloaded, and send it with each question. | One click per question would be tiresome, and a stored setting could spend money unnoticed. The server keeps no consent. | Several people share one server and key. |
 | Try the free model first for every request, and cap the price of each paid one. | Credits stop by themselves when the free requests are back. The cap is a little above the list price, so a price rise refuses the request instead of costing more. | OpenRouter raises the price. |
 | Use the paid version of the same model. | The answers keep the tested behavior, and no second model must be set up. | The paid version is withdrawn. |
+| Stop paying when the connection closes. | `Turn off` and `New conversation` must end the spending of a running question. A request that is already sent cannot be taken back, so the page says that it can still cost something. | Never. |
+| Show only costs that OpenRouter reports, also for failed questions, and say if one is missing. | An estimate could be wrong in both directions. | Never. |
 | Show the cost of each answer, and set no total limit. | A question cost $0.0003 to $0.0005 in tests. A spending limit can be set for the key at OpenRouter. | Costs become noticeable. |
 
 ## Open questions for discussion

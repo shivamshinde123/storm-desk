@@ -493,7 +493,7 @@ textarea:focus-visible {
   outline-offset: 0;
 }
 
-form .note {
+form .note:not(:empty) {
   margin-top: 0.5rem;
 }
 
