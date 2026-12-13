@@ -3,6 +3,7 @@
 It prepares the data from the export if needed, builds the page, and serves both on one address.
 """
 
+import os
 import shutil
 import subprocess
 import sys
@@ -31,7 +32,11 @@ def prepare_data() -> bool:
             print(f"error: {path} is missing. The README says how to get it.", file=sys.stderr)
             return False
     print("Preparing the data ...", flush=True)
-    return prepare.main(["--from-export"]) == 0
+    if prepare.main(["--from-export"]) == 0:
+        return True
+    if os.environ.get("EMBED_MODEL", "").strip():
+        print("To start without the search by meaning, remove EMBED_MODEL from .env.", file=sys.stderr)
+    return False
 
 
 def build_page() -> bool:
