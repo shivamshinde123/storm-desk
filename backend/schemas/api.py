@@ -3,17 +3,29 @@
 import datetime as dt
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints
 
-from backend.schemas.storm import Contract, StormRecord
+from backend.schemas.storm import Contract, NonBlank, StormRecord
 
 MAX_QUESTION = 1000  # characters
+MAX_TURNS = 5  # earlier questions that a follow-up can refer to
+
+
+QuestionText = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_QUESTION)
+]
+
+
+class Turn(Contract):
+    """An earlier question and its answer, as the API returned them."""
+
+    question: QuestionText
+    answer: NonBlank  # without a limit, since an answer can list every report
 
 
 class Question(Contract):
-    question: Annotated[
-        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_QUESTION)
-    ]
+    question: QuestionText
+    history: Annotated[list[Turn], Field(max_length=MAX_TURNS)] = []  # oldest first
 
 
 class ReportDetail(StormRecord):

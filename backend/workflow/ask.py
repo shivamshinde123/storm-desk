@@ -1,6 +1,6 @@
 """Answer one question from the prepared data.
 
-Try it: uv run python -m backend.workflow.ask "How many reports are from Texas?"
+Try it: uv run python -m backend.workflow.ask "How many reports are from Texas?" "And Ohio?"
 """
 
 import argparse
@@ -25,8 +25,10 @@ from backend.llm.ollama import ProviderError
 from backend.llm.provider import from_env
 from backend.retrieval import semantic
 from backend.schemas.answer import Answer, Evidence, MapPoint
+from backend.schemas.api import MAX_TURNS, Turn
 from backend.schemas.plan import EXTRACTED, Claim, Claims
 from backend.workflow import render
+from backend.workflow.followup import standalone
 from backend.workflow.planner import PlanError, describe_problem, make_query
 
 PROMPT = (Path(__file__).resolve().parents[2] / "prompts" / "synthesis.md").read_text("utf-8")
@@ -430,10 +432,15 @@ def _run(
 
 
 def ask(
-    question: str, prepared: store.Prepared, provider: Provider, trace_id: str | None = None
+    question: str,
+    prepared: store.Prepared,
+    provider: Provider,
+    trace_id: str | None = None,
+    history: Sequence[Turn] = (),
 ) -> Answer:
     """Answer one question, or raise ProviderError, PlanError or EvidenceError.
 
+    With earlier turns, oldest first, the question can be a follow-up to them.
     Those mean that processing failed. They never mean that the reports lack the fact.
     """
     question = question.strip()
@@ -442,6 +449,8 @@ def ask(
     trace_id = trace_id or uuid.uuid4().hex
     start = time.perf_counter()
     with prepared.connection.cursor() as connection:  # a connection is not thread-safe
+        if history:
+            question = standalone(question, history, connection, provider)
         outcome = _run(question, connection, prepared, provider)
         empty = {
             "computed": None,
@@ -453,27 +462,32 @@ def ask(
             "limitations": [],
         }
         points = _map_points(connection, outcome.get("matching_report_ids", []))
-    answer = Answer(**empty | outcome, map_points=points, trace_id=trace_id)
+    answer = Answer(question=question, **empty | outcome, map_points=points, trace_id=trace_id)
     seconds = time.perf_counter() - start
     log.info("%s: %s, %s, %.1f s", trace_id, answer.route, answer.status, seconds)
     return answer
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Answer one question from the prepared data.")
-    parser.add_argument("question")
+    parser = argparse.ArgumentParser(description="Answer questions from the prepared data.")
+    parser.add_argument("question", nargs="+", help="each one after the first can be a follow-up")
     parser.add_argument("--source", type=Path, default=store.SOURCE)
     parser.add_argument("--export", type=Path, default=store.EXPORT)
     parser.add_argument("--prepared", type=Path, default=store.PREPARED)
     args = parser.parse_args(argv)
+    sys.stdout.reconfigure(encoding="utf-8")  # a Windows pipe may not hold every character
+    history: list[Turn] = []
     try:
         with store.open_prepared(args.prepared, args.source, args.export) as prepared:
-            answer = ask(args.question, prepared, from_env())
+            provider = from_env()
+            for number, question in enumerate(args.question, 1):
+                answer = ask(question, prepared, provider, history=history[-MAX_TURNS:])
+                print(json.dumps(answer.model_dump(mode="json"), indent=2, ensure_ascii=False))
+                if number < len(args.question):
+                    history.append(Turn(question=answer.question, answer=answer.answer))
     except (store.ArtifactError, ProviderError, PlanError, EvidenceError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
-    sys.stdout.reconfigure(encoding="utf-8")  # a Windows pipe may not hold every character
-    print(json.dumps(answer.model_dump(mode="json"), indent=2, ensure_ascii=False))
     return 0
 
 

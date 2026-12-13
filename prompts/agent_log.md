@@ -81,3 +81,13 @@ Claude Code Opus 5.5 High implemented this issue directly in the project thread.
 The first sentence answers D-02: questions that combine a calculation and a description are required.
 
 GPT-6.2 Sol High reported nine findings. Six were fixed with tests or docs: a model that withdrew its failed quotes was read as "the reports do not say", health followed the answer instead of the last model call, several background checks could queue, a body in a wrong encoding returned 400, a 405 reply lacked the `Allow` header, and the README start command needed a `.env` file. The rounding of fractions to six decimals is now documented, since no supplied value is affected. Three suggestions were declined: a clarification may repeat the question to the person who asked it, 40 questions at once do not occur in a local app for one person, and missing data may be reported before an invalid question.
+
+## GitHub issue #21 · Follow-up questions
+
+Claude Code Opus 5.5 High implemented this issue directly in the project thread.
+
+> i want the functionality to ask follow up questions. that is important. update project requirements. and implement this feature.
+
+GPT-6.2 Sol High reported ten findings. The checks of the complete question missed changed states, dates and comparisons, and refused correct ones such as "3/15/2025" read as March 15, 2025. They were rewritten to compare whole dates, and figures with their unit and direction, and each reported case became a test. Also fixed: long histories took half a minute to check, returning to an older question failed, "the county of Washington" was read as the state, a long single question on the command line exited with 1, and the API could refuse its own answer as history. One suggestion was declined: the server log on the user's machine keeps the reason of a failed question, as for every other failure.
+
+A second, narrow GPT-6.2 Sol High review tried 148 pairs of follow-up and complete question, and 111 behaved correctly. Its nine findings were fixed with tests: date ranges and day-first dates, corrections of a comparison, `OH` and `co` as states, dates and comparisons that turned around, impossible dates, a changed "top 3", and two side effects on first questions. No more rules were added after that. The complete question is always shown, so a wrong reading stays visible.

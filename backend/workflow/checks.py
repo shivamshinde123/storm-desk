@@ -13,7 +13,7 @@ from backend.ingestion.normalize import stated, stated_for
 from backend.schemas.plan import COUNTS, NUMERIC
 
 # A state without reports must not be dropped either, so this list is not read from the data.
-_STATES = (
+STATES = (
     "Alabama, Alaska, Arizona, Arkansas, California, Colorado, Connecticut, Delaware, Florida, "
     "Georgia, Hawaii, Idaho, Illinois, Indiana, Iowa, Kansas, Kentucky, Louisiana, Maine, "
     "Maryland, Massachusetts, Michigan, Minnesota, Mississippi, Missouri, Montana, Nebraska, "
@@ -44,10 +44,10 @@ _GROUP = re.compile(
 
 # --- Periods -----------------------------------------------------------------------------
 
-_MONTHS = [dt.date(2000, n, 1).strftime("%B") for n in range(1, 13)]
+MONTHS = [dt.date(2000, n, 1).strftime("%B") for n in range(1, 13)]
 _BEFORE_PERIOD = "in|during|since|after|before|until|through|of|from|to|by|and|between"
-_NAMES = "|".join(f"{m}|{m[:3]}" for m in _MONTHS if m not in ("March", "May")) + "|March|Mar|Sept"
-_PERIOD = re.compile(
+_NAMES = "|".join(f"{m}|{m[:3]}" for m in MONTHS if m not in ("March", "May")) + "|March|Mar|Sept"
+PERIOD = re.compile(
     r"\b(?P<iso>20\d\d-\d\d-\d\d)\b"
     r"|\b(?P<us>\d{1,2}/\d{1,2}/20\d\d)\b"
     r"|(?:\b(?P<early>\d{1,2})(?:st|nd|rd|th) (?:of )?)?"
@@ -67,7 +67,7 @@ _VAGUE = re.compile(
     r"|December))\b",
     re.I,
 )
-_MORE_DAYS = re.compile(
+MORE_DAYS = re.compile(
     r"\s*(?:,|to|through|and|or|&|[-–—])\s*(?:and |or )?\d{1,2}(?:st|nd|rd|th)?\b"
 )
 _BEFORE_YEAR = re.compile(
@@ -75,7 +75,7 @@ _BEFORE_YEAR = re.compile(
     r"|than|the|all|which|many|throughout|later|earlier|any|year))\s*$",
     re.I,
 )
-_RELATIVE = re.compile(
+RELATIVE = re.compile(
     r"\b(?P<since>(?:on|in) or after|no earlier than|not before|since|from"
     r"|starting(?: in| on| from)?)\s+$"
     r"|\b(?P<through>(?:on|in) or before|no later than|not after|through)\s+$"
@@ -85,6 +85,17 @@ _RELATIVE = re.compile(
 )
 
 type Span = tuple[dt.date | None, dt.date | None]  # both ends included, None is open
+
+
+def name_months(text: str) -> str:
+    """Capitalize the months, where the word is surely a month."""
+    text = re.sub(
+        rf"\b({_BEFORE_PERIOD}) (march|may)\b", lambda m: f"{m[1]} {m[2].title()}", text
+    )
+    for name in MONTHS:
+        if name not in ("March", "May"):
+            text = re.sub(rf"\b{name}\b", name, text, flags=re.I)
+    return text
 
 
 def _bounds(match: re.Match, year: int) -> tuple[dt.date, dt.date]:
@@ -97,7 +108,7 @@ def _bounds(match: re.Match, year: int) -> tuple[dt.date, dt.date]:
         return dt.date(year, month, number), dt.date(year, month, number)
     if match["only"]:
         return dt.date(int(match["only"]), 1, 1), dt.date(int(match["only"]), 12, 31)
-    month = next(n for n, name in enumerate(_MONTHS, 1) if name.startswith(match["month"][:3]))
+    month = next(n for n, name in enumerate(MONTHS, 1) if name.startswith(match["month"][:3]))
     if number := match["day"] or match["early"]:
         return dt.date(year, month, int(number)), dt.date(year, month, int(number))
     following = dt.date(year + month // 12, month % 12 + 1, 1)
@@ -115,7 +126,7 @@ def _asked(question: str, matches: list[re.Match], year: int) -> list[Span]:
     plain, low, high = [], [], []
     for match in matches:
         start, end = _bounds(match, int(match["year"] or year))
-        before = _RELATIVE.search(question[: match.start()])
+        before = RELATIVE.search(question[: match.start()])
         word = before.lastgroup if before else ""
         if re.match(r"\s+(?:or later|onwards?|and later)\b", question[match.end() :]):
             word = "since"
@@ -162,14 +173,9 @@ def _check_period(
     question: str, used: list[Condition], first: dt.date, last: dt.date
 ) -> None:
     """Refuse date filters that cannot be what the question asks. `used` holds only those."""
-    text = re.sub(
-        rf"\b({_BEFORE_PERIOD}) (march|may)\b", lambda m: f"{m[1]} {m[2].title()}", question
-    )
-    for name in _MONTHS:
-        if name not in ("March", "May"):
-            text = re.sub(rf"\b{name}\b", name, text, flags=re.I)
+    text = name_months(question)
     text = re.sub(r"\bSD-\d+\b", " ", text, flags=re.I)
-    matches = list(_PERIOD.finditer(text))
+    matches = list(PERIOD.finditer(text))
     if not matches:
         return
     kept = [
@@ -197,7 +203,7 @@ def _check_period(
     planned = _planned(used)
     covered = inside(planned)
     loose = _VAGUE.search(text) or any(
-        _MORE_DAYS.match(text, match.end())
+        MORE_DAYS.match(text, match.end())
         if match["day"]
         else match["only"] and not _BEFORE_YEAR.search(text[: match.start()])
         for match in matches
@@ -248,10 +254,10 @@ def _check_states(items: list[Condition], question: str) -> list[str]:
     dropped = {str(item.value).casefold() for item in places if item.op == "ne"}
     excluding = re.search(rf"\b(?:{_EXCLUDES})\b", question, re.I)
     wrong = []
-    for state in _STATES:
+    for state in STATES:
         # "Texas County", "Kansas City" and "Ohio River" are not the state.
         name = (
-            rf"(?<!West )\b{state}\b"
+            rf"(?<!West )(?<!the County of )\b{state}\b"
             r"(?!,? (?:and [\w ]+ )?(?:County|Counties|Parish|City|River|D\.?C))"
         )
         if not re.search(name, question, re.I):
@@ -279,7 +285,7 @@ def _check_percentage(query: Query, question: str) -> None:
 
     def describes_group(item: Condition) -> bool:
         if item.field == "date":
-            return bool(_PERIOD.search(group)) and not _PERIOD.search(rest)
+            return bool(PERIOD.search(group)) and not PERIOD.search(rest)
         if item.field in NUMERIC:
             words = _COUNT_WORDS.get(item.field)
             if words and re.search(words, group, re.I) and not re.search(words, rest, re.I):
@@ -301,6 +307,12 @@ def check_conditions(query: Query, question: str, first: dt.date, last: dt.date)
     plan = query.plan
     if plan.route not in ("analytical", "hybrid", "retrieval"):
         return
+    reference = re.search(r"\bsame [\w ]+ as (?:\w+ ){0,3}SD-\d", question, re.I)
+    if reference and len(set(re.findall(r"\bSD-\d+\b", question.upper()))) == 1:
+        raise ValueError(
+            "no filter can compare with another report; use unsupported with "
+            "unmodeled_calculation"
+        )
     items = [*query.filters, *query.percentage_of]
     by_id = any(item.field == "id" for item in query.filters)
     if plan.route == "retrieval" and not by_id and _COMPARISON.search(question):

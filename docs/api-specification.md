@@ -16,7 +16,7 @@ Use JSON over synchronous HTTP. Resource paths are unversioned for the local ass
 
 ## `POST /ask`
 
-Request body contains only `question`, a string of 1 to 1,000 characters after trimming. The request is for one question. Other fields, invalid JSON, and blank or longer questions return 422 before a model is used. A question needs at most four model calls and one embedding call, and each has the provider timeout from the [configuration](environment-config-reference.md). There is no shorter total limit, so a client should show progress. ID sets and evidence are complete and not paginated, for up to 300 reports.
+Request body contains `question`, a string of 1 to 1,000 characters after trimming, and optionally `history`. The request is for one question. Other fields, invalid JSON, and blank or longer questions return 422 before a model is used. A question needs at most four model calls and one embedding call, and a follow-up at most two more model calls, and each has the provider timeout from the [configuration](environment-config-reference.md). There is no shorter total limit, so a client should show progress. ID sets and evidence are complete and not paginated, for up to 300 reports.
 
 ```json
 {
@@ -24,8 +24,23 @@ Request body contains only `question`, a string of 1 to 1,000 characters after t
 }
 ```
 
+For a follow-up, `history` holds up to five earlier turns, oldest first. Each has the `question` and `answer` of an earlier response, unchanged. A clarification counts as a turn, and a failed request does not. The server keeps no conversation, so a client sends the turns each time and drops the oldest after five. Without `history`, the question is taken as complete.
+
+```json
+{
+  "question": "What about Texas?",
+  "history": [
+    {
+      "question": "What was the highest wind speed in Kansas?",
+      "answer": "The highest reported wind speed is 70 mph, in SD-0195.\nFilters: state is Kansas."
+    }
+  ]
+}
+```
+
 | Response field | Type and meaning |
 | --- | --- |
+| `question` | The complete question that was answered, here `What was the highest wind speed in Texas?`. Same as the request without `history`. Show it if it differs, since a follow-up can be read wrongly. |
 | `status` | `answerable`, `partially_answerable`, `unanswerable`, or `needs_clarification`. All four are completed workflow outcomes. |
 | `route` | `analytical`, `retrieval`, `hybrid`, `unsupported`, or `clarification`. `dynamic_analytics` is reserved for the disabled stretch route. |
 | `answer` | Plain-language answer, supported portion, abstention, or focused question. |
@@ -58,6 +73,7 @@ Illustrative contract example using the wind value and quote documented for SD-0
 
 ```json
 {
+  "question": "What was the estimated peak wind in report SD-0001?",
   "status": "answerable",
   "route": "analytical",
   "answer": "The highest reported wind speed is 115 mph, in SD-0001.\nFilters: report ID is SD-0001.",
@@ -124,7 +140,7 @@ Example `/health` data response when report access is ready and inference is una
 | 404 | Unknown report ID with data ready. |
 | 422 | Invalid request body or field value. |
 | 503 | `data_not_ready`: prepared data is missing or stale. `inference_unavailable`: the model cannot be reached or refused the request. |
-| 500 | `question_not_understood`: no valid plan after one repair. `evidence_not_verified`: no quote passed the checks, also if the model then withdrew its quotes. `internal_error`: anything else. |
+| 500 | `question_not_understood`: no valid plan, or no complete question for a follow-up, after one repair. `evidence_not_verified`: no quote passed the checks, also if the model then withdrew its quotes. `internal_error`: anything else. |
 
 404 uses the code `not_found`, 405 `method_not_allowed` and 422 `invalid_request`. Every error except the health response has the same envelope. Paths and provider replies go only to the server log, under the same trace ID. For example, an unavailable planner returns:
 

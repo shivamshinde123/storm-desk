@@ -183,7 +183,7 @@ def report(report_id: str, data: Data) -> ReportDetail:
 
 @app.post("/ask")
 def answer(body: Question, data: Data, request: Request) -> Answer:
-    return ask(body.question, data, inference.provider(), trace_id(request))
+    return ask(body.question, data, inference.provider(), trace_id(request), body.history)
 
 
 # --- Errors ------------------------------------------------------------------------------

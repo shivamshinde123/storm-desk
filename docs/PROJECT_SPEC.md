@@ -74,7 +74,7 @@ Record and answer quality jointly represent 60% of the available points. Evaluat
 
 | Priority | Capability |
 |---|---|
-| P0 — required | Extract all 300 records in the required schema; validate evidence; analytical queries; original-text search; hybrid analytics plus explanation; source IDs/quotes; abstention; API; UI; map; submission materials |
+| P0 — required | Extract all 300 records in the required schema; validate evidence; analytical queries; original-text search; hybrid analytics plus explanation; follow-up questions; source IDs/quotes; abstention; API; UI; map; submission materials |
 | P0 — correctness | Null versus zero; wind/hail normalization; deterministic maxima and arithmetic; missing-data coverage; no numerical invention |
 | P1 — proposed quality improvements | LLM planner, filtered BM25/vector retrieval, textual `remaining_information`, regression evaluation including abstention recall and precision |
 | P2 — stretch | Dynamic extraction plus analytics for fields not in the assignment, cached ad hoc attributes, full retrieval ablation, richer automated evaluation dashboard |
@@ -588,13 +588,17 @@ LangGraph is recommended to coordinate the planner, retrieval, SQL execution, ev
 | Dynamic extraction + analytics (formerly unstructured analytical) | What is the average reported tornado path length in Missouri? | Exhaustive eligible narratives → ad hoc extraction → Python/SQL | P2 |
 | Unsupported / clarification | Which insurance company paid the most claims? | Answerability checks → abstain or clarify | P0 |
 
+**Follow-up questions (P0, project owner, 2026-12-13).** A user can refer to earlier questions and answers: after "What was the highest wind speed in Kansas?", "What about Texas?" and "What was damaged in that report?" must work, and so must a short reply to a clarification. Before planning, the LLM turns the follow-up and up to five earlier turns into one complete question, which then takes any route above. Deterministic checks refuse a complete question that drops or changes a state, report, date or measurement of the follow-up, or adds one that the conversation lacks. The answer always shows the complete question, so that a wrong reading is visible. The server stores no conversation.
+
 Dynamic extraction is useful for facts not included in the required fields, but the assignment does not explicitly require arbitrary ad hoc analytics. Implement this route only if the core routes work and time remains. If disabled, the planner must know it is disabled and respond honestly about the limitation; do not simulate it with a top-K count.
 
 ### 8.2 LangGraph execution diagram
 
 ```mermaid
 flowchart TD
-    A[User question] --> B[LLM query planner]
+    A[User question] -->|First question| B[LLM query planner]
+    A -->|Follow-up with earlier turns| A2[Rewrite as one complete question and check it]
+    A2 --> B
     S[Schema, metric rules and enabled capabilities] --> B
     B --> C[Validate structured plan]
     C -->|Invalid and repairable| D[Bounded planner repair]
@@ -787,7 +791,7 @@ Planner-level abstention can handle clearly out-of-scope requests, but data avai
 | Endpoint | Purpose |
 |---|---|
 | `GET /health` | App and prepared-data readiness; distinguish inference availability |
-| `POST /ask` | Question → route → computation/retrieval → answer payload |
+| `POST /ask` | Question, with earlier turns for a follow-up → route → computation/retrieval → answer payload |
 | `GET /reports/{id}` | Original narrative, structured values and exact evidence for one report |
 | `GET /reports` | Optional paginated/filterable records |
 | `GET /dataset` | Dataset counts, date range, coordinate coverage and extraction status |
@@ -837,7 +841,7 @@ A real non-abstaining response must include the applicable complete contributor/
 
 Design for a non-technical underwriter: clearly distinguish answer from supporting evidence, show missing values as “Not reported” rather than 0, display source text and highlight exact quotes on click, and disclose whether results are complete or ranked. Clicking a pin or a report row opens the same evidence viewer. Show map coverage (e.g., number plotted versus matching records) and keep missing-coordinate reports in the table. Use Leaflet with a local latitude/longitude coordinate grid, pan/zoom and markers generated from the supplied CSV only. No external basemap tiles, geographic boundary datasets or geocoding; the grid-only map is a deliberate trade-off to honor the source restriction. Do not geocode missing coordinates.
 
-Suggested questions should cover analytical, qualitative and hybrid use cases. Add clear loading, empty, error and partial-answer states. Use accessible labels, keyboard controls, sufficient contrast, responsive layout and plain-language explanations. An optional collapsed technical view may show the route, generated query, and execution time without exposing secrets.
+Suggested questions should cover analytical, qualitative and hybrid use cases. Keep the earlier questions and answers visible, let the user ask a follow-up, and show the complete question that was answered. Add clear loading, empty, error and partial-answer states. Use accessible labels, keyboard controls, sufficient contrast, responsive layout and plain-language explanations. An optional collapsed technical view may show the route, generated query, and execution time without exposing secrets.
 
 ## 12. Evaluation framework
 
@@ -1192,6 +1196,7 @@ storm-desk/
 │   │   └── executor.py
 │   ├── workflow/
 │   │   ├── graph.py
+│   │   ├── followup.py
 │   │   ├── planner.py
 │   │   ├── evidence.py
 │   │   └── answer.py
@@ -1208,6 +1213,7 @@ storm-desk/
 │   └── results/
 ├── prompts/
 │   ├── extraction.md
+│   ├── followup.md
 │   ├── planner.md
 │   ├── synthesis.md
 │   ├── benchmark_generation.md
@@ -1261,7 +1267,7 @@ The following budget is a proposed task estimate, not a measured execution durat
 | README, packaging, actual prompts and recording | 20 | Agent assists docs; human verifies and records |
 | **Total** | **240** | |
 
-If behind schedule, first simplify retrieval to BM25 plus validated filters (add embeddings if feasible), use plain Python graph-equivalent dispatch if LangGraph setup is a blocker, and reduce optional evaluation breadth. Do not remove extraction validation, deterministic analytics, hybrid answers, original sources, abstention, the report table or map to make room for enhancements. No dynamic analytics until mandatory routes work. Use the additional allowed two hours only for improving required functionality, running extraction, addressing actual failures and completing submission. Stop at six hours as instructed.
+If behind schedule, first simplify retrieval to BM25 plus validated filters (add embeddings if feasible), use plain Python graph-equivalent dispatch if LangGraph setup is a blocker, and reduce optional evaluation breadth. Do not remove extraction validation, deterministic analytics, hybrid answers, follow-up questions, original sources, abstention, the report table or map to make room for enhancements. No dynamic analytics until mandatory routes work. Use the additional allowed two hours only for improving required functionality, running extraction, addressing actual failures and completing submission. Stop at six hours as instructed.
 
 ### 15.2 Proposed short `PLAN.md` draft
 
@@ -1310,8 +1316,8 @@ Use one planning/review role and one implementation role; avoid a sprawling mult
 |---|---|
 | `PLAN.md` | 10–20 lines; ordered tasks, time estimates and agent delegation; written before coding |
 | `records.jsonl` | 300 unique input IDs, required schema, one object per line; validated exact quotes and explicit nulls; failures transparently disclosed |
-| API | Handles representative text search, analytical, hybrid and unsupported questions; all arithmetic executed by code |
-| Web page | Question input, answer and expandable sources, matching report table and map |
+| API | Handles representative text search, analytical, hybrid, unsupported and follow-up questions; all arithmetic executed by code |
+| Web page | Question input, follow-up questions, answer and expandable sources, matching report table and map |
 | Map | Missing/invalid coordinate pairs omitted; reports remain in table |
 | Tests and evaluation | Run deterministic suite, independent model-audited benchmark smoke test, abstention recall and precision; report measured values only |
 | README | One-command startup with prerequisites, reproducible extraction command, architecture, usage and limitations |

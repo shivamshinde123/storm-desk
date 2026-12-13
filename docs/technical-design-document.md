@@ -37,6 +37,10 @@ The planner receives the question, supported fields, operators, metric definitio
 
 A condition on an extracted field has three outcomes. It is null when the report has no usable value, and SQL then leaves the report out of the match. These reports are counted as `undetermined_reports` and disclosed, because a miss there is not a no. A damaged asset that is not listed counts as a no only if asset extraction finished. A percentage is the share of all matching reports that are known to meet the condition. The limitation gives the share among the reports that could be checked. If no report matches and some could not be checked, the count is partial, because zero is not established.
 
+### Follow-up questions
+
+`backend/workflow/followup.py` turns a follow-up and the earlier turns into one complete question, so planning, checks and evidence stay the same for every question. Code compares the result with the conversation. States, report IDs, dates and figures must survive from the follow-up. A figure keeps its unit or subject (`mph`, `deaths`) and its comparison (`over`, `at most`). None of these may be new. An abbreviated or slightly misspelled state counts as named. An earlier comparison may not turn around, such as `over 60 mph` into `under 60 mph`, unless the message compares or says `the rest`. A detail after `not` or `instead of` may be left out if the message names another one, while `except` states a condition. Words such as `next` or `after` allow a new date. The last question returned again is refused, and an older one unless the message names its state, report or date. `The same month as SD-0001` is refused, because a plan would then search that report alone. The plan check refuses it in a first question too. A comparison of two named reports is fine. The model also gets the place and date of the reports that an answer names, since the answer text often leaves them out. The checks read fixed patterns and are a safety net. They cannot see a lost event type or measure, so the complete question is always returned.
+
 ### Checks of the plan against the question
 
 `backend/workflow/checks.py` and `_checked` in the engine compare the typed plan with plain forms in the question. They read text with fixed patterns and can miss other phrasings, so the filters are also shown under every answer.
@@ -78,6 +82,7 @@ The validator checks the typed result, displayed numbers, contributor cohort, ev
 | Prompt | Model role | Outputs and guardrails |
 | --- | --- | --- |
 | `prompts/extraction.md` (implemented) | A | Raw candidates, exact evidence, one short summary and internal residual spans. No conversions or arithmetic. |
+| `prompts/followup.md` | A | One complete question from a follow-up and the earlier turns. |
 | `prompts/planner.md` | A | Structured route, field/operator selections, metric, filters and any interpretation limitation. No arbitrary SQL. |
 | `prompts/synthesis.md` | A | Claims and exact quotes from the supplied context. Deterministic values may be referenced without recomputation. |
 | `prompts/benchmark_generation.md` | B | Raw annotations, eligible scope, reference plans and answerability labels without access to application predictions. |

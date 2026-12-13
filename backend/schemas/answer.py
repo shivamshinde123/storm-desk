@@ -57,6 +57,7 @@ class MapPoint(Contract):
 
 
 class Answer(Contract):
+    question: NonBlank  # the complete one that was answered, also for a follow-up
     status: Status
     route: str
     answer: NonBlank

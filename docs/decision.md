@@ -116,6 +116,16 @@ These rules settle details that the assignment leaves open. They are provisional
 | Send fixed error messages. | Provider replies and file paths belong in the server log. The trace ID connects both. | Never. |
 | Leave out `GET /reports`. | Issue #6 does not need it. The page may want rows for many IDs at once. | The report table is built in issue #7. |
 
+## 2026-12-13 follow-up questions (issue #21)
+
+| Decision | Rationale and trade-off | Revisit when |
+| --- | --- | --- |
+| Require follow-up questions. | The project owner asked for them on 2026-12-13. A clarification could not be answered with a few words before. | Never. |
+| Rewrite a follow-up as one complete question, instead of giving the planner the conversation. | Every later check compares the plan with the question text. A complete question keeps them valid and can be shown to the user. It costs one more model call, only for follow-ups. | Follow-ups need results that no question can express. |
+| Let the client send the earlier turns, and store nothing. | No sessions, expiry or cleanup, and a restart loses nothing. | Conversations must survive closing the page. |
+| Refuse a rewrite that loses or invents a state, report, date or figure, or turns a comparison around. | An exact answer to another question is the worst outcome. Other losses, such as the event type, cannot be detected, so the answer returns the complete question. | Evaluation shows refused correct follow-ups. |
+| Use at most five turns and 1,500 characters of each answer. | This fits the context of the local 7B model. A longer list is cut, so "the 40th one" is not understood. | A larger model is the default. |
+
 ## Open questions for discussion
 
 | ID | Ambiguity or tension | Working interpretation and confirmation needed |
