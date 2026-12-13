@@ -1,6 +1,9 @@
 """The HTTP API, over the synthetic reports and scripted model of the question tests."""
 
+import datetime as dt
+import re
 import threading
+import time
 from contextlib import nullcontext
 
 import pytest
@@ -8,7 +11,7 @@ from fastapi.testclient import TestClient
 from test_ask import FIRST, PLAN, Script, claims, prepared, where  # noqa: F401
 
 from backend import main
-from backend.llm.ollama import ProviderError
+from backend.llm.ollama import LimitReached, ProviderError
 from backend.store import ArtifactError
 
 COUNT = PLAN | {"operation": "count_reports", "filters": [where("state", "eq", "Kansas")]}
@@ -140,6 +143,33 @@ def test_a_processing_failure_is_not_an_abstention(api):
     assert_failure(post(api), 500, "question_not_understood")
     assert post(api).status_code == 200
     assert main.inference.status == "available"
+
+
+@pytest.mark.parametrize(
+    ("second", "when"),
+    [
+        (0, r"after 07:00 PM \(.+\) on December 13\."),
+        (59, "after 07:01 PM"),  # never too early
+        (None, "in a few minutes"),
+    ],
+)
+def test_says_when_a_used_up_limit_ends(api, second, when):
+    end = second is not None and dt.datetime(2026, 12, 13, 19, 0, second).timestamp()  # local
+    api.model(LimitReached("private", end or None))
+    assert re.search(when, assert_failure(post(api), 503, "inference_limit_reached"))
+
+
+def test_a_limit_during_setup_is_remembered(api, monkeypatch):
+    calls = []
+
+    def limited():
+        calls.append(1)
+        raise LimitReached("private", time.time() + 3600)
+
+    monkeypatch.setattr(main, "from_env", limited)
+    for _ in range(2):
+        assert_failure(post(api), 503, "inference_limit_reached")
+    assert len(calls) == 1
 
 
 def test_status_follows_the_last_model_call_not_the_answer(api):

@@ -9,7 +9,7 @@ Status: implemented in `frontend/src/`. Source: [Project specification, §11.2](
 | Storm Desk                                    300 reports, date range |
 +----------------------------------------+------------------------------+
 | Questions           [New conversation] | Map      (o) used  ( ) match |
-| Suggested questions, or the turns:     | Local latitude/longitude grid|
+| Suggested questions, or the turns:     | Countries and US states      |
 |   question, "Understood as"            |                              |
 |   result with units and scope          |                              |
 |   limits                               |                              |
@@ -70,4 +70,4 @@ flowchart TD
 | Missing coordinates | Show the plotted versus matching count. Retain all matching rows. | `0 of 3 matching reports have coordinates to plot.` |
 | Map error | Show an inline fallback where the map would be. Keep the table and report viewer available. | `The map could not be displayed. Open reports from the table.` |
 
-The map has pan and zoom and uses only source-provided coordinates. No external basemap tiles or geocoding apply. Use accessible labels, visible focus, adequate contrast, keyboard-operable controls, and status announcements for loading and errors. Provide access to every matching report without requiring map interaction. Verify focus, zoom and screen-reader behavior during UI validation. An optional collapsed technical view may show safe route and timing details if implemented. Do not expose credentials or unrestricted traces.
+The map has pan and zoom, and shows countries and US states with their names, up to the whole Earth. Pins use only source-provided coordinates. No external basemap tiles or geocoding apply. Use accessible labels, visible focus, adequate contrast, keyboard-operable controls, and status announcements for loading and errors. Provide access to every matching report without requiring map interaction. Verify focus, zoom and screen-reader behavior during UI validation. An optional collapsed technical view may show safe route and timing details if implemented. Do not expose credentials or unrestricted traces.

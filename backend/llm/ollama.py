@@ -23,6 +23,14 @@ class ProviderError(RuntimeError):
     """Inference could not run. This says nothing about the report."""
 
 
+class LimitReached(ProviderError):
+    """The provider refuses requests for a while."""
+
+    def __init__(self, message: str, until: float | None) -> None:
+        super().__init__(message)
+        self.until = until  # seconds since 1970, if the provider named a time
+
+
 def checked_vectors(vectors: Any, count: int) -> list[list[float]]:
     """Return the vectors at length 1, or raise ProviderError unless all can be compared."""
     try:

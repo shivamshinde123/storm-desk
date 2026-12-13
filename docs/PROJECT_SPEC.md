@@ -841,7 +841,7 @@ A real non-abstaining response must include the applicable complete contributor/
 +------------------------------------------------------------------+
 ```
 
-Design for a non-technical underwriter: clearly distinguish answer from supporting evidence, show missing values as “Not reported” rather than 0, display source text and highlight exact quotes on click, and disclose whether results are complete or ranked. Clicking a pin or a report row opens the same evidence viewer. Show map coverage (e.g., number plotted versus matching records) and keep missing-coordinate reports in the table. Use Leaflet with a local latitude/longitude coordinate grid, pan/zoom and markers generated from the supplied CSV only. No external basemap tiles, geographic boundary datasets or geocoding; the grid-only map is a deliberate trade-off to honor the source restriction. Do not geocode missing coordinates.
+Design for a non-technical underwriter: clearly distinguish answer from supporting evidence, show missing values as “Not reported” rather than 0, display source text and highlight exact quotes on click, and disclose whether results are complete or ranked. Clicking a pin or a report row opens the same evidence viewer. Show map coverage (e.g., number plotted versus matching records) and keep missing-coordinate reports in the table. Use Leaflet with pan/zoom and markers generated from the supplied CSV only, over outlines of countries and US states that are bundled with the page (changed by the project owner on 2026-12-13; it was a bare coordinate grid before). No external basemap tiles or geocoding. The outlines are background drawing and never a source for an answer, which keeps the source restriction on event facts. Do not geocode missing coordinates.
 
 Suggested questions should cover analytical, qualitative and hybrid use cases. Keep the earlier questions and answers visible, let the user ask a follow-up, and show the complete question that was answered. Add clear loading, empty, error and partial-answer states. Use accessible labels, keyboard controls, sufficient contrast, responsive layout and plain-language explanations. An optional collapsed technical view may show the route, generated query, and execution time without exposing secrets.
 
@@ -1154,7 +1154,7 @@ The final evaluation report should show metric, numerator, denominator, observed
 | Backend | FastAPI + Uvicorn | Simple typed HTTP API |
 | Frontend | React + TypeScript + Vite | Single-page dashboard |
 | UI styling | Tailwind CSS or lightweight CSS | Minimize component setup time |
-| Map | Leaflet + local coordinate grid | Plot only supplied latitude/longitude; no external tile or geographic datasets |
+| Map | Leaflet + bundled country and US state outlines | Plot only supplied latitude/longitude; no external tiles or geocoding; outlines are never evidence |
 | Unit and regression testing | Pytest, scikit-learn/NumPy | Exact tests, metric calculations, confusion matrices |
 | Qualitative evaluation | RAGAS + distinct evaluator model | Grounding, relevance and citation support; custom deterministic metrics |
 | Logging | Python logging + JSONL traces | Local, inspectable, reproducible |

@@ -9,7 +9,7 @@ Source: [Project specification v1.1](PROJECT_SPEC.md). Dates identify when decis
 | Preserve the original text and a strict, report-level export. Prepare DuckDB and search artifacts separately. | The assignment scores one record per ID. The original text remains available for evidence and search even when extraction is partial. Derived artifacts can be reproduced. | The assignment changes the export contract or a derived artifact uses a different source or version. |
 | Use a validated LLM plan and deterministic dispatch, SQL, normalization, calculation, and formatting. | One planner can interpret paraphrases. The compiler accepts validated plans and binds filter values. LangGraph is proposed, with plain Python dispatch as the timebox fallback. | A pilot shows an orchestration blocker or recurring plan errors. |
 | Filter before retrieval. Start with BM25 as the fallback, then add local embeddings and RRF if time permits. | Exact metadata reduces the eligible cohort. Ranked results can support qualitative claims while arithmetic uses the entire eligible structured cohort. | Retrieval evaluation shows missed relevant reports or embedding input limits require chunking. |
-| Use a local coordinate grid and no external geographic services. | The map shows only supplied positions and complies with the source boundary. Without coordinates, the table remains the way to inspect a report. | The source restriction changes. |
+| Use a local coordinate grid and no external geographic services. | The map shows only supplied positions and complies with the source boundary. Without coordinates, the table remains the way to inspect a report. | Superseded in part by issue #26: the map now draws bundled outlines. |
 | Use distinct model identities for the app, benchmark generation, and evaluation. | Independent audit helps identify unsupported labels. A frozen model-audited sample is silver-standard evidence and may still carry correlated errors. | A pilot shows throughput or free-model constraints, or the assessment timebox leaves evaluation incomplete. |
 | Use the workspace-standard `tech-stack.md` and `ui-ux-wireframes.md` as the maintained files. | `techstack.md` and `wireframe.md` are entry points to the same documents, so the requested filenames work without duplicate specifications. | The project naming convention changes. |
 
@@ -147,6 +147,14 @@ These rules settle details that the assignment leaves open. They are provisional
 | Open the report beside the page on a wide screen, and over it on a narrow one. | The answer stays visible next to its evidence. | Never. |
 | Mark every occurrence of a quote. | The API sends no positions. The words are the same each time. | A short quote marks too much. |
 | Use one CSS file and Leaflet, and no other library. | One page does not need a component or styling library. | More pages are added. |
+
+## 2026-12-13 map and request limit (issue #26)
+
+| Decision | Rationale and trade-off | Revisit when |
+| --- | --- | --- |
+| Draw countries and US states instead of the grid. | The project owner could not tell where the reports are. The assignment restricts event facts and weather data, and "no outlines" was a stricter reading of our own. No answer, filter or export uses the outlines. | The assessor objects to the outlines. |
+| Install the outlines with the page, and load nothing from a map service. | The map works offline, needs no key, and sends no position away. It adds 0.8 MB to the page and shows no roads or towns. Parts that cross the date line are drawn on both edges. | Users need more detail than states. |
+| Say when a used-up request limit ends. | "Try again when the model is available" hid that waiting a few hours is the fix. The time comes from OpenRouter and is rounded up to a full minute. A time more than a week away is ignored as malformed. | Never. |
 
 ## Open questions for discussion
 

@@ -12,7 +12,7 @@ The following are proposed choices for the fixed 300-report dataset and local as
 | Semantic retrieval and fusion | Embeddings from OpenRouter or Ollama, DuckDB `list_cosine_similarity`, Python RRF | Optional. Scoring all eligible vectors takes milliseconds, and no new dependency is needed. This replaces the proposed Sentence Transformers, which would add PyTorch. |
 | HTTP API | FastAPI and Uvicorn | Typed local HTTP contracts and a small startup footprint. |
 | Browser and styling | React, TypeScript, Vite and one plain CSS file | Supports the single-page result and evidence workflow without a styling or component library. |
-| Map | Leaflet with a local latitude/longitude grid | Displays source positions, pan and zoom. All geography comes from the supplied coordinates. |
+| Map | Leaflet, with outlines from the npm packages `world-atlas` (Natural Earth) and `us-atlas` (US Census Bureau), read with `topojson-client` | Displays source positions, pan and zoom over countries and states. The outlines are installed with the page, so the map works offline and sends no position to a map service. Report positions come only from the supplied coordinates. |
 | Testing and evaluation | Pytest, the test runner of Node for the text functions of the page, Python and DuckDB checks, scikit-learn/NumPy where helpful, RAGAS and an independent judge where feasible | Deterministic execution and metrics for numerical results, with an independent model for semantic audits. Custom abstention and extraction metrics remain explicit. |
 | Logging and startup | Python logging, local JSONL traces, documented single command such as `start.sh` | Support traceability and the demo without repeating extraction. The final startup command and prerequisites are `TBD`. |
 
