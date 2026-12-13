@@ -5,6 +5,7 @@ calculates every number. What they do not agree on is quarantined and counted.
 """
 
 import argparse
+import atexit
 import datetime as dt
 import json
 import logging
@@ -33,8 +34,10 @@ from evaluation.models import (
     Proposal,
     Proposals,
     RelevantBatch,
+    allow,
     different,
     prompt,
+    spent,
 )
 from evaluation.reference import UNSETTLED, Outcome, Row, Unsettled
 
@@ -459,6 +462,7 @@ def check_frozen() -> dict[str, Any]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--sample", type=int, help="only the first reports, to try the models")
+    parser.add_argument("--credits", type=float, default=0, help="dollars that may be spent")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     if (WORK / FROZEN).exists():
@@ -467,6 +471,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         b, c = Model.named("BENCHMARK_MODEL"), Model.named("EVALUATOR_MODEL")
         different(b, c)
+        allow(args.credits, b, c)
+        atexit.register(lambda: print(f"Spent: ${spent(b, c):.4f}", file=sys.stderr))
         reports = load_reports(SOURCE)[: args.sample]
         labels = make_labels(reports, b, c)
         WORK.mkdir(parents=True, exist_ok=True)

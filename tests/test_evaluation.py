@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import pytest
 
-from backend.llm.ollama import ProviderError
+from backend.llm.ollama import LimitReached, ProviderError
 from backend.schemas.storm import SourceReport
 from evaluation import benchmark, evaluate, models, reference
 from evaluation.models import Intent, LabelBatch, Labels, Meaning, Model, Proposal, Reply, _bare
@@ -366,7 +366,10 @@ class Canned(Model):
         self.replies = list(replies)
 
     def chat(self, messages, schema):
-        return self.replies.pop(0)
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
 
 
 def test_invalid_replies_are_not_kept(tmp_path, monkeypatch):
@@ -378,7 +381,25 @@ def test_invalid_replies_are_not_kept(tmp_path, monkeypatch):
     assert model.ask("s", "u", LabelBatch).reports == []  # kept, so nothing is asked
 
 
+def test_models_share_one_spending_limit():
+    one, two = Canned(), Canned()
+    one.spent, two.spent = 0.2, 0.2
+    models.allow(0.5, one, two)
+    assert one.may_pay() and two.may_pay()
+    two.spent = 0.3
+    assert not one.may_pay()
+
+
 def test_one_model_cannot_play_two_roles():
     one, two = Canned(), Canned()
     with pytest.raises(ValueError, match="different models"):
         models.different(one, two)
+
+
+def test_an_empty_reply_is_asked_for_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(models, "WORK", tmp_path)
+    monkeypatch.setattr(models, "PAUSE", 0)
+    model = Canned(ProviderError("empty"), '{"reports": []}')
+    assert model.ask("s", "u", LabelBatch).reports == []
+    with pytest.raises(LimitReached):  # waiting or paying is the user's choice
+        Canned(LimitReached("limit", None), "{}").ask("s", "other", LabelBatch)

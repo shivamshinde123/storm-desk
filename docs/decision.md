@@ -174,7 +174,8 @@ These rules settle details that the assignment leaves open. They are provisional
 | --- | --- | --- |
 | Let models B and C label and read everything without seeing each other, instead of C checking B's answers. | A checker tends to accept what it is shown. Two separate results that agree are stronger evidence. It costs twice the requests. | The free limit is too low for it. |
 | Label all 300 reports, not a sample of 20 to 50. | A question about all reports has no reference if only some are labelled. | The data grows. |
-| Use free models of Meta and Google for B and C, and NVIDIA's for the app. | Models of one developer can share mistakes. These two promise JSON but no schema, so code checks each reply and sends errors back. | They are withdrawn. |
+| Use models of Meta and Google for B and C, and NVIDIA's for the app. | Models of one developer can share mistakes. Code checks each reply and sends errors back, since not every version enforces a schema. | They are withdrawn. |
+| Run the evaluation with paid credits, up to a limit given with `--credits`. | The project owner chose it on 2026-12-13, when the free requests of the day were used up. Without the option nothing is paid. Both commands also work with free models, so the assignment can be repeated for free. Meta's newest model has only a free version, so its predecessor was used. | Never. |
 | Calculate references in `evaluation/reference.py`, without the app's normalization or SQL. | One mistake cannot hide on both sides. The conversions are written twice. | Never. |
 | Leave out a question whose result depends on a disputed label. | Its expected number would be a guess. Questions over all reports are affected most. | People check the disputed labels. |
 | Leave out "did not damage" and shares of damage by group. | The labels do not record that a report denies damage, only that it names none. | Such questions matter. |

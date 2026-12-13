@@ -6,20 +6,24 @@ and these contracts, never the app's output while references are made.
 
 import hashlib
 import json
+import logging
 import os
+import time
 import uuid
 from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from backend.llm.ollama import Message, ProviderError
+from backend.llm.ollama import LimitReached, Message, NoCredit, ProviderError
 from backend.llm.openrouter import OpenRouterProvider
 from backend.schemas.storm import DamagedAsset, EventType, TornadoRating
 
+log = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / "data" / "evaluation"  # holds words of the reports, so Git ignores it
 ATTEMPTS = 3
+PAUSE = 20.0  # seconds, so that a short network failure can pass
 
 
 def prompt(name: str) -> str:
@@ -162,15 +166,18 @@ class Model(OpenRouterProvider):
 
     # The free models of other developers promise JSON, but not a given schema.
     needs = "response_format"
-    # They may think first: some cannot do without, and a reference matters more than speed.
-    options = {"temperature": 0, "max_tokens": 32768, "reasoning": {"effort": "low"}}
+    free_only = False  # but without --credits, a paid request is refused
+    # Meta's newest model cannot answer without thinking first.
+    options = {"temperature": 0, "max_tokens": 16384, "reasoning": {"effort": "low"}}
 
     @classmethod
     def named(cls, variable: str) -> "Model":
+        if variable == "EVALUATOR_MODEL" and cls is Model:
+            cls = Evaluator
         model, key = os.environ.get(variable, "").strip(), os.environ.get("OPENROUTER_API_KEY", "")
         others = {"APP_MODEL", "BENCHMARK_MODEL", "EVALUATOR_MODEL"} - {variable}
         if not model or model in {os.environ.get(name, "").strip() for name in others}:
-            raise ProviderError(f"set {variable} to a free model that has no other role")
+            raise ProviderError(f"set {variable} to a model that has no other role")
         return cls(model, key.strip(), 300)
 
     def ask[T: Reply](self, system: str, user: str, form: type[T]) -> T:
@@ -204,7 +211,7 @@ class Model(OpenRouterProvider):
         path = WORK / "replies" / f"{hashlib.sha256(key).hexdigest()[:32]}.json"
         if path.exists():
             return json.loads(path.read_text("utf-8"))["reply"], path
-        text = self.chat(messages, {})
+        text = self._reply(messages)
         path.parent.mkdir(parents=True, exist_ok=True)
         entry: dict[str, Any] = {"model": self.identity, "messages": messages, "reply": text}
         partial = path.with_suffix(f".{uuid.uuid4().hex}.tmp")
@@ -212,14 +219,44 @@ class Model(OpenRouterProvider):
         partial.replace(path)  # an interrupted write is never read
         return text, path
 
+    def _reply(self, messages: list[Message]) -> str:
+        """Ask again if a reply is empty or a request fails: a long run should survive that."""
+        for attempt in range(1, ATTEMPTS + 1):
+            try:
+                return self.chat(messages, {})
+            except (LimitReached, NoCredit):
+                raise
+            except ProviderError as error:
+                if attempt == ATTEMPTS:
+                    raise
+                log.warning("%s: %s", self._model, error)
+                time.sleep(PAUSE * attempt)
+        raise AssertionError("unreachable")
+
     def _format(self, schema: dict[str, Any]) -> dict[str, Any]:
         return {"type": "json_object"}
+
+
+class Evaluator(Model):
+    """Model C answers at once. Gemma's thinking often filled the whole limit with no reply."""
+
+    options = Model.options | {"reasoning": {"enabled": False}}
 
 
 def _bare(text: str) -> str:
     """Drop a code fence or words around the object."""
     start, end = text.find("{"), text.rfind("}")
     return text[start : end + 1] if 0 <= start < end else text
+
+
+def allow(dollars: float, *models: OpenRouterProvider) -> None:
+    """Let the models spend this much together. Requests that already run can add a little."""
+    for model in models:
+        model.may_pay = lambda: spent(*models) < dollars
+
+
+def spent(*models: OpenRouterProvider) -> float:
+    return sum(model.spent for model in models)
 
 
 def different(*models: Any) -> None:

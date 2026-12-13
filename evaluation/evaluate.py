@@ -5,6 +5,7 @@ whether passages answer a question and whether quotes and summaries support a re
 """
 
 import argparse
+import atexit
 import json
 import logging
 import math
@@ -20,7 +21,8 @@ from backend import store
 from backend.ingestion.extract import Provider
 from backend.ingestion.load import load_reports
 from backend.ingestion.prepare import read_export
-from backend.llm.ollama import LimitReached, ProviderError
+from backend.llm.ollama import LimitReached, NoCredit, ProviderError
+from backend.llm.openrouter import OpenRouterProvider
 from backend.llm.provider import from_env
 from backend.retrieval import semantic
 from backend.schemas.api import Turn
@@ -36,8 +38,10 @@ from evaluation.models import (
     Intent,
     Model,
     RecordVerdicts,
+    allow,
     different,
     prompt,
+    spent,
 )
 from evaluation.reference import UNSETTLED, Row
 
@@ -77,10 +81,11 @@ def _ask(case: Case, done: dict[str, Case], prepared: store.Prepared, provider: 
     start = time.perf_counter()
     try:
         answer = ask(case["question"], prepared, provider, history=history)
-        if any("free request limit" in note for note in answer.limitations):
-            raise LimitReached("a part of the answer met the free limit", None)
+        causes = ("free request limit", "no credit left")
+        if any(cause in note for cause in causes for note in answer.limitations):
+            raise LimitReached("a part of the answer met the request or credit limit", None)
         result["answer"] = answer.model_dump(mode="json")
-    except LimitReached:
+    except (LimitReached, NoCredit):
         raise
     except (ProviderError, PlanError, EvidenceError, ValueError) as error:
         result["error"] = f"{type(error).__name__}: {error}"[:500]
@@ -593,6 +598,7 @@ def _intent(case: Case) -> Intent:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--run", default="first", help="a name; a known one is continued")
+    parser.add_argument("--credits", type=float, default=0, help="dollars that may be spent")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     try:
@@ -603,6 +609,10 @@ def main(argv: list[str] | None = None) -> int:
         records = read_export(store.EXPORT.read_bytes(), reports)
         provider, judge = from_env(), Model.named("EVALUATOR_MODEL")
         different(provider, judge, Model.named("BENCHMARK_MODEL"))
+        if args.credits:  # only OpenRouter can be paid
+            paid = [m for m in (provider, judge) if isinstance(m, OpenRouterProvider)]
+            allow(args.credits, *paid)
+            atexit.register(lambda: print(f"Spent: ${spent(*paid):.4f}", file=sys.stderr))
         setup = {
             "app": provider.identity,
             "embedding": provider.embedding,

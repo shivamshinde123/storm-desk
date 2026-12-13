@@ -8,6 +8,7 @@ import http.client
 import json
 import math
 import os
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -48,11 +49,12 @@ class OpenRouterProvider:
 
     needs = "structured_outputs"  # the model must support this parameter
     options: dict[str, Any] = OPTIONS
+    free_only = True  # refuse a model without a free version
 
     def __init__(
         self, model: str, key: str, timeout: float, url: str = URL, embedding_model: str = ""
     ) -> None:
-        if not model.endswith(":free"):
+        if self.free_only and not model.endswith(":free"):
             raise ProviderError(f"model {model!r} is not free; use an ID that ends in :free")
         self._url = url
         self._key = key
@@ -60,6 +62,7 @@ class OpenRouterProvider:
         # These three are set on a copy for one question.
         self.may_pay: Callable[[], bool] = lambda: False  # asked before each paid request
         self.spent = 0.0  # dollars that OpenRouter reported
+        self._lock = threading.Lock()
         self.settled = True  # whether it reported the cost of every paid request
         self._blocked_until: dict[str, float] = {}  # when a long rate limit ends, by model
         self._headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
@@ -153,11 +156,12 @@ class OpenRouterProvider:
             provider = body.get("provider", {}) | {"max_price": prices}
             return body | {"model": model, "provider": provider}
 
-        try:
-            return self._request(path, priced(body["model"], dict.fromkeys(prices, 0)))
-        except LimitReached:
-            if not self.may_pay():
-                raise
+        if body["model"].endswith(":free"):
+            try:
+                return self._request(path, priced(body["model"], dict.fromkeys(prices, 0)))
+            except LimitReached:
+                if not self.may_pay():
+                    raise
         try:
             return self._request(path, priced(body["model"].removesuffix(":free"), prices), True)
         except LimitReached as error:  # the free limit ends at another time
@@ -172,7 +176,8 @@ class OpenRouterProvider:
         usage = reply.get("usage")
         cost = usage.get("cost") if isinstance(usage, dict) else None
         if isinstance(cost, int | float):
-            self.spent += cost
+            with self._lock:  # the evaluation shares one provider between threads
+                self.spent += cost
             self.settled = settled
         elif "usage" not in reply and 400 <= status < 500 and status != 408:
             self.settled = settled  # refused before it started
