@@ -24,7 +24,8 @@ _STATES = (
 # The model sees a ranked sample of the reports, so only code may compare or count them.
 _COMPARISON = re.compile(
     r"\b(?:how many|average|percentage|deadliest|costliest"
-    r"|(?:total(?!\s+(?:loss|destruction))|highest|largest|biggest|strongest|fastest|lowest|smallest|weakest)"
+    r"|what(?:'s| is| was| were| are) the total|total loss\b(?=.*\b(?:dollars?|usd|cost|amount)\b)"
+    r"|(?:total(?!\s+(?:loss|destruction)\b)|highest|largest|biggest|strongest|fastest|lowest|smallest|weakest)"
     r"(?:\s+[\w-]+){0,3}?\s+(?:hail\w*|winds?|gusts?"
     r"|speeds?|sizes?|damages?|deaths?|injur\w*|fatalit\w*|numbers?|counts?|ratings?|reports?"
     r"|tornado\w*|storms?))\b",
@@ -60,6 +61,7 @@ _PERIOD = re.compile(
 _VAGUE = re.compile(
     r"\b(?:spring|summer|fall|autumn|winter|season|Q[1-4]|quarter of|half|early|late|mid|middle"
     r"|(?:first|second|third|fourth|last) quarter|end of|start of|beginning of|around|about"
+    r"|rest of|remainder of"
     r"|nights?|days?|week\w*"
     r"|\d{1,2} (?:January|February|March|April|May|June|July|August|September|October|November"
     r"|December))\b",
@@ -170,10 +172,15 @@ def _check_period(
     matches = list(_PERIOD.finditer(text))
     if not matches:
         return
-    if any(re.search(rf"\b(?:{_EXCLUDES})\s+$", text[: m.start()], re.I) for m in matches):
+    kept = [
+        m for m in matches if not re.search(rf"\b(?:{_EXCLUDES})\s+$", text[: m.start()], re.I)
+    ]
+    if len(kept) < len(matches):
         if not any(item.op == "ne" for item in used):
             raise ValueError("the question excludes a day; use date ne for it")
-        return
+        if not kept:
+            return
+        matches, used = kept, [item for item in used if item.op != "ne"]
     years = range(first.year, last.year + 1)
     try:
         bounds = [[_bounds(match, int(match["year"] or y)) for match in matches] for y in years]
@@ -263,6 +270,8 @@ _COUNT_WORDS = {"deaths": r"\b(?:deaths?|fatal\w*|killed)\b", "injuries": r"\bin
 
 def _check_percentage(query: Query, question: str) -> None:
     """Keep the group, which is the denominator, apart from the condition."""
+    if any(item in query.filters for item in query.percentage_of):
+        raise ValueError("the same condition is in filters and percentage_of; keep one of them")
     phrase = _GROUP.search(question)
     if not phrase:
         return
@@ -278,8 +287,9 @@ def _check_percentage(query: Query, question: str) -> None:
             return any(stored(f.value) in _values(item) for f in stated_for(item.field, group))
         return any(str(value).casefold() in group.casefold() for value in _values(item) if value)
 
+    filtered = {item.field for item in query.filters}  # such a group is already narrowed
     for item in query.percentage_of:
-        if describes_group(item):
+        if item.field not in filtered and describes_group(item):
             raise ValueError(
                 f"{item.field} describes the group in the question; put it in filters, and put "
                 "the condition whose share is asked in percentage_of"

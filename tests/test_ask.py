@@ -15,6 +15,7 @@ from backend.llm.ollama import ProviderError
 from backend.schemas.extraction import ExtractionResult, FieldResult, Identity
 from backend.schemas.plan import Claim, Plan
 from backend.schemas.storm import SourceReport, StormRecord
+from backend.workflow import checks
 from backend.workflow.ask import EvidenceError, ask, passage
 from backend.workflow.planner import PlanError
 
@@ -583,6 +584,12 @@ SPRING = [where("date", "gte", "2025-03-01"), where("date", "lt", "2025-05-01")]
          [where("date", "ne", "2025-03-15")], True),
         ("How many reports were there on any date except March 15, 2025?",
          [where("date", "eq", "2025-03-15")], False),
+        ("How many reports were there in March 2025 except March 15, 2025?",
+         [where("date", "ne", "2025-03-15")], False),
+        ("How many reports were there in March 2025 except March 15, 2025?",
+         [*MARCH, where("date", "ne", "2025-03-15")], True),
+        ("How many reports were there from March 15 through the rest of 2025?",
+         [where("date", "gte", "2025-03-15"), where("date", "lt", "2026-01-01")], True),
         ("How many reports were there in Q1 2025?",
          [where("date", "gte", "2025-01-01"), where("date", "lt", "2025-04-01")], True),
         ("How many reports were there in the first quarter of 2025?", [], False),
@@ -642,6 +649,10 @@ YEAR = [where("date", "gte", "2025-01-01"), where("date", "lt", "2026-01-01")]
         ("What percentage of reports came from Texas and had deaths?", [], [TEXAS, DEATHS], True),
         ("What percentage of the reports in 2025 came in March?", YEAR, MARCH, True),
         ("What percentage of the reports in 2025 came in March?", YEAR, APRIL, False),
+        ("What percentage of reports with at least one death recorded exactly one death?",
+         [where("deaths", "gte", 1)], [where("deaths", "eq", 1)], True),
+        ("What percentage of reports came from Texas?", [where("state", "eq", "texas")], [TEXAS],
+         False),
         ("What percentage of reports with injuries had deaths?", [],
          [where("injuries", "gt", 0), DEATHS], False),
         ("What percentage of reports with winds over 60 mph had deaths?", [],
@@ -657,7 +668,7 @@ def test_a_percentage_keeps_its_group_apart_from_its_condition(
     if accepted:
         answer = ask(question, prepared, Script(plan))
         expected = {
-            "and had": 20, "came in": 60, "recorded": 50, "with": 100, "were": 40,
+            "at least": 100, "and had": 20, "came in": 60, "recorded": 50, "with": 100, "were": 40,
             "March": Decimal(100) / 3,
         }
         assert answer.computed.value == next(v for k, v in expected.items() if k in question)
@@ -708,6 +719,20 @@ def test_a_text_search_can_describe_a_total_loss(prepared):
         route="retrieval", retrieval_query="barn",
     )
     assert answer.status == "answerable"
+
+
+@pytest.mark.parametrize(
+    ("question", "refused"),
+    [
+        ("What was the total loss from storms in dollars?", True),
+        ("What were the total losses?", True),
+        ("Describe the total loss from tornadoes in Kansas.", False),
+        ("Describe the largest tree that fell.", False),
+        ("What was the highest reported wind gust?", True),
+    ],
+)
+def test_only_calculations_are_refused_as_a_text_search(question, refused):
+    assert bool(checks._COMPARISON.search(question)) == refused
 
 
 def test_a_text_search_cannot_answer_a_comparison(prepared):

@@ -893,9 +893,9 @@ _ALL_DENIED = re.compile(
 )
 # Anything else before the denial can be the one thing that was not damaged.
 _NO_OWNER = re.compile(
-    r"(?:\s*\b(?:there|was|were|is|are|however|fortunately|additionally|although|though|but|and|the"
-    r"|a|an|this|that|it|tornado|storm|event|hail|winds?|caused|causing|produced|producing|did|do)\b)*"
-    r"\s*",
+    r"(?:[\s,]*\b(?:there|was|were|is|are|however|fortunately|additionally|although|though|but|and|the"
+    r"|a|an|this|that|it|tornado|(?:thunder)?storms?|severe|strong|high|event|hail|winds?|caused|causing|produced|producing|did|do)\b)*"
+    r"[\s,]*",
     re.I,
 )
 _DAMAGE_CUE = re.compile(
@@ -926,7 +926,7 @@ def _denies_all(text: str, quote: str) -> bool:
     start = text.index(quote)
     sentence = _sentence(text, (start, start + len(quote)))
     for denial in _ALL_DENIED.finditer(sentence):
-        before = re.split(r"[.;,]|\b(?:and|but)\b", sentence[: denial.start()])[-1]
+        before = sentence[: denial.start()]
         after = re.split(r"[.;,]", sentence[denial.end() :])[0]
         named = any(
             re.search(words, after, re.I)
