@@ -62,7 +62,7 @@ def show(value: Any, field: str | None = None) -> str:
     if field == "property_damage_usd":
         return f"${value}"
     unit = {"hail_size_in": " inches", "wind_speed_mph": " mph"}.get(field or "", "")
-    return f"{value}{unit}"
+    return f"{value} inch" if (value, unit) == ("1", " inches") else f"{value}{unit}"
 
 
 def reports(count: int) -> str:

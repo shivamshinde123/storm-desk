@@ -689,7 +689,17 @@ def test_deduplicates_damage_and_keeps_valid_evidence():
 
 def test_separates_no_damage_from_unknown_damage():
     text = "No damage to homes was reported."
-    assert normalize_damaged(text, [], text)[0].status == "explicit_none"
+    for denial, status in {
+        "No damage was reported at the time.": "explicit_none",
+        "However, no damages, injuries, or deaths were reported.": "explicit_none",
+        "There was no damage to evaluate.": "explicit_none",
+        text: "not_stated",  # it says nothing about trees
+        "No tree damage was reported.": "not_stated",
+        "The gazebo had no damage.": "not_stated",
+        "There was no additional damage.": "not_stated",
+    }.items():
+        assert normalize_damaged(denial, [], denial)[0].status == status, denial
+    assert normalize_damaged("The barn had no damage.", [], "no damage")[0].status == "not_stated"
     assert normalize_damaged(text, [], None)[0].status == "not_stated"
     denied = AssetCandidate(quote="No damage to homes", category="homes")
     assert normalize_damaged(text, [denied], None)[0].status == "failed"

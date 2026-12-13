@@ -33,7 +33,8 @@ FILTERS
 All filters apply together: {"field", "op", "value"}.
 - op: eq, ne, in (value is a list), known and unknown (value null). gt, gte, lt and lte work
   only for numbers, date, time and tornado_rating.
-- Add a filter only for a condition that the question states. Use eq for one state.
+- Add a filter only for a condition that the question states. Use eq for one
+  state, in for several, and ne only for something that the question excludes.
 - A period uses date gte its first day and date lt the day after its last day. March 2025 is
   gte 2025-03-01 and lt 2025-04-01.
 - Copy a size, speed or amount as the user wrote it, with its unit: "60 knots", "golf ball",

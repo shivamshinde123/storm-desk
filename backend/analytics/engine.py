@@ -10,14 +10,14 @@ import datetime as dt
 import re
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, NamedTuple, get_args
 
 import duckdb
 
-from backend.ingestion.normalize import question_value, question_values
+from backend.ingestion.normalize import question_value, stated_for
 from backend.schemas.answer import Computed, Group, ReportValue
-from backend.schemas.plan import EXTRACTED, NUMERIC, Filter, Plan
+from backend.schemas.plan import COUNTS, EXTRACTED, NUMERIC, Filter, Plan
 from backend.schemas.storm import DamagedAsset, EventType, TornadoRating
 
 UNITS = {
@@ -39,7 +39,7 @@ _KEYS = {
     "damaged": "unnest(CASE WHEN len(damaged) = 0 THEN [NULL] ELSE damaged END)",
 }
 
-STORED = Decimal("0.000001")  # the scale of the decimal columns in store.TABLE
+STORED = Decimal("0.000001")  # the decimal columns in store.TABLE, which round half up
 
 type Sql = tuple[str, list[Any]]
 
@@ -97,26 +97,35 @@ def _label(field: str, raw: str) -> str:
     raise ValueError(f"{raw!r} is not a value of {field}; use one of {', '.join(_LABELS[field])}")
 
 
-_STRICT = re.compile(
-    r"\b(?:over|under|above|below|exceed\w*|(?:more|greater|larger|bigger|higher|stronger|faster"
-    r"|less|fewer|smaller|lower|weaker) than)\b",
-    re.I,
-)
-_INCLUSIVE = re.compile(
-    r"\b(?:at least|at most|minimum|maximum|up to|no (?:more|less|fewer) than|from|between"
-    r"|or (?:more|greater|larger|bigger|higher|stronger|above|over|less|fewer|smaller|lower|below"
-    r"|under))\b",
-    re.I,
-)
+# "With deaths" states no figure. These are the ways to write that a value is or is not zero.
+_PRESENCE = {("gt", 0), ("ne", 0), ("eq", 0), ("lte", 0)}
+_COUNT_PRESENCE = _PRESENCE | {("gte", 1), ("lt", 1)}
 
 
-def _boundary(op: str, question: str) -> str:
-    """Make "over 50" exclude 50 and "at least 50" include it. Leave mixed wording alone."""
-    strict, inclusive = bool(_STRICT.search(question)), bool(_INCLUSIVE.search(question))
-    if strict == inclusive:
+def _checked(field: str, op: str, value: Decimal, question: str) -> str:
+    """Return the operator that the question states for this value.
+
+    Raise ValueError for a value or a direction that the model changed or invented. The limit
+    itself follows the wording: "over 50" excludes 50 and "at least 50" includes it.
+    """
+    items = stated_for(field, question)
+    same = [item for item in items if item.value.quantize(STORED, ROUND_HALF_UP) == value]
+    if not same:
+        # A count can stand next to another figure, as in "winds over 60 and any deaths".
+        named = [item for item in items if item.counts] if field in COUNTS else items
+        if not named and (op, value) in (_COUNT_PRESENCE if field in COUNTS else _PRESENCE):
+            return op
+        raise ValueError(
+            f"{field} {op} {value.normalize():f} is not in the question; copy the value and unit "
+            "as written"
+        )
+    asked = {item.op for item in same}
+    if op == "in" or len(asked) != 1 or None in asked or op in asked:
         return op
-    changes = {"gte": "gt", "lte": "lt"} if strict else {"gt": "gte", "lt": "lte"}
-    return changes.get(op, op)
+    [wanted] = asked
+    if {op, wanted} in ({"gt", "gte"}, {"lt", "lte"}):
+        return wanted
+    raise ValueError(f"the question asks for {field} {wanted}, not {op}")
 
 
 def resolve(connection: duckdb.DuckDBPyConnection, plan: Plan, question: str) -> Query:
@@ -155,17 +164,20 @@ def resolve(connection: duckdb.DuckDBPyConnection, plan: Plan, question: str) ->
                 if field == "hail_size_in"
                 else f"The supplied rules cannot convert “{text}”. What is it in mph or knots?"
             )
-        return value.quantize(STORED)
+        return value.quantize(STORED, ROUND_HALF_UP)
 
     def condition(item: Filter) -> Condition:
         if item.value is None:
             return Condition(item.field, item.op, None)
         if isinstance(item.value, list):
-            return Condition(item.field, item.op, [typed(item.field, raw) for raw in item.value])
+            values = [typed(item.field, raw) for raw in item.value]
+            if item.field in NUMERIC:
+                for value in values:
+                    _checked(item.field, "in", value, question)
+            return Condition(item.field, item.op, values)
         value, op = typed(item.field, item.value), item.op
-        stated = item.field in NUMERIC and question_values(item.field, question)
-        if stated and value in {number.quantize(STORED) for number in stated}:
-            op = _boundary(op, question)
+        if item.field in NUMERIC:
+            op = _checked(item.field, op, value, question)
         return Condition(item.field, op, value)
 
     filters = [condition(item) for item in plan.filters]
@@ -351,7 +363,9 @@ def _groups(
         if None in row.key:
             lost.update(row.matching)
             continue
-        about[row.key] = row.extremes or row.matching
+        # "Which state had the highest" asks about the state. Without a limit, the question is
+        # about the extreme of each group.
+        about[row.key] = row.matching if query.plan.limit else row.extremes or row.matching
         groups.append(
             Group(
                 key=dict(zip(keys, row.key, strict=True)),

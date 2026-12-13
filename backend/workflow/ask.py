@@ -11,7 +11,6 @@ import sys
 import time
 import uuid
 from collections.abc import Sequence
-from decimal import Decimal
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -21,13 +20,13 @@ from backend import store
 from backend.analytics import engine
 from backend.analytics.engine import NeedsClarification, Query, Result
 from backend.ingestion.extract import Provider
-from backend.ingestion.normalize import quantities, quote_problem
+from backend.ingestion.normalize import quote_problem
 from backend.llm.ollama import OllamaProvider, ProviderError
-from backend.retrieval.lexical import LexicalIndex, tokenize
+from backend.retrieval.lexical import LexicalIndex
 from backend.schemas.answer import Answer, Evidence, MapPoint
 from backend.schemas.plan import EXTRACTED, Claim, Claims
 from backend.workflow import render
-from backend.workflow.planner import COMPARISON, PlanError, describe_problem, make_query
+from backend.workflow.planner import PlanError, describe_problem, make_query
 
 PROMPT = (Path(__file__).resolve().parents[2] / "prompts" / "synthesis.md").read_text("utf-8")
 SCHEMA = Claims.model_json_schema()
@@ -127,58 +126,49 @@ class Reading(NamedTuple):
     failure: RuntimeError | None  # why there is no checked reply
 
 
-_NEGATION = re.compile(r"\b(?:no|not|none|never|without|nobody|cannot)\b|n[’']t\b", re.I)
+# A period after one of these does not end the sentence.
+_SENTENCE_END = re.compile(
+    r"(?<=[.!?])(?<!\b[A-Z]\.)(?<!\b(?:St|Mt|Ft|Dr|Mr|Rd|Co|No|Jr)\.)(?<!\b(?:Mrs|Ave|Hwy)\.)"
+    r"[\"”')]*\s+(?=[A-Z0-9\"“'(])|\n\s*\n"
+)
 
 
-def _unsupported_figure(statement: str, quote: str) -> bool:
-    """Whether the statement has a number, or a number with a unit, that the quote lacks."""
-    statement = re.sub(r"\bno one\b", "nobody", statement, flags=re.I)
-    stated = quantities(quote)
-    if re.search(r"\b(?:an?|single)\b", quote, re.I):
-        stated.append((Decimal(1), None))  # "a barn" supports "one barn"
-    numbers = {number for number, _ in stated}
-    return any(
-        (number, unit) not in stated if unit else number not in numbers
-        for number, unit in quantities(statement)
-    )
+def passage(claim: Claim, narratives: dict[str, str]) -> str:
+    """Return the full sentences around the quote, or raise ValueError if it is not in the report.
 
-
-def check_claim(claim: Claim, narratives: dict[str, str]) -> str | None:
-    """Return why a claim cannot be shown, or None.
-
-    This proves the report, the exact words and the figures. Shared wording and the same use
-    of negation reject many quotes about something else, but they do not prove the meaning.
+    The answer shows these sentences and no words of the model. Text checks cannot prove that a
+    paraphrase keeps the meaning, and a part of a sentence can lose its "no".
     """
     if claim.report_id not in narratives:
-        return f"{claim.report_id!r} is not one of the given reports"
-    if problem := quote_problem(narratives[claim.report_id], claim.quote):
-        return f"{claim.report_id} {claim.quote!r}: {problem}"
-    if not claim.statement.strip():
-        return f"{claim.report_id}: the statement is blank"
-    label = f"{claim.report_id} {claim.statement!r}"
-    if _unsupported_figure(claim.statement, claim.quote):
-        return f"{label}: it has a number or unit that its quote lacks"
-    compared = {word.lower() for word in COMPARISON.findall(claim.statement)}
-    if compared - {word.lower() for word in COMPARISON.findall(claim.quote)}:
-        return f"{label}: it compares or totals, which its quote does not"
-    terms = {term for term in tokenize(claim.statement) if len(term) > 3}
-    related = [
-        part
-        for part in re.split(r"(?<=[.!?;])\s+|\bbut\b", claim.quote)
-        if terms & set(tokenize(part))
-    ]
-    if not related:
-        return f"{label}: it shares no wording with its quote"
-    negated = bool(_NEGATION.search(claim.statement))
-    if all(bool(_NEGATION.search(part)) != negated for part in related):
-        return f"{label}: only one of the statement and the quote has a negation"
-    return None
+        raise ValueError(f"{claim.report_id!r} is not one of the given reports")
+    text = narratives[claim.report_id]
+    if problem := quote_problem(text, claim.quote):
+        raise ValueError(f"{claim.report_id} {claim.quote!r}: {problem}")
+    quote = claim.quote.strip()
+    start = text.index(quote)
+    ends = [0, *(match.end() for match in _SENTENCE_END.finditer(text)), len(text)]
+    first = max(end for end in ends if end <= start)
+    last = min(end for end in ends if end >= start + len(quote))
+    return text[first:last].strip()
+
+
+def _checked(claims: Sequence[Claim], narratives: dict[str, str]) -> tuple[list[Claim], list[str]]:
+    """Return the passages without repeats, and the problems of the quotes that failed."""
+    valid, problems = {}, []
+    for claim in claims:
+        try:
+            text = passage(claim, narratives)
+        except ValueError as error:
+            problems.append(str(error))
+        else:
+            valid[claim.report_id, text] = Claim(report_id=claim.report_id, quote=text)
+    return list(valid.values()), problems
 
 
 def _read(
     question: str, ids: Sequence[str], connection: duckdb.DuckDBPyConnection, provider: Provider
 ) -> Reading:
-    """Ask the model for quoted claims about the first of these reports that fit."""
+    """Ask the model which passages answer the question, in the first of these reports that fit."""
     rows = connection.execute(
         "SELECT id, original_text, state, county, date FROM storm_reports"
         " WHERE id IN (SELECT unnest(?::VARCHAR[]))",
@@ -213,9 +203,7 @@ def _read(
         except ValueError as error:
             found = [describe_problem(error)]
         else:
-            checks = [check_claim(claim, narratives) for claim in claims]
-            valid = [claim for claim, problem in zip(claims, checks, strict=True) if not problem]
-            found = [problem for problem in checks if problem]
+            valid, found = _checked(claims, narratives)
             dropped = len(found)
             if valid or not found:
                 return Reading(read, valid, dropped, None)
@@ -228,18 +216,18 @@ def _read(
                 + "Return the complete corrected JSON object.",
             },
         ]
-    return Reading(read, [], dropped, EvidenceError("no statement passed the evidence checks"))
+    return Reading(read, [], dropped, EvidenceError("no quote passed the evidence checks"))
 
 
-def _statements(claims: Sequence[Claim]) -> str:
-    return "\n".join(f"- {claim.report_id}: {claim.statement.strip()}" for claim in claims)
+def _passages(claims: Sequence[Claim]) -> str:
+    return "\n".join(f"- {claim.report_id}: “{' '.join(claim.quote.split())}”" for claim in claims)
 
 
 def _claim_evidence(claims: Sequence[Claim]) -> list[Evidence]:
     return [
         Evidence(
             report_id=claim.report_id,
-            field_or_claim=claim.statement.strip(),
+            field_or_claim="description",
             quote=claim.quote,
             evidence_kind="narrative",
         )
@@ -250,7 +238,7 @@ def _claim_evidence(claims: Sequence[Claim]) -> list[Evidence]:
 def _dropped_note(reading: Reading) -> list[str]:
     if not reading.claims or not reading.dropped:
         return []
-    return [f"{reading.dropped} statements were left out because they failed the evidence checks."]
+    return [f"{reading.dropped} quotes were left out because the reports do not contain them."]
 
 
 def _rank(index: LexicalIndex, query: str, eligible: Sequence[str]) -> tuple[list[str], list[str]]:
@@ -298,7 +286,7 @@ def _retrieve(
             "ranked word search. Other relevant reports may exist."
         )
     if reading.claims:
-        status, answer = "answerable", _statements(reading.claims)
+        status, answer = "answerable", f"The reports say:\n{_passages(reading.claims)}"
         notes += _dropped_note(reading)
     else:
         status = "unanswerable"
@@ -354,14 +342,22 @@ def _analyze(
         # winning state, these include its reports without a value for the metric.
         described = result.described
         _, candidates = _rank(index, query.plan.retrieval_query or question, described)
-        reading = _read(question, candidates, connection, provider)
+        if query.plan.operation in ("minimum", "maximum"):
+            # The report that holds the result comes first, whatever the search ranks higher.
+            candidates = list(dict.fromkeys([*result.contributing, *candidates]))[:TOP_K]
+        # Otherwise a small model quotes the calculated value again and skips the description.
+        task = (
+            f"{question}\nThe number is already calculated. Quote the passages that describe the "
+            "rest, such as what happened or what was damaged."
+        )
+        reading = _read(task, candidates, connection, provider)
         if len(reading.read) < len(described):
             notes.append(
                 f"The description uses {len(reading.read)} of the "
                 f"{render.reports(len(described))} that the result is about."
             )
         if reading.claims:
-            answer += f"\n\nFrom the reports:\n{_statements(reading.claims)}"
+            answer += f"\n\nThe reports say:\n{_passages(reading.claims)}"
             sources += _claim_evidence(reading.claims)
             contributing = sorted({*contributing, *(c.report_id for c in reading.claims)})
             notes += _dropped_note(reading)

@@ -94,28 +94,48 @@ class Plan(Contract):
     @model_validator(mode="before")
     @classmethod
     def _rewrite(cls, data: Any) -> Any:
-        """Rewrite two invalid forms that have one clear meaning.
+        """Rewrite invalid forms that have one clear meaning.
 
         A small model often repeats them after a correction request.
         """
         if not isinstance(data, dict):
             return data
         data = dict(data)
-        ranked = {"maximum": "desc", "minimum": "asc"}.get(data.get("operation"))
-        if ranked and not data.get("group_by") and data.get("sort") in (None, ranked):
+        operation, limit = data.get("operation"), data.get("limit")
+        ranked = {"maximum": "desc", "minimum": "asc"}.get(str(operation))
+        plain = type(limit) in (int, type(None)) and not data.get("group_by")
+        if ranked and plain and data.get("sort") in (None, ranked):
             # "Maximum, limit 3" is a list of the top three. A limit of 1 is the maximum itself.
-            if data.get("limit") in (None, 1):
+            if limit in (None, 1):
                 data |= {"sort": None, "limit": None}
             else:
                 data |= {"operation": "list_reports", "sort": ranked}
         filters, query = data.get("filters"), data.get("retrieval_query")
-        if data.get("route") == "retrieval" and isinstance(filters, list) and query:
-            # An asset in a text search is a search word, not a decision of the extraction.
-            assets = [f for f in filters if isinstance(f, dict) and f.get("field") == "damaged"]
-            words = [f["value"] for f in assets if isinstance(f.get("value"), str)]
-            words += [w for f in assets if isinstance(f.get("value"), list) for w in f["value"]]
-            data["filters"] = [item for item in filters if item not in assets]
-            data["retrieval_query"] = " ".join(map(str, [query, *words]))
+        share = data.get("percentage_of")
+        if type(filters) is list and type(share) is list and share:
+            if operation in ("count_reports", "count_known", "list_reports"):
+                # Nothing is divided, so the condition is one more filter.
+                data |= {"filters": [*filters, *(f for f in share if f not in filters)]}
+                data["percentage_of"] = []
+            elif operation == "percentage" and (rest := [f for f in share if f not in filters]):
+                data["percentage_of"] = rest  # a repeated condition describes the group
+            elif operation == "percentage":
+                # A share of reports that all meet the condition is never asked.
+                data["filters"] = [f for f in filters if f not in share]
+        if data.get("route") == "retrieval" and type(filters) is list and type(query) is str:
+            # An asset in a text search is a search word, not a decision of the extraction. An
+            # exclusion cannot become one, so it stays and fails the check below.
+            shapes = {"eq": str, "in": list}
+            wanted = [
+                f
+                for f in filters
+                if isinstance(f, dict)
+                and f.get("field") == "damaged"
+                and isinstance(f.get("value"), shapes.get(str(f.get("op")), ()))
+            ]
+            words = [w for f in wanted for w in (f["value"] if f["op"] == "in" else [f["value"]])]
+            data["filters"] = [item for item in filters if item not in wanted]
+            data["retrieval_query"] = " ".join([query, *map(str, words)])
         return data
 
     @model_validator(mode="after")
@@ -134,7 +154,8 @@ class Plan(Contract):
             if fields := {item.field for item in self.filters} - SEARCHABLE:
                 raise ValueError(
                     f"retrieval cannot filter by {', '.join(sorted(fields))}. Put a description in "
-                    "retrieval_query instead. For a number, use analytical with list_reports"
+                    "retrieval_query instead. For a number or an exclusion, use analytical with "
+                    "list_reports, or hybrid to describe those reports"
                 )
         return self
 
@@ -171,7 +192,6 @@ class Plan(Contract):
 class Claim(Contract):
     report_id: str
     quote: str
-    statement: str
 
 
 class Claims(Contract):

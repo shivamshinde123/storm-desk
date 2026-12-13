@@ -2,6 +2,7 @@
 
 import datetime as dt
 import json
+import re
 from decimal import Decimal
 
 import pytest
@@ -14,7 +15,7 @@ from backend.llm.ollama import ProviderError
 from backend.schemas.extraction import ExtractionResult, FieldResult, Identity
 from backend.schemas.plan import Claim, Plan
 from backend.schemas.storm import SourceReport, StormRecord
-from backend.workflow.ask import EvidenceError, ask, check_claim
+from backend.workflow.ask import EvidenceError, ask, passage
 from backend.workflow.planner import PlanError
 
 PLAN = {
@@ -141,16 +142,19 @@ def where(field, op, value=None):
     return {"field": field, "op": op, "value": value}
 
 
-def run(prepared, *claims, **plan):
+def run(prepared, *claims, question="A question?", **plan):
     """Ask with one scripted plan, and then scripted synthesis replies."""
     script = Script(PLAN | plan, *claims)
-    result = ask("A question?", prepared, script)
+    result = ask(question, prepared, script)
     assert not script.replies, "not every scripted reply was used"
     return result
 
 
+FIRST = "A tornado with winds of 60 knots destroyed two homes and a barn."
+
+
 def claims(*items):
-    return {"claims": [dict(zip(("report_id", "quote", "statement"), i, strict=True))
+    return {"claims": [dict(zip(("report_id", "quote"), i, strict=True))
                        for i in items]}
 
 
@@ -268,7 +272,7 @@ def test_stated_absence_of_damage_is_cited_and_is_not_unknown(prepared):
     unknown = run(prepared, operation="count_reports", filters=[where("damaged", "unknown")])
     assert unknown.matching_report_ids == ["T-3", "T-4"]
     others = run(
-        prepared, operation="list_reports",
+        prepared, question="Which homes were not damaged in T-5?", operation="list_reports",
         filters=[where("damaged", "ne", "homes"), where("id", "eq", "T-5")],
     )
     assert [(s.field_or_claim, s.quote) for s in others.sources] == [
@@ -288,7 +292,10 @@ def test_damaged_asset_filter_separates_no_from_unknown(prepared):
     # T-2 names another asset and T-5 denies damage, so both are a no.
     assert (homes.matching_report_ids, homes.computed.undetermined_reports) == (["T-1"], 2)
     assert [s.quote for s in homes.sources] == ["destroyed two homes"]
-    others = run(prepared, operation="count_reports", filters=[where("damaged", "ne", "homes")])
+    others = run(
+        prepared, question="How many reports do not show damaged homes?",
+        operation="count_reports", filters=[where("damaged", "ne", "homes")],
+    )
     assert (others.matching_report_ids, others.computed.undetermined_reports) == (["T-2", "T-5"], 2)
 
 
@@ -430,13 +437,22 @@ def test_unreadable_question_values_are_errors(field, raw):
         ("Hail over 2 in?", "hail_size_in", "2 in", True),
         ("Damage above $10,000?", "property_damage_usd", 10000, True),
         ("More than two deaths?", "deaths", 2, True),
-        ("Reports with deaths?", "deaths", 0, True),
+        ("Winds over 69 mph?", "wind_speed_mph", 0, False),
+        ("Winds of at least 1 knot?", "wind_speed_mph", "1 mph", False),
+        ("Hail over 1¾ inches?", "hail_size_in", "1", False),
+        ("Hail over 1¾ inches?", "hail_size_in", "1¾ inches", True),
+        ("Over one million, two hundred thousand dollars?", "property_damage_usd", "$1.2 million",
+         True),
+        ("More than 2 deaths?", "deaths", 0, False),
     ],
 )
 def test_a_value_that_the_question_does_not_state_is_refused(
     prepared, question, field, raw, accepted
 ):
-    plan = PLAN | {"operation": "count_reports", "filters": [where(field, "gte", raw)]}
+    op = "gt" if re.search("over|more than|above|with deaths", question, re.I) else "gte"
+    plan = PLAN | {"operation": "count_reports", "filters": [where(field, op, raw)]}
+    if "between" in question:
+        plan["filters"].append(where(field, "lte", "60 knots"))
     if accepted:
         assert ask(question, prepared, Script(plan)).route == "analytical"
     else:
@@ -444,16 +460,14 @@ def test_a_value_that_the_question_does_not_state_is_refused(
             ask(question, prepared, Script(plan, plan))
 
 
-def test_fractional_thresholds_use_the_stored_precision(prepared):
+@pytest.mark.parametrize("size", ["1/3", "2.0000005", "2.0000015"])
+def test_fractional_thresholds_use_the_stored_precision(prepared, size):
+    raw = f"{size} inches"
+    plan = PLAN | {"operation": "count_reports", "filters": [where("hail_size_in", "eq", raw)]}
     with prepared.connection.cursor() as connection:
-        plan = Plan.model_validate(
-            PLAN | {
-                "operation": "count_reports",
-                "filters": [where("hail_size_in", "eq", "1/3 inch")],
-            }
-        )
-        [condition] = resolve(connection, plan, "Hail of 1/3 inch?").filters
-        stored = connection.execute("SELECT (1.0 / 3)::DECIMAL(18, 6)").fetchone()[0]
+        [condition] = resolve(connection, Plan.model_validate(plan), f"Hail of {raw}?").filters
+        exact = question_value("hail_size_in", raw)
+        stored = connection.execute("SELECT ?::DECIMAL(18, 6)", [exact]).fetchone()[0]
     assert condition.value == stored
 
 
@@ -525,8 +539,137 @@ def test_clear_but_invalid_forms_are_rewritten():
 )
 def test_a_plan_that_drops_a_stated_condition_is_refused(prepared, question, filters):
     plan = PLAN | {"operation": "count_reports", "filters": filters}
-    with pytest.raises(PlanError, match="no filter uses it"):
+    with pytest.raises(PlanError, match="no filter uses it|date filters"):
         ask(question, prepared, Script(plan, plan))
+
+
+MARCH = [where("date", "gte", "2025-03-01"), where("date", "lt", "2025-04-01")]
+APRIL = [where("date", "gte", "2025-04-01"), where("date", "lt", "2025-05-01")]
+SPRING = [where("date", "gte", "2025-03-01"), where("date", "lt", "2025-05-01")]
+
+
+@pytest.mark.parametrize(
+    ("question", "filters", "accepted"),
+    [
+        ("How many reports were there in March?", MARCH, True),
+        ("How many reports were there in march 2025?", MARCH, True),
+        ("How many reports were there in March?", APRIL, False),
+        ("How many reports were there in 2025?", [], True),  # all supplied reports
+        ("How many reports were there in 2024?", [], False),
+        ("How many reports were there after March?", [where("date", "gt", "2025-03-31")], True),
+        ("How many reports were there after March?", [where("date", "lt", "2025-03-01")], False),
+        ("How many reports were there since March 15?", [where("date", "gte", "2025-03-15")], True),
+        ("How many reports were there before April?", [where("date", "lt", "2025-04-01")], True),
+        ("How many reports were there between March and April?", SPRING, True),
+        ("How many reports were there in March or April?", SPRING, True),
+        ("How many reports were there in March or May?", SPRING, False),
+        ("How many reports were there on March 15th?", [where("date", "eq", "2025-03-15")], True),
+        ("How many reports were there on 2025-03-15?", [where("date", "eq", "2025-03-01")], False),
+        ("How many reports were there in December?",
+         [where("date", "gte", "2025-12-01"), where("date", "lt", "2026-01-01")], True),
+        ("How many reports were there in late March?", [where("date", "gte", "2025-03-20")], True),
+        ("May I see how many reports there are?", [], True),
+        ("How many reports are from Decatur?", [], True),
+        ("What does SD-2025 say?", [where("id", "eq", "SD-2025")], True),
+        ("How many reports are from Hawaii?", [], False),
+        ("How many EF2 tornado reports are there?", [where("event_type", "eq", "Tornado")], False),
+        ("How many reports are from Texas?", [where("state", "ne", "Texas")], False),
+        ("How many reports are not from Texas?", [where("state", "ne", "Texas")], True),
+        ("How many reports are not from Texas?", [where("state", "eq", "Texas")], False),
+        ("How many reports are from Texas County?", [where("county", "eq", "Texas")], True),
+        ("How many reports are from Texas or Ohio?", [where("state", "in", ["Texas", "Ohio"])],
+         True),
+        ("How many reports are from Texas or Ohio?",
+         [where("state", "eq", "Texas"), where("state", "eq", "Ohio")], False),
+        ("Winds over 60 mph and any deaths?",
+         [where("wind_speed_mph", "gt", "60 mph"), where("deaths", "gt", 0)], True),
+        ("Winds over 60 mph and more than 2 deaths?", [where("wind_speed_mph", "gt", "60 mph")],
+         False),
+        ("Which of the top 3 reports had deaths?", [where("deaths", "gte", 1)], True),
+        ("Which 2025 reports had deaths?", [where("deaths", "gt", 0)], True),
+    ],
+)
+def test_filters_must_fit_the_conditions_in_the_question(prepared, question, filters, accepted):
+    plan = PLAN | {"operation": "count_reports", "filters": filters}
+    if accepted:
+        assert ask(question, prepared, Script(plan)).route == "analytical"
+    else:
+        with pytest.raises(PlanError):
+            ask(question, prepared, Script(plan, plan))
+
+
+TEXAS, DEATHS = where("state", "eq", "Texas"), where("deaths", "gt", 0)
+
+
+@pytest.mark.parametrize(
+    ("question", "filters", "share", "accepted"),
+    [
+        ("What percentage of Texas reports recorded deaths?", [TEXAS], [DEATHS], True),
+        ("What percentage of Texas reports recorded deaths?", [], [TEXAS, DEATHS], False),
+        ("What percentage of Texas reports recorded deaths?", [TEXAS], [TEXAS, DEATHS], True),
+        ("What percentage of Texas reports recorded deaths?", [DEATHS], [TEXAS], False),
+        ("What percentage of Texas reports recorded deaths?", [TEXAS, DEATHS], [DEATHS], True),
+        ("What percentage of reports with deaths were from Texas?", [DEATHS], [TEXAS], True),
+        ("What percentage of reports were from Texas?", [], [TEXAS], True),
+        ("What percentage of March reports had deaths?", MARCH, [DEATHS], True),
+        ("What percentage of March reports had deaths?", [DEATHS], MARCH, False),
+    ],
+)
+def test_a_percentage_keeps_its_group_apart_from_its_condition(
+    prepared, question, filters, share, accepted
+):
+    plan = PLAN | {"operation": "percentage", "filters": filters, "percentage_of": share}
+    if accepted:
+        answer = ask(question, prepared, Script(plan))
+        expected = {"recorded": 50, "with": 100, "were": 40, "March": Decimal(100) / 3}
+        assert answer.computed.value == next(v for k, v in expected.items() if k in question)
+    else:
+        with pytest.raises(PlanError):
+            ask(question, prepared, Script(plan, plan))
+
+
+def test_a_count_uses_its_condition_as_a_filter_wherever_the_plan_puts_it(prepared):
+    answer = run(
+        prepared, question="How many Texas reports had deaths?", operation="count_reports",
+        filters=[TEXAS], percentage_of=[DEATHS],
+    )
+    assert answer.matching_report_ids == ["T-3"]
+
+
+def test_malformed_plans_get_the_normal_repair(prepared):
+    good = PLAN | {"operation": "count_reports"}
+    for bad in (
+        {"operation": []},
+        {"operation": "maximum", "metric": "wind_speed_mph", "limit": True},
+        {"route": "retrieval", "retrieval_query": ["x"]},
+        {"route": "retrieval", "retrieval_query": "x", "filters": [where("damaged", "in", 3)]},
+        {"route": "retrieval", "retrieval_query": "x", "filters": [{"field": "damaged", "op": "eq"}]},
+        {"operation": "count_reports", "filters": [where("deaths", "gt", "9" * 60)]},
+    ):
+        question = f"More than {'9' * 60} deaths?" if bad.get("operation") == "count_reports" else "A question?"
+        script = Script(PLAN | bad, good)
+        try:
+            assert ask(question, prepared, script).computed.value == 5
+        except PlanError:
+            assert question != "A question?"  # the good plan drops the figure, so it is refused too
+        assert len(script.messages) == 2
+
+
+def test_an_asset_exclusion_is_not_turned_into_a_search_word(prepared):
+    plan = PLAN | {
+        "route": "retrieval", "retrieval_query": "damage",
+        "filters": [where("damaged", "ne", "homes")],
+    }
+    with pytest.raises(PlanError, match="cannot filter by damaged"):
+        ask("Describe the damage where homes were not damaged.", prepared, Script(plan, plan))
+
+
+def test_a_text_search_can_describe_a_total_loss(prepared):
+    answer = run(
+        prepared, claims(("T-1", "a barn")), question="What caused the total loss of the barn?",
+        route="retrieval", retrieval_query="barn",
+    )
+    assert answer.status == "answerable"
 
 
 def test_a_text_search_cannot_answer_a_comparison(prepared):
@@ -542,11 +685,21 @@ def test_a_text_search_cannot_answer_a_comparison(prepared):
         ("Winds over 69 mph?", "gte", []),
         ("Winds of at least 69 mph?", "gt", ["T-1", "T-2"]),
         ("Winds of 69 mph or more?", "gte", ["T-1", "T-2"]),
+        ("Winds of 69+ mph?", "gt", ["T-1", "T-2"]),
+        ("Which reports from Ford County had winds <= 69 mph?", "lt", ["T-1", "T-2"]),
+        ("Which reports from Ford County had winds < 69 mph?", "lt", []),
+        ("Winds of no more than 69 mph?", "lte", ["T-1", "T-2"]),
+        ("Winds over 69 mph?", "lt", None),
+        ("Winds under 69 mph?", "gte", None),
     ],
 )
 def test_boundary_wording_decides_whether_the_limit_is_included(prepared, question, op, expected):
     plan = {"operation": "count_reports", "filters": [where("wind_speed_mph", op, "69 mph")]}
-    assert ask(question, prepared, Script(PLAN | plan)).matching_report_ids == expected
+    if expected is None:
+        with pytest.raises(PlanError, match="the question asks for"):
+            ask(question, prepared, Script(PLAN | plan, PLAN | plan))
+    else:
+        assert ask(question, prepared, Script(PLAN | plan)).matching_report_ids == expected
 
 
 def test_one_repair_then_a_processing_error(prepared):
@@ -577,7 +730,7 @@ def test_clarification_and_unsupported_stop_before_any_result(prepared):
 
 
 def test_retrieval_filters_first_and_cites_exact_words(prepared):
-    reply = claims(("T-1", "destroyed two homes", "Two homes were destroyed."))
+    reply = claims(("T-1", "destroyed two homes"))
     script = Script(
         PLAN | {
             "route": "retrieval", "retrieval_query": "tornado damage",
@@ -589,14 +742,14 @@ def test_retrieval_filters_first_and_cites_exact_words(prepared):
     assert (answer.status, answer.match_scope) == ("answerable", "ranked")
     assert answer.eligible_report_ids == ["T-1", "T-2"]
     assert answer.contributing_report_ids == ["T-1"]
-    assert answer.answer.startswith("- T-1: Two homes were destroyed.")
-    assert (answer.sources[0].quote, answer.computed) == ("destroyed two homes", None)
+    assert answer.answer.startswith(f"The reports say:\n- T-1: “{FIRST}”")
+    assert (answer.sources[0].quote, answer.computed) == (FIRST, None)
     assert "T-3" not in script.messages[1][1]["content"]  # a Texas tornado is never offered
 
 
 def test_ranked_sample_is_labeled(prepared, monkeypatch):
     monkeypatch.setitem(ask.__globals__, "TOP_K", 1)
-    reply = claims(("T-5", "a driver was rescued by boat", "A driver was rescued by boat."))
+    reply = claims(("T-5", "a driver was rescued by boat"))
     answer = run(prepared, reply, route="retrieval", retrieval_query="rescued by boat")
     assert answer.matching_report_ids == ["T-5"]
     assert "1 of 5 reports" in answer.limitations[0]
@@ -609,8 +762,8 @@ def test_search_miss_still_reads_reports_before_abstaining(prepared):
 
 
 def test_bad_claims_are_dropped_and_repaired_once(prepared):
-    good = ("T-1", "destroyed two homes", "Two homes were destroyed.")
-    invented = ("T-1", "destroyed ten homes", "Ten homes were destroyed.")
+    good = ("T-1", "destroyed two homes")
+    invented = ("T-1", "destroyed ten homes")
     plan = {"route": "retrieval", "retrieval_query": "homes destroyed"}
     mixed = run(prepared, claims(good, invented), **plan)
     assert (len(mixed.sources), mixed.status) == (1, "answerable")
@@ -627,7 +780,7 @@ def test_a_failed_explanation_is_an_error_and_not_an_answer(prepared, query):
 
 
 def test_text_search_keeps_reports_with_an_unknown_event_type(prepared):
-    reply = claims(("T-5", "Flood water covered a road", "Flood water covered a road."))
+    reply = claims(("T-5", "Flood water covered a road"))
     answer = run(
         prepared, reply, route="retrieval", retrieval_query="flood road",
         filters=[where("event_type", "eq", "Flood")],
@@ -637,32 +790,32 @@ def test_text_search_keeps_reports_with_an_unknown_event_type(prepared):
 
 
 @pytest.mark.parametrize(
-    ("claim", "problem"),
+    ("quote", "shown"),
     [
-        (("T-1", "destroyed two homes", "Two homes were destroyed."), None),
-        (("T-1", "No deaths occurred", "Nobody died, as no deaths occurred."), None),
-        (("T-9", "destroyed two homes", "Two homes were destroyed."), "not one of"),
-        (("T-1", "Destroyed two homes", "Two homes were destroyed."), "exact excerpt"),
-        (("T-1", "destroyed two homes", "Three homes were destroyed."), "number"),
-        (("T-1", "winds of 60 knots", "Winds reached 69 mph."), "number"),
-        (("T-1", "No deaths occurred", "Deaths occurred."), "negation"),
-        (("T-1", "destroyed two homes", "One home was destroyed."), "number"),
-        (("T-1", "winds of 60 knots", "Winds reached 60 mph."), "number"),
-        (("T-1", "winds of 60 knots", "Winds reached 60 knots."), None),
-        (("T-1", "a barn", "One barn was hit."), None),
-        (("T-1", REPORTS["T-1"][4], "Two homes were destroyed."), None),
-        (("T-1", REPORTS["T-1"][4], "Deaths occurred."), "negation"),
-        (("T-1", "winds of 60 knots", "The highest winds were 60 knots."), "compares"),
-        (("T-1", "a barn", "Homes collapsed."), "wording"),
-        (("T-1", "a barn", " "), "blank"),
+        ("Homes were damaged", "Homes were damaged near St. Paul, but none were destroyed."),
+        ("were destroyed", "Homes were damaged near St. Paul, but none were destroyed."),
+        ("Paul, but none", "Homes were damaged near St. Paul, but none were destroyed."),
+        ("destroyed. A barn fell", None),
+        ("A barn fell.", "A barn fell."),
+        ("a barn fell", "exact excerpt"),
+        (" ", "blank"),
     ],
 )
-def test_claim_checks(claim, problem):
-    report_id, quote, statement = claim
-    found = check_claim(
-        Claim(report_id=report_id, quote=quote, statement=statement), {"T-1": REPORTS["T-1"][4]}
-    )
-    assert found is None if problem is None else problem in found
+def test_an_answer_shows_full_sentences_of_the_report(quote, shown):
+    text = "Homes were damaged near St. Paul, but none were destroyed. A barn fell."
+    claim = Claim(report_id="T-1", quote=quote)
+    if shown is None:
+        assert passage(claim, {"T-1": text}) == text
+    elif shown.endswith("."):
+        assert passage(claim, {"T-1": text}) == shown
+    else:
+        with pytest.raises(ValueError, match=shown):
+            passage(claim, {"T-1": text})
+
+
+def test_a_quote_from_another_report_is_refused():
+    with pytest.raises(ValueError, match="not one of"):
+        passage(Claim(report_id="T-9", quote="x"), {"T-1": "x"})
 
 
 # --- Hybrid ------------------------------------------------------------------------------
@@ -675,23 +828,23 @@ HYBRID = {
 
 def test_hybrid_reads_only_the_reports_behind_the_result(prepared):
     script = Script(
-        PLAN | HYBRID, claims(("T-3", "hail broke windows", "Hail broke windows."))
+        PLAN | HYBRID, claims(("T-3", "hail broke windows"))
     )
     answer = ask("Where was the highest damage, and what broke?", prepared, script)
     assert (answer.status, answer.match_scope) == ("answerable", "exact")
     assert answer.computed.value == Decimal("250000.5")
     assert answer.contributing_report_ids == ["T-3"]
-    assert "Hail broke windows." in answer.answer
+    assert "“Golf ball size hail broke windows.”" in answer.answer
     assert "T-2" not in script.messages[1][1]["content"]
     assert {s.field_or_claim for s in answer.sources} == {
-        "property_damage_usd", "Hail broke windows.",
+        "property_damage_usd", "description",
     }
 
 
 def test_hybrid_describes_the_whole_winning_group(prepared):
     script = Script(
         PLAN | HYBRID | {"operation": "sum", "group_by": ["state"], "sort": "desc", "limit": 1},
-        claims(("T-4", "A tornado crossed a field", "A tornado crossed a field.")),
+        claims(("T-4", "A tornado crossed a field")),
     )
     answer = ask("Which state had the most damage, and what happened?", prepared, script)
     assert [g.key for g in answer.computed.groups] == [{"state": "Texas"}]
@@ -699,6 +852,19 @@ def test_hybrid_describes_the_whole_winning_group(prepared):
     assert answer.contributing_report_ids == ["T-3", "T-4"]
     read = script.messages[1][1]["content"]
     assert "T-3" in read and "T-4" in read and "T-2" not in read
+
+
+def test_hybrid_maximum_by_state_describes_the_winning_state(prepared):
+    script = Script(
+        PLAN | HYBRID | {"group_by": ["state"], "sort": "desc", "limit": 1},
+        claims(("T-4", "A tornado crossed a field")),
+    )
+    question = "Which state had the highest single damage amount, and what else happened there?"
+    answer = ask(question, prepared, script)
+    assert answer.computed.groups[0].contributing_report_ids == ["T-3"]
+    assert answer.status == "answerable"
+    read = script.messages[1][1]["content"]
+    assert read.index("T-3") < read.index("T-4") and "T-2" not in read
 
 
 def test_hybrid_keeps_the_calculated_part_if_reading_fails(prepared):

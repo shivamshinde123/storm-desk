@@ -37,11 +37,23 @@ The planner receives the question, supported fields, operators, metric definitio
 
 A condition on an extracted field has three outcomes. It is null when the report has no usable value, and SQL then leaves the report out of the match. These reports are counted as `undetermined_reports` and disclosed, because a miss there is not a no. A damaged asset that is not listed counts as a no only if asset extraction finished. A percentage is the share of all matching reports that are known to meet the condition. The limitation gives the share among the reports that could be checked. If no report matches and some could not be checked, the count is partial, because zero is not established.
 
+### Checks of the plan against the question
+
+`backend/workflow/checks.py` and `_checked` in the engine compare the typed plan with plain forms in the question. They read text with fixed patterns and can miss other phrasings, so the filters are also shown under every answer.
+
+| In the question | Requirement |
+| --- | --- |
+| A measurement, amount or casualty number | A filter on that field has the same converted value and the same direction. Code corrects only the limit itself, such as `gte` for "over". A value of zero or one that the question does not state is accepted only to say that something occurred or not. |
+| A state | It is included, or excluded if the question excludes it. This also covers states without reports. |
+| A date, month or year | The date filters select exactly that period. Vague periods, such as "late March", only need some date filter. |
+| A report ID or EF rating | A filter uses it. |
+| "Percentage of X that Y" | X is in `filters` and Y in `percentage_of`. |
+
 ### Retrieval and hybrid paths
 
-Retrieval filters only by source metadata and event type. Reports with an unknown event type stay eligible and are disclosed, because their text can settle what extraction left open. A hybrid explanation reads the winning reports of a minimum, maximum or list, and otherwise every matching report of the shown groups or cohort.
+Retrieval filters only by source metadata and event type. Reports with an unknown event type stay eligible and are disclosed, because their text can settle what extraction left open. A hybrid explanation reads the winning reports of a minimum, maximum or list, and otherwise every matching report of the shown groups or cohort. If a question ranks groups, as in "which state had the highest", the explanation reads the whole winning group and starts with the winning report.
 
-Implemented limits: BM25 returns up to 10 reports. The model reads them in rank order up to 8,000 characters of narrative. If at most 10 reports are eligible, all are candidates, and a search without hits still reads up to 10 eligible reports before abstaining. Each claim has one report ID, one exact quote and one sentence. Code checks the ID, the exact words, that every figure in the sentence is in the quote with the same unit, that they share wording, that related sentences agree on negation, and that the sentence does not add a comparison or total. A question that asks for one cannot use the retrieval route. These checks do not prove that the quote supports the meaning, so semantic support still needs the independent evaluation.
+Implemented limits: BM25 returns up to 10 reports. The model reads them in rank order up to 8,000 characters of narrative. If at most 10 reports are eligible, all are candidates, and a search without hits still reads up to 10 eligible reports before abstaining. Each claim has one report ID and one exact quote. Code checks both and extends the quote to its full sentences, so that a part cannot lose its "no". The answer shows those sentences, and no words of the model. The model still decides which passages are relevant, so relevance needs the independent evaluation. A question that counts, totals or compares a field cannot use the retrieval route, unless it names one report.
 
 - Resolve exact filters in DuckDB before ranking. Use BM25 for lexical ranking. Where enabled, score normalized embeddings with NumPy, fuse rankings with reciprocal rank fusion (provisional `k=60`), and deduplicate on report ID. Treat ranking parameters as starting configurations to validate, with `K=10` used for the proposed Recall@10 evaluation.
 - Start with one index entry per original narrative. Inspect tokenizer lengths for the selected embedding model. Split overlong input into overlapping chunks with original offsets if needed, and collapse ranked chunks to report IDs. The BM25 baseline can still operate at report granularity.

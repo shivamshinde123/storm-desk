@@ -10,7 +10,7 @@ import re
 import unicodedata
 from collections.abc import Iterator
 from decimal import Decimal
-from typing import get_args
+from typing import NamedTuple, get_args
 
 from pydantic import TypeAdapter, ValidationError
 
@@ -58,14 +58,18 @@ _DIGITS = r"(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)"
 _ANY_NUMBER = re.compile(rf"\d|\b(?:{'|'.join(_WORDS)})\b", re.I)
 
 
-def parse_number(raw: str) -> Decimal | None:
-    """Parse digits, separators, simple fractions and number words below one hundred."""
-    text = re.sub(
+def _plain_fractions(text: str) -> str:
+    """Write '1¾' as '1 3/4'."""
+    return re.sub(
         "[¼-¾⅐-⅞]",
         lambda m: " " + unicodedata.normalize("NFKC", m[0]).replace("⁄", "/"),
-        raw,
+        text,
     )
-    text = text.strip().lower()
+
+
+def parse_number(raw: str) -> Decimal | None:
+    """Parse digits, separators, simple fractions and number words below one hundred."""
+    text = _plain_fractions(raw).strip().lower()
     if re.fullmatch(_DIGITS, text):
         return Decimal(text.replace(",", ""))
     if fraction := re.fullmatch(r"(?:(\d+)[\s-]+)?(\d+)/([1-9]\d*)", text):
@@ -882,6 +886,11 @@ _NO_DAMAGE = re.compile(
     r"(?:(?!(?:but|while|however|and|or)\b)[\w-]+\s+){0,6}?damage[ds]?\b",
     re.I,
 )
+_ALL_DENIED = re.compile(
+    r"\b(?:no|without)\s+(?:(?:any|known|reported|reports?|of)\s+)*damages?\b"
+    r"(?!\s+(?:\w+\s+){0,3}(?:to|on|at)\s+(?!evaluate|report|survey|the time))",
+    re.I,
+)
 _DAMAGE_CUE = re.compile(
     r"damage|destroy|collapse|crush|break|brok|snap|uproot|fell|fallen|felled|downed|"
     r"blown|torn|tore|rip|roof off|flood|burn|dented|shatter|lost", re.I
@@ -900,6 +909,27 @@ def normalize_event(text: str, label: str | None, quote: str | None) -> FieldRes
     direct = re.search(_EVENT_WORDS[label], quote, re.I)
     notes = [] if direct else [f"the quote has no direct wording for {label}"]
     return FieldResult(status="known", value=label, quote=quote, notes=notes, review=not direct)
+
+
+def _denies_all(text: str, quote: str) -> bool:
+    """Whether the passage denies all damage, and not only damage to one thing.
+
+    'The barn had no damage' says nothing about homes.
+    """
+    start = text.index(quote)
+    sentence = _sentence(text, (start, start + len(quote)))
+    for denial in _ALL_DENIED.finditer(sentence):
+        before = re.split(r"[.;,]", sentence[: denial.start()])[-1]
+        after = re.split(r"[.;,]", sentence[denial.end() :])[0]
+        named = any(
+            re.search(words, f"{before} {after}", re.I)
+            for asset, words in _ASSET_WORDS.items()
+            if asset != "other"
+        )
+        owner = re.search(r"\b(?:sustain|suffer|ha[ds]|have|receiv|experienc)\w*\s*$", before, re.I)
+        if not named and not owner:
+            return True
+    return False
 
 
 def normalize_damaged(
@@ -932,7 +962,11 @@ def normalize_damaged(
     elif problems:
         status = "failed"
     else:
-        status = "explicit_none" if no_damage_quote else "not_stated"
+        status = "not_stated"
+        if no_damage_quote and _denies_all(text, no_damage_quote):
+            status = "explicit_none"
+        elif no_damage_quote:
+            notes.append(f"{no_damage_quote!r} denies only some damage")
     result = FieldResult(
         status=status,
         quote=no_damage_quote,
@@ -975,7 +1009,7 @@ _SCALES = {"hundred": 10**2, "thousand": 10**3, "million": 10**6, "billion": 10*
 _NUMBER_WORD = rf"(?:{'|'.join([*_WORDS, *_SCALES])})"
 _SPOKEN = re.compile(
     rf"\b(?:an?\s+(?=(?:{'|'.join(_SCALES)})\b))?{_NUMBER_WORD}\b"
-    rf"(?:(?:[\s-]+|(?<=hundred) and |(?<=thousand) and |(?<=million) and ){_NUMBER_WORD}\b)*",
+    rf"(?:(?:[\s-]+|(?<=hundred) and |(?<=(?:thousand|.million)),? (?:and )?){_NUMBER_WORD}\b)*",
     re.I,
 )
 _AND_A_HALF = re.compile(rf"\b(\d+|{'|'.join(_WORDS)})\s+and\s+(?:a|one)[\s-]+half\b", re.I)
@@ -1001,14 +1035,16 @@ _UNIT_WORDS = {
     "m/s": r"m/s|met\w+ per second",
 }
 _QUANTITY = re.compile(
-    rf"(?P<sign>\$\s*)?(?P<number>{_FIGURE})(?:\s*(?P<scale>{_MAGNITUDES})(?![a-z]))?"
-    rf"(?:[\s-]*(?:{'|'.join(f'(?P<u{n}>{u})' for n, u in enumerate(_UNIT_WORDS.values()))})"
+    rf"(?P<sign>\$\s*)?(?P<number>{_FIGURE})(?:\s*(?P<scale>{_MAGNITUDES})(?![a-z/]))?"
+    rf"(?:\+?[\s-]*(?:{'|'.join(f'(?P<u{n}>{u})' for n, u in enumerate(_UNIT_WORDS.values()))})"
     r"(?![a-z]))?",
     re.I,
 )
 _JOINS_RANGE = re.compile(rf"\s*(?:to|and|or|[{_DASHES}])\s*\$?\s*", re.I)
 HAIL_NAMES = re.compile(
-    r"\b(golf[\s-]?ball|baseball|quarter)s?\b(?![\s-]*inch|\s+of\s+(?:the|20\d\d))", re.I
+    r"\b(golf[\s-]?ball|baseball|quarter)s?\b"
+    r"(?![\s-]*inch|\s+of\s+(?:the|20\d\d)|\s+(?:field|park|diamond|stadium|game))",
+    re.I,
 )
 
 
@@ -1034,16 +1070,82 @@ def _in_digits(text: str) -> str:
         return "0.75" if word.startswith("three") else "0.5" if "half" in word else "0.25"
 
     text = _AND_A_HALF.sub(lambda match: f"{parse_number(match[1])}.5", text)
+    text = re.sub(r"\bno one\b", "nobody", _plain_fractions(text), flags=re.I)
     return _SPOKEN.sub(_spoken, _INCH_PARTS.sub(part, text))
 
 
-def quantities(text: str) -> list[tuple[Decimal, str | None]]:
-    """Return every number with its scale applied and its unit, if one is stated.
+class Stated(NamedTuple):
+    """One number in a question, with what the words next to it say about it."""
+
+    value: Decimal
+    unit: str | None
+    op: str | None  # the comparison that is asked, such as "gt" for "over"
+    counts: str | None  # "deaths" or "injuries"
+    label: bool  # a year, day, rank or number of reports, and not a measurement
+
+
+_BIGGER = r"(?:more|greater|larger|bigger|higher|stronger|faster)"
+_SMALLER = r"(?:less|fewer|smaller|lower|weaker|slower)"
+# The words directly before a number. The negated forms come first.
+_BEFORE = {
+    op: re.compile(rf"(?:^|(?<=[\s(]))(?:{words})\s*(?:(?:an?|the|about|\$)\s*)*$", re.I)
+    for op, words in {
+        "lte": rf"(?:no|not) {_BIGGER} than|not (?:over|above|exceeding)|at most|up to"
+        r"|maximum of|<=|≤",
+        "gte": rf"(?:no|not) {_SMALLER} than|not (?:under|below)|at least|minimum of|>=|≥"
+        r"|from|between",
+        "gt": rf"over|above|beyond|exceed\w*|in excess of|{_BIGGER} than|>",
+        "lt": rf"under|below|{_SMALLER} than|<",
+    }.items()
+}
+# The words after it. "And over 2 inches" starts the next condition instead.
+_AFTER = {
+    op: re.compile(
+        rf"(?:[\s-]+[a-z-]+){{0,2}}?\s+(?:or|and)\s+(?:{words})\b(?!\s+(?:than|an?\b|\$|\d))", re.I
+    )
+    for op, words in {
+        "gte": rf"{_BIGGER}|above|over|up",
+        "lte": rf"{_SMALLER}|below|under",
+    }.items()
+}
+_DENIED = re.compile(r"(?:\b(?:no|not|without|never)|n['’]t)\b(?:\s+[\w-]+){0,4}\s*$", re.I)
+_PEOPLE = {
+    "deaths": r"(?:deaths?|dead|died|fatal\w*|kill\w*)",
+    "injuries": r"(?:injur\w*|hurt|wounded)",
+}
+_FILLER = (
+    rf"(?:or|{_BIGGER}|{_SMALLER}|than|over|above|under|below|exceed\w*|at|least|most|up|to|no|not"
+    r"|of|was|were|is|are|who|people|persons?|reported|confirmed|direct|indirect|storm|[<>=≤≥]+)"
+)
+_MONTH_WORD = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+
+
+def _is_label(before: str, number: str, after: str) -> bool:
+    return bool(
+        re.search(
+            rf"(?:\b(?:top|first|last|{_MONTH_WORD}|highest|largest|biggest|lowest|smallest)\s+"
+            r"|20\d\d-|\d[:/-])$",
+            before,
+            re.I,
+        )
+        or re.match(r"[-/:]\d", after)
+        or (re.fullmatch(r"20\d\d", number) and not any(p.search(before) for p in _BEFORE.values()))
+        or re.match(
+            r"\s+(?:(?!(?:in|of|from|with|for|at|by|on|and|or|to)\s)[a-z-]+\s+){0,2}(?:reports?|states?|count(?:y|ies)|events?|storms?|tornado\w*"
+            r"|months?|days?|weeks?|hours?|minutes?)\b",
+            after,
+            re.I,
+        )
+    )
+
+
+def stated(text: str) -> list[Stated]:
+    """Return every number in the text with its scale, unit, comparison and subject.
 
     The first number of a range takes the unit of the second, as in '39 to 48 knots'.
     """
     text = _in_digits(text)
-    found: list[tuple[Decimal, str | None]] = []
+    found: list[tuple[int, int, Decimal, str | None, str]] = []
     later: tuple[int, str | None] | None = None
     for match in reversed(list(_QUANTITY.finditer(text))):
         number = parse_number(match["number"])
@@ -1054,37 +1156,71 @@ def quantities(text: str) -> list[tuple[Decimal, str | None]]:
         if unit is None and later and _JOINS_RANGE.fullmatch(text[match.end() : later[0]]):
             unit = later[1]
         later = (match.start(), unit)
-        found.append((number * _MAGNITUDE[(match["scale"] or "").lower()], unit))
-    return found[::-1]
+        value = number * _MAGNITUDE[(match["scale"] or "").lower()]
+        found.append((match.start(), match.end(), value, unit, match["number"]))
+    for match in HAIL_NAMES.finditer(text):
+        size = HAIL_SIZE_IN[_descriptor(match[1])]
+        found.append((match.start(), match.end(), size, "inches", match[0]))
+
+    result: list[Stated] = []
+    previous: tuple[int, str | None] | None = None
+    for start, end, value, unit, raw in sorted(found):
+        before, after = text[:start], text[end:]
+        op, negated = None, False
+        for name, words in _BEFORE.items():
+            if hit := words.search(before):
+                op, negated = name, bool(_DENIED.search(before[: hit.start()]))
+                break
+        if op is None and ("+" in text[start : end + 1]):
+            op = "gte"
+        op = op or next((name for name, words in _AFTER.items() if words.match(after)), None)
+        if previous and previous[1] == "gte" and _JOINS_RANGE.fullmatch(text[previous[0] : start]):
+            op = "lte"  # the end of "between 50 and 60"
+        previous = (end, op)
+        counts = None
+        if unit is None:
+            counts = next(
+                (
+                    field
+                    for field, words in _PEOPLE.items()
+                    if re.match(rf"(?:\s+{_FILLER})*\s+{words}\b", after, re.I)
+                    or re.search(rf"\b{words}(?:\s+{_FILLER})*\s*$", before, re.I)
+                ),
+                None,
+            )
+        label = unit is None and not counts and _is_label(before, raw, after)
+        # "Without winds over 60" may be asked either way round.
+        result.append(Stated(value, unit, None if negated else op, counts, label))
+    return result
 
 
-def question_values(field: str, text: str) -> set[Decimal]:
-    """Return every value that the text could state for a field, converted by the same rules
-    that produced the stored values. A number without a unit is in the unit of the field."""
+def stated_for(field: str, text: str) -> list[Stated]:
+    """Return the numbers that can be a value of this field, converted by the same rules that
+    produced the stored values. A number without a unit is in the unit of the field."""
     factors: dict[str | None, Decimal | int] = {
         "wind_speed_mph": {None: 1, "mph": 1, "knots": KNOT_TO_MPH},
         "hail_size_in": {None: 1, "inches": 1},
         "property_damage_usd": {None: 1, "dollars": 1},
     }.get(field, {None: 1})
-    values = {number * factors[unit] for number, unit in quantities(text) if unit in factors}
-    if field == "hail_size_in":
-        values |= {HAIL_SIZE_IN[_descriptor(name)] for name in HAIL_NAMES.findall(text)}
-    return values
+    return [
+        item._replace(value=item.value * factors[item.unit])
+        for item in stated(text)
+        if item.unit in factors and not item.label and item.counts in (None, field)
+    ]
 
 
 def question_value(field: str, raw: str, question: str | None = None) -> Decimal | None:
     """Convert one filter value, such as '60 knots' or 'golf ball size'.
 
-    With `question`, refuse a value that it does not state. That catches a number, unit or
-    comparison that the model changed or invented. Return None if the assignment gives no
-    conversion, and raise ValueError if the text states no single value.
+    Return None if the assignment gives no conversion. Raise ValueError if the text states no
+    single value, or if `question` is given and does not contain a size without a conversion.
     """
-    values = question_values(field, raw)
+    values = {item.value for item in stated_for(field, raw)}
     if re.match(r"\s*[-−]\s*\d", raw) or len(values) > 1:
         raise ValueError(f"{raw!r} is not a single value for {field}")
     if not values:
         convertible = field in ("wind_speed_mph", "hail_size_in")
-        if not convertible or (field == "wind_speed_mph" and not quantities(raw)):
+        if not convertible or (field == "wind_speed_mph" and not stated(raw)):
             raise ValueError(f"{raw!r} is not a value for {field}")
         if question is not None and _descriptor(raw) not in _descriptor(question):
             raise ValueError(f"{raw!r} is not in the question; copy the value as written")
@@ -1092,7 +1228,4 @@ def question_value(field: str, raw: str, question: str | None = None) -> Decimal
     [value] = values
     if field in ("deaths", "injuries") and value != value.to_integral_value():
         raise ValueError(f"{raw!r} is not a whole number")
-    # "With deaths" has no figure and becomes "above 0" or "at least 1".
-    if question is not None and value not in {0, 1} | question_values(field, question):
-        raise ValueError(f"{raw!r} is not in the question; copy the value and unit as written")
     return value
