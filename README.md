@@ -2,18 +2,18 @@
 
 Source-grounded storm report search and deterministic analytics.
 
-**Status: extraction, validated export and prepared local data.** Reports can be
-extracted with a local model, exported, and loaded into DuckDB and a search index. The
-full 300-report run has not been completed. The backend still returns a placeholder
-response and the frontend is a static page. Question answering, the dashboard and
-one-command startup are not implemented yet. See
+**Status: extraction, prepared local data and question answering from the command line.**
+Reports can be extracted with a local model, exported, and loaded into DuckDB and a search
+index. Questions are answered over that data. The full 300-report run has not been completed.
+The backend still returns a placeholder response and the frontend is a static page. The
+question API, the dashboard and one-command startup are not implemented yet. See
 [PLAN.md](PLAN.md) and [docs/](docs/) for the planned design.
 
 ## Prerequisites
 
 - [uv](https://docs.astral.sh/uv/) (Python 3.12 or later)
 - Node.js 22.12 or later, with npm
-- [Ollama](https://ollama.com/) with a local model, only for extraction
+- [Ollama](https://ollama.com/) with a local model, for extraction and questions
 
 No API keys are needed.
 
@@ -82,6 +82,19 @@ uv run python -m backend.ingestion.prepare --check
 The first command validates the export and rebuilds the data. The second only checks what is
 published. Run `--from-export` again after changing the CSV, the export, `backend/store.py` or
 `backend/retrieval/lexical.py`. Older data is refused until then.
+
+## Ask a question
+
+With prepared data and Ollama running:
+
+```sh
+APP_MODEL=qwen2.5:7b uv run python -m backend.workflow.ask "Which state has the most tornado reports?"
+```
+
+It prints the answer, the calculated result, quotes and report IDs as JSON. The model only
+interprets the question and quotes report text. SQL and Python calculate every number. Answers
+are slow on a CPU. The command exits with 1 if processing failed, which does not mean that the
+reports lack the fact.
 
 ## Check the setup
 

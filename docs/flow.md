@@ -1,6 +1,6 @@
 # Storm Desk flow
 
-Status: offline preparation is implemented. Other call paths are proposed. Source: [Project specification, §§5 and 7–12](PROJECT_SPEC.md#5-ingestion-and-extraction). Module names describe planned ownership. Update these paths once actual entry points and call order exist. Runtime never runs the assessment evaluation pipeline.
+Status: offline preparation and the question workflow are implemented. HTTP routes and the page are proposed. Source: [Project specification, §§5 and 7–12](PROJECT_SPEC.md#5-ingestion-and-extraction). Module names describe planned ownership. Update these paths once actual entry points and call order exist. Runtime never runs the assessment evaluation pipeline.
 
 ## Startup and read resources
 
@@ -28,11 +28,22 @@ Preparation command: `uv run python -m backend.ingestion.prepare [--from-export 
 5. After extraction, the audit and then `records.jsonl` are replaced atomically. The manifest is always replaced last.
 6. `store.open_prepared` checks the published set, `summarize` counts its statuses, and `remove_other_builds` deletes older builds. `main` prints the summary after the lock is released.
 
-`--check` runs only `open_prepared` and `summarize`, without the lock. Runtime code reads prepared data only through `open_prepared()`, which returns a read-only `connection` and an `index` or raises `ArtifactError`. `index.search(query, eligible_ids, limit)` ranks inside the IDs that a DuckDB filter selected. No API route calls it yet.
+`--check` runs only `open_prepared` and `summarize`, without the lock. Runtime code reads prepared data only through `open_prepared()`, which returns a read-only `connection` and an `index` or raises `ArtifactError`. `index.search(query, eligible_ids, limit)` ranks inside the IDs that a DuckDB filter selected.
 
 The overall path is: explicit ingestion command → CSV validation → model A raw extraction → typed validation → deterministic normalization → final record/evidence checks → checkpoint and strict export → DuckDB and local search preparation. Invalid model output may trigger bounded correction. If required evidence cannot be established, preserve uncertainty and failure status. Do not accept the export until every input ID is represented exactly once. See the [extraction specification](data-extraction-specification.md).
 
 ## Question request
+
+Implemented entry: `ask(question, prepared, provider, trace_id=None)` in `backend/workflow/ask.py` returns an `Answer`. No API route calls it yet. To try it: `uv run python -m backend.workflow.ask "QUESTION"`, with `--source`, `--export` and `--prepared` for another prepared set.
+
+1. `ask` opens one DuckDB cursor and calls `make_query`. That sends the planner prompt, validates the reply as a `Plan`, checks that its measurements are the ones in the question, and calls `engine.resolve` to type each filter value. One invalid reply gets one repair, and a second raises `PlanError`. A hail comparison without an authorized size raises `NeedsClarification`, which becomes a question to the user.
+2. `clarification` and `unsupported` return here, without IDs.
+3. `analytical`: `engine.execute` selects the cohort, then runs the aggregate, group or list query. `render.answer` writes the text and `render.limitations` the caveats. `_evidence` loads one reference per contributor and field, and raises `EvidenceError` if a stored quote is not in its report.
+4. `hybrid`: the analytical steps, then `_rank` and `_read` over the contributing reports only. If reading fails, the calculated part is returned as partial.
+5. `retrieval`: `engine.select_cohort` filters, `_rank` orders, and `_read` asks the model for claims. `check_claim` tests each one. Valid claims are kept. If none is valid, there is one repair.
+6. `_map_points` adds the matching reports with a valid coordinate pair.
+
+`ProviderError`, `PlanError` and `EvidenceError` mean that processing failed. The caller must not present them as missing facts.
 
 ```mermaid
 flowchart TD

@@ -14,10 +14,10 @@ Status: the extraction settings below are implemented. Other settings are propos
 | Data and export paths | Source CSV and strict JSONL | `data/storm_reports.csv` and `data/records.jsonl`. Override with `--source` and `--export`. |
 | Derived artifact location | DuckDB, indexes, optional audit and extraction cache | Extraction checkpoints use `data/generated/extractions/<report ID>.<key>.json`. Prepared data uses `data/generated/prepared/`. Override with `--checkpoints` and `--prepared`. |
 | Extraction retry and concurrency | Run reports sequentially. Checkpoint model replies and revalidate on load. | Two corrections after the first call. A provider failure leaves the report pending, and a rerun resumes it. |
-| Planner repair and request limits | Bound repair, input length, response, and execution. | Proposed one planner repair. Limits and provider backoff `TBD`. |
+| Planner repair and request limits | Bound repair, input length, response, and execution. | One planner repair and one synthesis repair. Synthesis reads at most 8,000 characters of narrative. Input length and provider backoff `TBD`. |
 | Search configuration | BM25 baseline, optional embedding model and rank fusion | BM25 uses `k1=1.5`, `b=0.75` and 10 results by default. Proposed RRF constant `k=60` if enabled. Model, runtime top-K, and embedding tokenizer/chunk settings `TBD`. |
-| Route capabilities | Analytical, retrieval, unsupported and clarification as baseline. Hybrid is a P1 proposal pending D-02. | Dynamic analytics disabled in baseline. Exact configuration mechanism `TBD`. |
-| Rounding and precision | Exact assignment conversion first, display rounding later | Proposed display up to two decimal places, trailing zeros trimmed. Rounding mode and storage precision `TBD`. |
+| Route capabilities | Analytical, retrieval, hybrid, unsupported and clarification are enabled. | Fixed in the plan schema, without a setting. Dynamic analytics is not implemented. |
+| Rounding and precision | Exact assignment conversion first, display rounding later | The answer text shows up to two decimal places, rounded half up, with trailing zeros trimmed. `computed` is not rounded. Grader tolerance `TBD`. |
 | Logs and traces | Local Python logs and JSONL traces for diagnosis or evaluation | Paths and local retention `TBD`. Redact credentials and sensitive diagnostics. |
 | API and frontend startup | One command with model and dependency prerequisites documented | Command, port, binding and serving details `TBD`. Intended for local use. |
 

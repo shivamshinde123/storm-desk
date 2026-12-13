@@ -1,0 +1,439 @@
+"""Answer one question from the prepared data.
+
+Try it: uv run python -m backend.workflow.ask "How many reports are from Texas?"
+"""
+
+import argparse
+import json
+import logging
+import re
+import sys
+import time
+import uuid
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any, NamedTuple
+
+import duckdb
+
+from backend import store
+from backend.analytics import engine
+from backend.analytics.engine import NeedsClarification, Query, Result
+from backend.ingestion.extract import Provider
+from backend.ingestion.normalize import figures, quote_problem
+from backend.llm.ollama import OllamaProvider, ProviderError
+from backend.retrieval.lexical import LexicalIndex, tokenize
+from backend.schemas.answer import Answer, Evidence, MapPoint
+from backend.schemas.plan import EXTRACTED, Claim, Claims
+from backend.workflow import render
+from backend.workflow.planner import PlanError, describe_problem, make_query
+
+PROMPT = (Path(__file__).resolve().parents[2] / "prompts" / "synthesis.md").read_text("utf-8")
+SCHEMA = Claims.model_json_schema()
+TOP_K = 10
+# About 2,000 tokens, so that the reports, one repair and both replies fit the model context.
+# The longest supplied narrative has 4,495 characters.
+MAX_CHARACTERS = 8000
+
+log = logging.getLogger(__name__)
+
+
+class EvidenceError(RuntimeError):
+    """A result or an explanation has no valid evidence, so it must not be shown."""
+
+
+# --- Evidence for calculated results -----------------------------------------------------
+
+
+def _fields(query: Query) -> dict[str, set[str] | None]:
+    """Return the fields that a result rests on. For `damaged`, also the assets in question."""
+    asked = [*query.filters, *query.percentage_of]
+    key_fields = ["date" if key == "month" else key for key in engine.group_keys(query.plan)]
+    shown = [*key_fields, *([query.plan.metric] if query.plan.metric else [])]
+    fields = dict.fromkeys([*(i.field for i in asked if i.op != "unknown"), *shown])
+    named = [item for item in asked if item.field == "damaged"]
+    if "damaged" not in shown and named and all(item.op in ("eq", "in") for item in named):
+        fields["damaged"] = {
+            asset
+            for item in named
+            for asset in (item.value if item.op == "in" else [item.value])
+        }
+    return fields or {"id": None}
+
+
+def _evidence(
+    connection: duckdb.DuckDBPyConnection, query: Query, ids: Sequence[str]
+) -> list[Evidence]:
+    """Cite every contributor for each field that the result rests on."""
+    fields = _fields(query)
+    # These can rest on a value that is absent, which no quote can show.
+    quotable = not query.percentage_of and not any(
+        item.op == "unknown" or (item.field, item.op) == ("damaged", "ne")
+        for item in query.filters
+    )
+    sources = []
+    for report_id, text, stored in connection.execute(
+        "SELECT id, original_text, field_evidence FROM storm_reports"
+        " WHERE id IN (SELECT unnest(?::VARCHAR[])) ORDER BY id",
+        [list(ids)],
+    ).fetchall():
+        evidence = json.loads(stored)
+        for field, assets in fields.items():
+            if field not in EXTRACTED:
+                sources.append(
+                    Evidence(
+                        report_id=report_id,
+                        field_or_claim=field,
+                        quote=None,
+                        evidence_kind="metadata",
+                    )
+                )
+                continue
+            if field == "damaged":
+                items = evidence["damaged"]
+                quotes = [i["quote"] for i in items if assets is None or i["value"] in assets]
+            else:
+                quotes = [evidence[field]] if evidence[field] else []
+            if (not quotes and quotable) or any(quote not in text for quote in quotes):
+                raise EvidenceError(f"{report_id}: no exact quote supports {field}")
+            sources += [
+                Evidence(
+                    report_id=report_id,
+                    field_or_claim=field,
+                    quote=quote,
+                    evidence_kind="narrative",
+                )
+                for quote in dict.fromkeys(quotes)
+            ]
+    return sources
+
+
+def _map_points(connection: duckdb.DuckDBPyConnection, ids: Sequence[str]) -> list[MapPoint]:
+    rows = connection.execute(
+        "SELECT id, lat, lon FROM storm_reports WHERE id IN (SELECT unnest(?::VARCHAR[]))"
+        " AND lat BETWEEN -90 AND 90 AND lon BETWEEN -180 AND 180 ORDER BY id",
+        [list(ids)],
+    ).fetchall()
+    return [MapPoint(report_id=i, lat=lat, lon=lon) for i, lat, lon in rows]
+
+
+# --- Reading narratives ------------------------------------------------------------------
+
+
+class Reading(NamedTuple):
+    read: list[str]  # the reports that the model was given, best first
+    claims: list[Claim]
+    dropped: int  # claims that failed the checks
+    failure: RuntimeError | None  # why there is no checked reply
+
+
+_NEGATION = re.compile(r"\b(?:no|not|none|never|without|nobody|cannot)\b|n[’']t\b", re.I)
+
+
+def check_claim(claim: Claim, narratives: dict[str, str]) -> str | None:
+    """Return why a claim cannot be shown, or None.
+
+    This proves the report, the exact words and the figures. Shared wording and the same use
+    of negation reject many quotes about something else, but they do not prove the meaning.
+    """
+    if claim.report_id not in narratives:
+        return f"{claim.report_id!r} is not one of the given reports"
+    if problem := quote_problem(narratives[claim.report_id], claim.quote):
+        return f"{claim.report_id} {claim.quote!r}: {problem}"
+    if not claim.statement.strip():
+        return f"{claim.report_id}: the statement is blank"
+    label = f"{claim.report_id} {claim.statement!r}"
+    if not figures(claim.statement) <= figures(claim.quote):
+        return f"{label}: it has a number that its quote lacks"
+    if bool(_NEGATION.search(claim.statement)) != bool(_NEGATION.search(claim.quote)):
+        return f"{label}: only one of the statement and the quote has a negation"
+    terms = {term for term in tokenize(claim.statement) if len(term) > 3}
+    if not terms & set(tokenize(claim.quote)):
+        return f"{label}: it shares no wording with its quote"
+    return None
+
+
+def _read(
+    question: str, ids: Sequence[str], connection: duckdb.DuckDBPyConnection, provider: Provider
+) -> Reading:
+    """Ask the model for quoted claims about the first of these reports that fit."""
+    rows = connection.execute(
+        "SELECT id, original_text, state, county, date FROM storm_reports"
+        " WHERE id IN (SELECT unnest(?::VARCHAR[]))",
+        [list(ids)],
+    ).fetchall()
+    reports = {row[0]: row for row in rows}
+    narratives: dict[str, str] = {}
+    opened = []
+    for report_id in ids:
+        _, text, state, county, date = reports[report_id]
+        if sum(map(len, narratives.values())) + len(text) > MAX_CHARACTERS:
+            break
+        narratives[report_id] = text
+        opened.append(
+            f'<report id="{report_id}" state="{state}" county="{county}" date="{date}">\n'
+            f"{text}\n</report>"
+        )
+    read = list(narratives)
+    messages = [
+        {"role": "system", "content": PROMPT},
+        {"role": "user", "content": "\n".join(opened) + f"\n\nQuestion: {question}"},
+    ]
+    dropped = 0
+    for _ in range(2):  # the first call and at most one repair
+        try:
+            reply = provider.chat(messages, SCHEMA)
+        except ProviderError as error:
+            log.warning("the explanation failed: %s", error)
+            return Reading(read, [], dropped, error)
+        try:
+            claims = Claims.model_validate(json.loads(reply)).claims
+        except ValueError as error:
+            found = [describe_problem(error)]
+        else:
+            checks = [check_claim(claim, narratives) for claim in claims]
+            valid = [claim for claim, problem in zip(claims, checks, strict=True) if not problem]
+            found = [problem for problem in checks if problem]
+            dropped = len(found)
+            if valid or not found:
+                return Reading(read, valid, dropped, None)
+        messages += [
+            {"role": "assistant", "content": reply},
+            {
+                "role": "user",
+                "content": "These checks failed:\n"
+                + "".join(f"- {problem}\n" for problem in found[:10])
+                + "Return the complete corrected JSON object.",
+            },
+        ]
+    return Reading(read, [], dropped, EvidenceError("no statement passed the evidence checks"))
+
+
+def _statements(claims: Sequence[Claim]) -> str:
+    return "\n".join(f"- {claim.report_id}: {claim.statement.strip()}" for claim in claims)
+
+
+def _claim_evidence(claims: Sequence[Claim]) -> list[Evidence]:
+    return [
+        Evidence(
+            report_id=claim.report_id,
+            field_or_claim=claim.statement.strip(),
+            quote=claim.quote,
+            evidence_kind="narrative",
+        )
+        for claim in claims
+    ]
+
+
+def _dropped_note(reading: Reading) -> list[str]:
+    if not reading.claims or not reading.dropped:
+        return []
+    return [f"{reading.dropped} statements were left out because they failed the evidence checks."]
+
+
+def _rank(index: LexicalIndex, query: str, eligible: Sequence[str]) -> tuple[list[str], list[str]]:
+    """Return the search hits, and the reports to read.
+
+    A word search can miss a relevant report. So a small cohort is read whole, and a search
+    without any hit still reads some reports.
+    """
+    hits = [hit.report_id for hit in index.search(query, eligible, TOP_K)]
+    if hits and len(eligible) > TOP_K:
+        return hits, hits
+    return hits, [*hits, *(i for i in eligible if i not in set(hits))][:TOP_K]
+
+
+# --- Routes ------------------------------------------------------------------------------
+
+
+def _retrieve(
+    question: str,
+    query: Query,
+    connection: duckdb.DuckDBPyConnection,
+    index: LexicalIndex,
+    provider: Provider,
+) -> dict[str, Any]:
+    cohort = engine.select_cohort(connection, query.filters)
+    eligible = cohort.matching
+    notes = render.undetermined(query, cohort)
+    if not eligible:
+        return {
+            "status": "unanswerable",
+            "answer": f"No supplied reports are known to match.\n{render.scope(query)}",
+            "match_scope": "ranked",
+            "limitations": notes,
+        }
+    hits, candidates = _rank(index, query.plan.retrieval_query or question, eligible)
+    reading = _read(question, candidates, connection, provider)
+    contributing = list(dict.fromkeys(claim.report_id for claim in reading.claims))
+    read_all = len(reading.read) == len(eligible)
+    if not read_all:
+        notes.append(
+            f"This uses {len(reading.read)} of {render.reports(len(eligible))}, chosen by a "
+            "ranked word search. Other relevant reports may exist."
+        )
+    if reading.failure:
+        if not hits:
+            raise reading.failure  # nothing verified is left to show
+        status = "partially_answerable"
+        answer = "These reports rank highest for the question, but no checked description is "
+        answer += f"available: {', '.join(hits)}."
+        notes.append("The description step failed. Open the reports to read them.")
+    elif reading.claims:
+        status, answer = "answerable", _statements(reading.claims)
+        notes += _dropped_note(reading)
+    else:
+        status = "unanswerable"
+        which = "eligible reports" if read_all else "reports that were read"
+        answer = f"The {which} do not describe this."
+    return {
+        "status": status,
+        "answer": f"{answer}\n{render.scope(query)}",
+        "sources": _claim_evidence(reading.claims),
+        "eligible_report_ids": eligible,
+        "matching_report_ids": list(dict.fromkeys([*hits, *contributing])),
+        "contributing_report_ids": contributing,
+        "match_scope": "ranked",
+        "limitations": notes,
+    }
+
+
+def _status(query: Query, result: Result) -> str:
+    plan, computed = query.plan, result.computed
+    if not computed.matching_reports:
+        # Zero is a valid count and an empty list is a valid list. Other values need a report.
+        listed = plan.operation in ("count_reports", "count_known", "list_reports")
+        return "answerable" if listed else "unanswerable"
+    if plan.group_by and not computed.groups:
+        return "unanswerable"
+    if plan.operation != "count_known" and not computed.known_reports:
+        return "unanswerable"
+    missing = 0 if plan.operation == "count_known" else computed.missing_reports
+    incomplete = missing or computed.undetermined_reports or result.ungrouped
+    return "partially_answerable" if plan.complete and incomplete else "answerable"
+
+
+def _analyze(
+    question: str,
+    query: Query,
+    connection: duckdb.DuckDBPyConnection,
+    index: LexicalIndex,
+    provider: Provider,
+) -> dict[str, Any]:
+    result = engine.execute(connection, query)
+    matching, contributing = result.cohort.matching, result.contributing
+    if not set(contributing) <= set(matching):
+        raise EvidenceError("a contributing report is outside the matching reports")
+    status = _status(query, result)
+    answer = render.answer(query, result)
+    notes = render.limitations(query, result)
+    sources = _evidence(connection, query, contributing)
+
+    if query.plan.route == "hybrid" and contributing:
+        # Read only the reports behind the calculated result, never the whole dataset.
+        _, candidates = _rank(index, query.plan.retrieval_query or question, contributing)
+        reading = _read(question, candidates, connection, provider)
+        if len(reading.read) < len(contributing):
+            notes.append(
+                f"The description uses {len(reading.read)} of the "
+                f"{render.reports(len(contributing))} behind the result."
+            )
+        if reading.claims:
+            answer += f"\n\nFrom the reports:\n{_statements(reading.claims)}"
+            sources += _claim_evidence(reading.claims)
+            notes += _dropped_note(reading)
+        else:
+            status = "partially_answerable"
+            notes.append(
+                "The description step failed, so only the calculated part is shown."
+                if reading.failure
+                else "The reports that were read do not describe what was asked."
+            )
+    return {
+        "status": status,
+        "answer": answer,
+        "computed": result.computed,
+        "sources": sources,
+        "eligible_report_ids": matching,
+        "matching_report_ids": matching,
+        "contributing_report_ids": contributing,
+        "match_scope": "exact",
+        "limitations": notes,
+    }
+
+
+def _run(
+    question: str,
+    connection: duckdb.DuckDBPyConnection,
+    index: LexicalIndex,
+    provider: Provider,
+) -> dict[str, Any]:
+    try:
+        query = make_query(question, connection, provider)
+    except NeedsClarification as need:
+        return {"route": "clarification", "status": "needs_clarification", "answer": str(need)}
+    plan = query.plan
+    if plan.route == "clarification":
+        outcome = {"status": "needs_clarification", "answer": plan.clarification}
+    elif plan.route == "unsupported":
+        outcome = {
+            "status": "unanswerable",
+            "answer": render.UNSUPPORTED[plan.unsupported_reason],
+        }
+    else:
+        run = _retrieve if plan.route == "retrieval" else _analyze
+        outcome = run(question, query, connection, index, provider)
+        outcome["limitations"] = [*query.notes, *outcome["limitations"]]
+    return {"route": plan.route} | outcome
+
+
+def ask(
+    question: str, prepared: store.Prepared, provider: Provider, trace_id: str | None = None
+) -> Answer:
+    """Answer one question, or raise ProviderError, PlanError or EvidenceError.
+
+    Those mean that processing failed. They never mean that the reports lack the fact.
+    """
+    question = question.strip()
+    if not question:
+        raise ValueError("the question is blank")
+    trace_id = trace_id or uuid.uuid4().hex
+    start = time.perf_counter()
+    with prepared.connection.cursor() as connection:  # a connection is not thread-safe
+        outcome = _run(question, connection, prepared.index, provider)
+        empty = {
+            "computed": None,
+            "sources": [],
+            "eligible_report_ids": [],
+            "matching_report_ids": [],
+            "contributing_report_ids": [],
+            "match_scope": None,
+            "limitations": [],
+        }
+        points = _map_points(connection, outcome.get("matching_report_ids", []))
+    answer = Answer(**empty | outcome, map_points=points, trace_id=trace_id)
+    seconds = time.perf_counter() - start
+    log.info("%s: %s, %s, %.1f s", trace_id, answer.route, answer.status, seconds)
+    return answer
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Answer one question from the prepared data.")
+    parser.add_argument("question")
+    parser.add_argument("--source", type=Path, default=store.SOURCE)
+    parser.add_argument("--export", type=Path, default=store.EXPORT)
+    parser.add_argument("--prepared", type=Path, default=store.PREPARED)
+    args = parser.parse_args(argv)
+    try:
+        with store.open_prepared(args.prepared, args.source, args.export) as prepared:
+            answer = ask(args.question, prepared, OllamaProvider.from_env())
+    except (store.ArtifactError, ProviderError, PlanError, EvidenceError, ValueError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    sys.stdout.reconfigure(encoding="utf-8")  # a Windows pipe may not hold every character
+    print(json.dumps(answer.model_dump(mode="json"), indent=2, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
