@@ -1,4 +1,8 @@
-"""Chat and embed with free models hosted by OpenRouter. Prompts leave this machine."""
+"""Chat and embed with free models hosted by OpenRouter. Prompts leave this machine.
+
+The paid version of the same model is used only while the free limit is used up, and only if
+the user agreed to it for that question.
+"""
 
 import http.client
 import json
@@ -7,13 +11,14 @@ import os
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from email.utils import parsedate_to_datetime
 from typing import Any
 
 from backend.llm.ollama import (
     LimitReached,
     Message,
+    NoCredit,
     NoRedirects,
     ProviderError,
     checked_vectors,
@@ -24,6 +29,8 @@ URL = "https://openrouter.ai/api/v1"
 # and its reasoning would use up the token limit.
 OPTIONS = {"temperature": 0, "seed": 0, "max_tokens": 8192, "reasoning": {"enabled": False}}
 ATTEMPTS = 5
+# Dollars per million tokens, if paid, and no fixed fee.
+MAX_PRICE = {"prompt": 0.2, "completion": 0.6, "request": 0}
 EMBEDDING_BATCH = 50  # texts in one request
 LONGEST_WAIT = 90.0  # seconds; the per-minute limit clears within this, the daily one does not
 A_WEEK = 7 * 86400.0  # a hint beyond this is taken as malformed
@@ -36,6 +43,7 @@ class OpenRouterProvider:
 
     Only `:free` models are accepted, and each request sets a maximum token price of zero and
     turns off web search, which an account can enable by default and which costs extra.
+    While `may_pay` agrees, a request that meets the free limit is sent to the paid version.
     """
 
     def __init__(
@@ -46,7 +54,11 @@ class OpenRouterProvider:
         self._url = url
         self._key = key
         self._timeout = timeout
-        self._blocked_until: dict[str, float] = {}  # when a long rate limit ends, by path
+        # These three are set on a copy for one question.
+        self.may_pay: Callable[[], bool] = lambda: False  # asked before each paid request
+        self.spent = 0.0  # dollars that OpenRouter reported
+        self.settled = True  # whether it reported the cost of every paid request
+        self._blocked_until: dict[str, float] = {}  # when a long rate limit ends, by model
         self._headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
         # A redirect would carry the key to another address.
         self._opener = urllib.request.build_opener(NoRedirects())
@@ -84,7 +96,7 @@ class OpenRouterProvider:
 
     def chat(self, messages: list[Message], schema: dict[str, Any]) -> str:
         """Return the reply text, constrained to a JSON schema but not yet trusted."""
-        reply = self._request(
+        reply = self._post(
             "/chat/completions",
             OPTIONS
             | {
@@ -95,11 +107,9 @@ class OpenRouterProvider:
                     "json_schema": {"name": "reply", "strict": True, "schema": schema},
                 },
                 "plugins": [{"id": "web", "enabled": False}],
-                "provider": {
-                    "require_parameters": True,  # never drop the schema silently
-                    "max_price": {"prompt": 0, "completion": 0},
-                },
+                "provider": {"require_parameters": True},  # never drop the schema silently
             },
+            MAX_PRICE,
         )
         try:
             choice = reply["choices"][0]
@@ -118,12 +128,9 @@ class OpenRouterProvider:
         vectors = []
         for start in range(0, len(texts), EMBEDDING_BATCH):
             batch = [*texts[start : start + EMBEDDING_BATCH]]
-            body = {
-                "model": self.embedding_model,
-                "input": batch,
-                "provider": {"max_price": {"prompt": 0}},
-            }
-            items = self._request("/embeddings", body).get("data")
+            body = {"model": self.embedding_model, "input": batch}
+            prices = {name: MAX_PRICE[name] for name in ("prompt", "request")}
+            items = self._post("/embeddings", body, prices).get("data")
             try:
                 found = {item["index"]: item["embedding"] for item in items}
                 vectors += [found[number] for number in range(len(batch))]
@@ -134,18 +141,55 @@ class OpenRouterProvider:
                 raise ProviderError("OpenRouter returned incomplete embeddings")
         return checked_vectors(vectors, len(texts))
 
-    def _request(self, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _post(self, path: str, body: dict[str, Any], prices: dict[str, float]) -> dict[str, Any]:
+        """Send to the free model, or to its paid version if the limit is reached and allowed."""
+
+        def priced(model: str, prices: dict[str, float]) -> dict[str, Any]:
+            provider = body.get("provider", {}) | {"max_price": prices}
+            return body | {"model": model, "provider": provider}
+
+        try:
+            return self._request(path, priced(body["model"], dict.fromkeys(prices, 0)))
+        except LimitReached:
+            if not self.may_pay():
+                raise
+        try:
+            return self._request(path, priced(body["model"].removesuffix(":free"), prices), True)
+        except LimitReached as error:  # the free limit ends at another time
+            raise ProviderError(str(error)) from error
+
+    def _pay(self, path: str, body: dict[str, Any]) -> tuple[int, Any, dict[str, Any]]:
+        """Send one paid request and note its cost. A request that fails late can cost too."""
+        if not self.may_pay():
+            raise ProviderError("the question was stopped before a paid request")
+        settled, self.settled = self.settled, False  # until the reply tells the cost
+        status, headers, reply = self._send(path, body)
+        usage = reply.get("usage")
+        cost = usage.get("cost") if isinstance(usage, dict) else None
+        if isinstance(cost, int | float):
+            self.spent += cost
+            self.settled = settled
+        elif "usage" not in reply and 400 <= status < 500 and status != 408:
+            self.settled = settled  # refused before it started
+        return status, headers, reply
+
+    def _request(
+        self, path: str, body: dict[str, Any] | None = None, paid: bool = False
+    ) -> dict[str, Any]:
         """Send one request, waiting out short rate limits and provider outages."""
-        until = self._blocked_until.get(path, 0.0)
+        target = body["model"] if body else path
+        until = self._blocked_until.get(target, 0.0)
         if time.time() < until:
             raise LimitReached("OpenRouter's rate limit for this key is still in force", until)
         for attempt in range(1, ATTEMPTS + 1):
-            status, headers, reply = self._send(path, body)
+            status, headers, reply = (self._pay if paid else self._send)(path, body)
             if status == 200:
                 return reply
             hint = _hint(headers)
             wait = hint or 2.0**attempt
-            if status not in _TEMPORARY or attempt == ATTEMPTS or wait > LONGEST_WAIT:
+            # Another failure of a paid request can have cost something, so do not repeat it.
+            repeatable = status == 429 if paid else status in _TEMPORARY
+            if not repeatable or attempt == ATTEMPTS or wait > LONGEST_WAIT:
                 break
             time.sleep(wait)
         detail = str(reply.get("error", reply)).replace(self._key, "[key]")[:500]
@@ -153,9 +197,9 @@ class OpenRouterProvider:
         if status == 429:
             until = hint and time.time() + hint
             if until and wait > LONGEST_WAIT:
-                self._blocked_until[path] = until
+                self._blocked_until[target] = until
             raise LimitReached(message, until)
-        raise ProviderError(message)
+        raise (NoCredit if status == 402 else ProviderError)(message)
 
     def _send(self, path: str, body: dict[str, Any] | None) -> tuple[int, Any, dict[str, Any]]:
         request = urllib.request.Request(
@@ -184,8 +228,9 @@ class OpenRouterProvider:
         for part in (reply, first):
             if isinstance(part, dict) and isinstance(failure := part.get("error"), dict):
                 code = failure.get("code")
-                code = code if isinstance(code, int) and code != 200 else 502
-                return code, headers, {"error": failure}
+                # The request was accepted, so a 429 here is no refusal that may lead to payment.
+                code = code if isinstance(code, int) and code not in (200, 429) else 502
+                return code, headers, {"error": failure, "usage": reply.get("usage")}
         return status, headers, reply
 
 

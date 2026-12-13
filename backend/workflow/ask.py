@@ -21,7 +21,7 @@ from backend.analytics import engine
 from backend.analytics.engine import NeedsClarification, Query, Result
 from backend.ingestion.extract import Provider
 from backend.ingestion.normalize import quote_problem
-from backend.llm.ollama import ProviderError
+from backend.llm.ollama import LimitReached, NoCredit, ProviderError
 from backend.llm.provider import from_env
 from backend.retrieval import semantic
 from backend.schemas.answer import Answer, Evidence, MapPoint
@@ -257,6 +257,15 @@ def _dropped_note(reading: Reading) -> list[str]:
     return [f"{reading.dropped} quotes were left out because the reports do not contain them."]
 
 
+def _because(error: Exception) -> str:
+    """Name a cause that the user can do something about."""
+    if isinstance(error, NoCredit):
+        return " because the OpenRouter account has no credit left"
+    if isinstance(error, LimitReached):
+        return " because the free request limit is reached"
+    return ""
+
+
 def _rank(
     prepared: store.Prepared,
     connection: duckdb.DuckDBPyConnection,
@@ -277,7 +286,10 @@ def _rank(
             near = semantic.search(connection, provider, model, query, eligible, TOP_K)
         except ProviderError as error:
             log.warning("the search by meaning failed: %s", error)
-            notes = ["The search by meaning was unavailable, so reports were matched by words."]
+            notes = [
+                f"The search by meaning was unavailable{_because(error)}, so reports were matched"
+                " by words."
+            ]
         else:
             hits = semantic.fuse(hits, near)[:TOP_K]
     if hits and len(eligible) > TOP_K:
@@ -400,7 +412,8 @@ def _analyze(
         else:
             status = "partially_answerable"
             notes.append(
-                "The description step failed, so only the calculated part is shown."
+                f"The description step failed{_because(reading.failure)}, so only the calculated"
+                " part is shown."
                 if reading.failure
                 else "The reports that were read do not describe what was asked."
             )

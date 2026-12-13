@@ -1,11 +1,12 @@
 import { Component, lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   type Answer, type Dataset, type Evidence, getDataset, getReports, postQuestion, type ReportRow,
+  type RequestError,
 } from "./api";
 import { Exchange } from "./Exchange";
 import { ReportTable } from "./ReportTable";
 import { ReportViewer } from "./ReportViewer";
-import { show } from "./text";
+import { show, spent } from "./text";
 
 // Loaded apart, so that a map that cannot load or start does not stop the page.
 const ReportMap = lazy(() => import("./ReportMap"));
@@ -32,12 +33,33 @@ class MapBoundary extends Component<{ children: ReactNode }> {
   }
 }
 
-const Failure = ({ message, onRetry }: { message: string; onRetry: () => void }) => (
+const Failure = (props: { message: string; cost?: string; onRetry: () => void }) => (
   <div role="alert" className="error">
-    <p>{message}</p>
-    <button type="button" onClick={onRetry}>
+    <p>
+      {props.message} {props.cost}
+    </p>
+    <button type="button" onClick={props.onRetry}>
       Try again
     </button>
+  </div>
+);
+
+/** Ask before anything is spent. */
+const CreditsQuestion = (props: { message: string; onYes: () => void; onNo: () => void }) => (
+  <div role="alert" className="credits">
+    <p>{props.message}</p>
+    <p>
+      <b>Use your paid OpenRouter credits instead?</b> A question usually costs less than one cent.
+      Credits stay on until you turn them off or reload the page.
+    </p>
+    <div>
+      <button type="button" onClick={props.onYes}>
+        Yes, use paid credits
+      </button>
+      <button type="button" onClick={props.onNo}>
+        No, do not spend
+      </button>
+    </div>
   </div>
 );
 
@@ -46,7 +68,9 @@ export function App() {
   const [reports, setReports] = useState<ReportRow[]>();
   const [loadError, setLoadError] = useState<string>();
   const [turns, setTurns] = useState<{ asked: string; answer: Answer }[]>([]);
-  const [waiting, setWaiting] = useState<{ question: string; error?: string }>();
+  const [waiting, setWaiting] = useState<{ question: string; pay: boolean; error?: RequestError }>();
+  const [credits, setCredits] = useState(false); // whether the user agreed to pay
+  const [stopped, setStopped] = useState(false); // whether a question that may pay was stopped
   const [draft, setDraft] = useState("");
   const [viewed, setViewed] = useState<{ id: string; cited: Evidence[] }>();
   const request = useRef<AbortController>(null);
@@ -73,33 +97,40 @@ export function App() {
     else newest.scrollIntoView({ block: "nearest" });
   }, [latest, waiting]);
 
-  async function ask(text: string) {
+  async function ask(text: string, pay = credits) {
     const question = text.trim();
     if (!question || loading) return;
     const controller = new AbortController();
     request.current = controller;
     input.current!.focus(); // a suggestion or retry button goes away
-    setWaiting({ question });
+    setWaiting({ question, pay });
+    setStopped(false);
     setDraft("");
     const history = turns
       .slice(-TURNS_SENT)
       .map(({ answer }) => ({ question: answer.question, answer: answer.answer }));
     try {
-      const answer = await postQuestion(question, history, controller.signal);
+      const answer = await postQuestion(question, history, pay, controller.signal);
       if (controller.signal.aborted) return;
       setTurns([...turns, { asked: question, answer }]);
       setWaiting(undefined);
       if (answer.status === "needs_clarification") input.current!.focus();
       if (!reports || !dataset) load();
     } catch (error) {
-      if (!controller.signal.aborted) setWaiting({ question, error: (error as Error).message });
+      if (!controller.signal.aborted) setWaiting({ question, pay, error: error as RequestError });
     }
   }
 
-  function startOver() {
+  /** Stop the question. The API then sends no further paid request. */
+  function stop() {
     request.current?.abort();
-    setTurns([]);
+    setStopped(loading && waiting.pay);
     setWaiting(undefined);
+  }
+
+  function startOver() {
+    stop();
+    setTurns([]);
     setViewed(undefined);
     setDraft("");
     input.current!.focus();
@@ -148,7 +179,7 @@ export function App() {
   const announcement = loading
     ? "Checking the supplied reports…"
     : !waiting && latest
-      ? `${latest.status === "needs_clarification" ? "Please reply" : "Answer ready"}. ${latest.answer.slice(0, 300)}`
+      ? `${latest.status === "needs_clarification" ? "Please reply" : "Answer ready"}. ${latest.answer.slice(0, 300)} ${spent(latest.credits)}`
       : "";
 
   return (
@@ -179,8 +210,25 @@ export function App() {
             {waiting && (
               <article>
                 <h3>{waiting.question}</h3>
-                {waiting.error ? (
-                  <Failure message={waiting.error} onRetry={() => ask(waiting.question)} />
+                {waiting.error?.code === "inference_limit_reached" && !credits ? (
+                  <CreditsQuestion
+                    message={waiting.error.message}
+                    onYes={() => {
+                      setCredits(true);
+                      ask(waiting.question, true);
+                    }}
+                    onNo={() => {
+                      setWaiting(undefined);
+                      setDraft(draft || waiting.question);
+                      input.current!.focus();
+                    }}
+                  />
+                ) : waiting.error ? (
+                  <Failure
+                    message={waiting.error.message}
+                    cost={`${spent(waiting.error.credits)} ${credits ? "Trying again can use paid credits." : ""}`}
+                    onRetry={() => ask(waiting.question)}
+                  />
                 ) : (
                   <>
                     <p>Checking the supplied reports…</p>
@@ -249,6 +297,29 @@ export function App() {
                 Ask
               </button>
             </div>
+            {credits && (
+              <p className="note">
+                Paid credits are on. They are used only while the free limit is reached.{" "}
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => {
+                    setCredits(false);
+                    if (loading && waiting.pay) {
+                      stop();
+                      setDraft(draft || waiting.question);
+                    }
+                    input.current!.focus();
+                  }}
+                >
+                  Turn off
+                </button>
+              </p>
+            )}
+            <p className="note" role="status">
+              {stopped &&
+                "The question was stopped. A paid request that was already running can still cost less than one cent."}
+            </p>
           </form>
         </section>
 

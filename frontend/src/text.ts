@@ -27,6 +27,21 @@ export function show(field: string, value: string | number): string {
   return text;
 }
 
+const money = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  maximumSignificantDigits: 2, // most answers cost a fraction of a cent
+});
+
+/** What a question cost, or an empty text if it was free. */
+export function spent(credits?: { usd: number; complete: boolean } | null): string {
+  if (!credits || (credits.complete && !credits.usd)) return "";
+  const usd = money.format(credits.usd);
+  if (credits.complete) return `Paid credits used: ${usd}.`;
+  if (!credits.usd) return "Paid credits may have been used. OpenRouter did not report the cost.";
+  return `Paid credits used: at least ${usd}. OpenRouter did not report the full cost.`;
+}
+
 /** Why a value is empty. A value that could not be settled is not one that the text lacks. */
 export const missing = (settled: boolean) => (settled ? "Not reported" : "Unclear");
 

@@ -93,7 +93,7 @@ These rules settle details that the assignment leaves open. They are provisional
 | Offer OpenRouter free models next to Ollama, as the owner asked. Ollama stays the default. | CPU inference needed over a minute per report and up to two per question. A free hosted model took about 4 seconds per report and 3–14 per question. Report text and questions are sent only after someone sets `LLM_PROVIDER`. | The reports may not leave the machine. |
 | Use `nvidia/nemotron-3.5-super-vl:free`. | Of the free models on 2026-12-13 it is the only one tested that enforces a JSON schema and can answer without reasoning first. On the 15-report sample every measured value matched the local model, and it found six event types that the local model left empty. | OpenRouter withdraws it, or the evaluation favors another. |
 | Accept that the provider may keep prompts or train on them. | OpenRouter refuses this model if such providers are excluded. The owner was told before providing the key. The specification allows verified free tiers. | Reports become confidential. Use Ollama then. |
-| Refuse paid models, set a maximum token price of zero and turn off web search on every request. | The owner's key can spend credit. A wrong model ID or an account default must not cost money, and web search would break the source-only rule. | The owner approves paid models. |
+| Refuse paid models, set a maximum token price of zero and turn off web search on every request. | The owner's key can spend credit. A wrong model ID or an account default must not cost money, and web search would break the source-only rule. | Superseded in part by issue #28: the user can allow credits for a question. |
 | Wait out short rate limits, but stop at the daily limit. | The per-minute limit clears within a minute. The daily one can take hours, and a rerun resumes from the checkpoints. | Requests run in parallel. |
 
 ## 2026-12-13 search by meaning (issue #17)
@@ -155,6 +155,18 @@ These rules settle details that the assignment leaves open. They are provisional
 | Draw countries and US states instead of the grid. | The project owner could not tell where the reports are. The assignment restricts event facts and weather data, and "no outlines" was a stricter reading of our own. No answer, filter or export uses the outlines. | The assessor objects to the outlines. |
 | Install the outlines with the page, and load nothing from a map service. | The map works offline, needs no key, and sends no position away. It adds 0.8 MB to the page and shows no roads or towns. Parts that cross the date line are drawn on both edges. | Users need more detail than states. |
 | Say when a used-up request limit ends. | "Try again when the model is available" hid that waiting a few hours is the fix. The time comes from OpenRouter and is rounded up to a full minute. A time more than a week away is ignored as malformed. | Never. |
+
+## 2026-12-13 paid credits (issue #28)
+
+| Decision | Rationale and trade-off | Revisit when |
+| --- | --- | --- |
+| Ask before using paid credits, only when the free limit is used up. | The project owner asked for it. The app still needs no paid service: waiting or Ollama works too. | The assessor reads the free-tools rule as forbidding the option. |
+| Keep the consent in the page until it is turned off or reloaded, and send it with each question. | One click per question would be tiresome, and a stored setting could spend money unnoticed. The server keeps no consent. | Several people share one server and key. |
+| Try the free model first for every request, and cap the price of each paid one. | Credits stop by themselves when the free requests are back. The cap is a little above the list price, so a price rise refuses the request instead of costing more. | OpenRouter raises the price. |
+| Use the paid version of the same model. | The answers keep the tested behavior, and no second model must be set up. | The paid version is withdrawn. |
+| Stop paying when the connection closes. | `Turn off` and `New conversation` must end the spending of a running question. A request that is already sent cannot be taken back, so the page says that it can still cost something. | Never. |
+| Show only costs that OpenRouter reports, also for failed questions, and say if one is missing. | An estimate could be wrong in both directions. | Never. |
+| Show the cost of each answer, and set no total limit. | A question cost $0.0003 to $0.0005 in tests. A spending limit can be set for the key at OpenRouter. | Costs become noticeable. |
 
 ## Open questions for discussion
 

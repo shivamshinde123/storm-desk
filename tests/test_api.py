@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from test_ask import FIRST, PLAN, Script, claims, prepared, where  # noqa: F401
 
 from backend import main
-from backend.llm.ollama import LimitReached, ProviderError
+from backend.llm.ollama import LimitReached, NoCredit, ProviderError
 from backend.store import ArtifactError
 
 COUNT = PLAN | {"operation": "count_reports", "filters": [where("state", "eq", "Kansas")]}
@@ -168,8 +168,59 @@ def test_a_limit_during_setup_is_remembered(api, monkeypatch):
 
     monkeypatch.setattr(main, "from_env", limited)
     for _ in range(2):
-        assert_failure(post(api), 503, "inference_limit_reached")
+        # Not the code for which the page offers credits, since they would not help.
+        assert "after" in assert_failure(post(api), 503, "inference_unavailable")
     assert len(calls) == 1
+
+
+class Paying(Script):
+    may_pay = staticmethod(lambda: False)
+
+    def chat(self, messages, schema):
+        if not self.may_pay():
+            raise LimitReached("private", 0)
+        self.spent += 0.0005
+        return super().chat(messages, schema)
+
+
+def test_pays_only_if_the_user_agreed(api, monkeypatch):
+    script = Paying(COUNT, COUNT, "no plan", "no plan")
+    monkeypatch.setattr(main, "from_env", lambda: script)
+    body = {"question": "How many reports are from Kansas?"}
+    assert_failure(api.post("/ask", json=body), 503, "inference_limit_reached")
+    for _ in range(2):  # the cost is that of one answer
+        answer = api.post("/ask", json=body | {"use_credits": True}).json()
+        assert answer["credits"] == {"usd": 0.0005, "complete": True}
+    assert_failure(api.post("/ask", json=body), 503, "inference_limit_reached")
+    failed = api.post("/ask", json=body | {"use_credits": True})
+    assert_failure(failed, 500, "question_not_understood")
+    assert failed.json()["credits"] == {"usd": 0.001, "complete": True}
+
+
+def test_does_not_pay_for_a_question_that_was_stopped(api, monkeypatch):
+    async def gone(request):
+        return True
+
+    monkeypatch.setattr(main, "from_env", lambda: Paying(COUNT))
+    monkeypatch.setattr(main.Request, "is_disconnected", gone)
+    stopped = api.post("/ask", json={"question": "How many reports?", "use_credits": True})
+    assert_failure(stopped, 503, "inference_limit_reached")
+    assert stopped.json()["credits"] == {"usd": 0.0, "complete": True}
+
+
+def test_says_why_the_description_is_missing(api):
+    plan = PLAN | {
+        "route": "hybrid", "operation": "maximum", "metric": "wind_speed_mph",
+        "retrieval_query": "damage",
+    }
+    api.model(plan, NoCredit("private"))
+    limits = post(api, "What was the highest wind, and what was damaged?").json()["limitations"]
+    assert any("account has no credit left" in text for text in limits)
+
+
+def test_a_free_answer_names_no_cost(api):
+    api.model(COUNT)
+    assert post(api).json()["credits"] is None
 
 
 def test_status_follows_the_last_model_call_not_the_answer(api):

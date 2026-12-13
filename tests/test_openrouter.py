@@ -3,14 +3,15 @@
 import json
 import threading
 import time
+from copy import copy
 from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
 from backend.llm import openrouter
-from backend.llm.ollama import LimitReached, ProviderError
-from backend.llm.openrouter import OpenRouterProvider
+from backend.llm.ollama import LimitReached, NoCredit, ProviderError
+from backend.llm.openrouter import MAX_PRICE, OpenRouterProvider
 from backend.llm.provider import from_env
 
 MODEL = "maker/model:free"
@@ -74,7 +75,7 @@ def test_sends_a_free_schema_constrained_request_without_tools(server):
     assert server.body["model"] == MODEL
     assert server.body["messages"] == messages
     assert server.body["response_format"]["json_schema"]["schema"] == {"type": "object"}
-    assert server.body["provider"]["max_price"] == {"prompt": 0, "completion": 0}
+    assert server.body["provider"]["max_price"] == {"prompt": 0, "completion": 0, "request": 0}
     assert server.body["provider"]["require_parameters"] is True
     assert server.body["plugins"] == [{"id": "web", "enabled": False}]
     assert not {"tools", "models"} & server.body.keys()
@@ -88,7 +89,7 @@ def test_embeds_in_batches_and_restores_the_order(server, monkeypatch):
     server.replies = [(200, {}, {"data": [second, first]}), (200, {}, {"data": [first]})]
     assert provider.embed(["a", "b", "c"]) == [[1, 0], [0, 1], [1, 0]]
     assert server.body["input"] == ["c"]
-    assert server.body["provider"]["max_price"] == {"prompt": 0}
+    assert server.body["provider"]["max_price"] == {"prompt": 0, "request": 0}
     for items in ([first], [first, second, first]):
         server.replies = [(200, {}, {"data": items})]
         with pytest.raises(ProviderError, match="incomplete"):
@@ -188,6 +189,92 @@ def test_a_lasting_short_limit_is_a_limit_too(server, headers, wait):
         provider.chat([], {})
     assert reached.value.until == (wait and pytest.approx(time.time() + wait, abs=5))
     assert provider.chat([], {}) == "{}"  # tried again at once
+
+
+def test_pays_only_at_the_free_limit_and_with_consent(server):
+    provider = connect(server)
+    paid = copy(provider)
+    paid.may_pay = lambda: True
+    paid.chat([], {})
+    assert (server.body["model"], paid.spent) == (MODEL, 0.0)  # free requests come first
+    reset = {"X-RateLimit-Reset": str(int((time.time() + 3600) * 1000))}
+    done = DONE | {"usage": {"cost": 0.0004}}
+    server.replies = [(429, reset, {}), (200, {}, done), (200, {}, done)]
+    paid.chat([], {})
+    assert server.body["model"] == MODEL.removesuffix(":free")
+    assert server.body["provider"] == {"require_parameters": True, "max_price": MAX_PRICE}
+    assert server.body["plugins"] == [{"id": "web", "enabled": False}]
+    paid.chat([], {})  # the free model is not asked again
+    assert paid.spent == pytest.approx(0.0008)
+    with pytest.raises(LimitReached):  # the other questions still may not pay
+        provider.chat([], {})
+    assert (len(server.keys), provider.spent) == (5, 0.0)
+
+
+@pytest.mark.parametrize(
+    ("status", "headers", "kind"),
+    [(402, {}, NoCredit), (429, {"Retry-After": "3600"}, ProviderError)],
+)
+def test_a_refused_payment_is_not_a_free_limit(server, status, headers, kind):
+    provider = connect(server)
+    provider.may_pay = lambda: True
+    server.replies = [(429, {"Retry-After": "3600"}, {}), (status, headers, {})]
+    with pytest.raises(ProviderError) as refused:
+        provider.chat([], {})
+    assert type(refused.value) is kind
+    assert (provider.spent, provider.settled) == (0.0, True)
+
+
+LATE = {"error": {"code": 502, "message": "cut off"}}
+
+
+@pytest.mark.parametrize(
+    ("reply", "spent", "settled"),
+    [
+        ((200, {}, LATE | {"usage": {"cost": 0.0004}}), 0.0004, True),
+        ((200, {}, LATE), 0.0, False),
+        ((503, {}, {}), 0.0, False),
+        ((200, {}, {"choices": []}), 0.0, False),
+    ],
+)
+def test_a_failed_paid_request_is_counted_and_not_repeated(server, reply, spent, settled):
+    provider = connect(server)
+    provider.may_pay = lambda: True
+    server.replies = [(429, {"Retry-After": "3600"}, {}), reply]
+    with pytest.raises(ProviderError):
+        provider.chat([], {})
+    assert (provider.spent, provider.settled) == (spent, settled)
+    assert len(server.keys) == 3  # the listing, the free request and one paid request
+
+
+def test_a_429_after_the_start_does_not_lead_to_payment(server):
+    provider = connect(server)
+    provider.may_pay = lambda: True
+    server.replies = [(200, {}, {"error": {"code": 429, "message": "late"}})]
+    with pytest.raises(ProviderError) as failed:
+        provider.chat([], {})
+    assert type(failed.value) is ProviderError
+    assert server.body["model"] == MODEL
+
+
+def test_stops_paying_when_the_user_stops(server):
+    provider = connect(server)
+    answers = [True, True, False]  # before the fallback, the first paid request and its retry
+    provider.may_pay = lambda: answers.pop(0)
+    server.replies = [(429, {"Retry-After": "3600"}, {}), (429, {"Retry-After": "1"}, {})]
+    with pytest.raises(ProviderError, match="stopped"):
+        provider.chat([], {})
+    assert len(server.keys) == 3 and provider.settled
+
+
+def test_a_paid_search_caps_the_fees(server):
+    provider = OpenRouterProvider(MODEL, "secret", 5, server.url, "maker/embed:free")
+    provider.may_pay = lambda: True
+    reply = {"data": [{"index": 0, "embedding": [1, 0]}], "usage": {"cost": 0.0001}}
+    server.replies = [(429, {"Retry-After": "3600"}, {}), (200, {}, reply)]
+    provider.embed(["a"])
+    assert (server.body["model"], provider.spent) == ("maker/embed", 0.0001)
+    assert server.body["provider"]["max_price"] == {"prompt": 0.2, "request": 0}
 
 
 def test_retries_a_dropped_connection_but_not_a_timeout(server, monkeypatch):

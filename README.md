@@ -28,12 +28,15 @@ commands below read it with `uv run --env-file .env`.
 | Report text and questions | Sent to OpenRouter and the model's provider, which may keep them or train on them | Stay on this machine |
 | Limits | 20 requests a minute, and 50 a day, or 1,000 a day after buying $10 of credit once | None |
 
-Only OpenRouter models with an ID ending in `:free` are accepted. Each request sets a maximum
+Only OpenRouter models with an ID ending in `:free` can be set. Each request sets a maximum
 token price of zero and turns off web search, which costs extra if an account enables it by
 default. Do not use an account that enforces the web plugin with "Prevent overrides", since that
 setting wins over the request. The model must support structured outputs.
-If the daily limit is used up, the page says when to try again. Until then, reports can
-still be read, or switch to Ollama. Free
+If the daily limit is used up, the page says when to try again and asks whether to use
+your paid OpenRouter credits. Nothing is spent without a yes. After a yes, the paid version of the
+same model answers, but only while free requests are refused, and each answer shows what it cost.
+Test questions cost less than $0.001 each. `Turn off` or a reload ends it and stops a running question. Extraction and the command
+line never use credits. Free
 models need the free-model training option in your [privacy settings](https://openrouter.ai/settings/privacy).
 Models that Ollama runs in the cloud are refused.
 

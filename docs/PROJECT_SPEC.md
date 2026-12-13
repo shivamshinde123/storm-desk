@@ -187,7 +187,7 @@ Deterministic dispatch after an LLM routing decision is intentional. Determinist
 | LangGraph for query orchestration | Explicit conditional routes, retries, shared state and per-node evaluation |
 | Single LLM planner, no multi-agent system | Sufficient for the task and easier to debug live |
 | Validated query plan compiled into SQL | Safer and more testable than unbounded model-generated queries; constrained Text-to-SQL remains an extension |
-| Free inference backend | Ollama or verified free API tier; no paid runtime dependency |
+| Free inference backend | Ollama or verified free API tier; no paid runtime dependency. The user may allow paid credits while the free limit is used up (added 2026-12-13) |
 
 ## 4. Data contracts and storage
 
