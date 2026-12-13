@@ -15,9 +15,9 @@ from typing import Any, NamedTuple, get_args
 
 import duckdb
 
-from backend.ingestion.normalize import question_value
+from backend.ingestion.normalize import question_value, question_values
 from backend.schemas.answer import Computed, Group, ReportValue
-from backend.schemas.plan import EXTRACTED, Filter, Plan
+from backend.schemas.plan import EXTRACTED, NUMERIC, Filter, Plan
 from backend.schemas.storm import DamagedAsset, EventType, TornadoRating
 
 UNITS = {
@@ -38,6 +38,8 @@ _KEYS = {
     # A report without a category keeps one row with a null key.
     "damaged": "unnest(CASE WHEN len(damaged) = 0 THEN [NULL] ELSE damaged END)",
 }
+
+STORED = Decimal("0.000001")  # the scale of the decimal columns in store.TABLE
 
 type Sql = tuple[str, list[Any]]
 
@@ -75,6 +77,7 @@ class Cohort:
 class Result:
     cohort: Cohort
     contributing: list[str]
+    described: list[str]  # reports that an explanation of the result is about
     computed: Computed
     unresolved: int  # like Cohort.unresolved, for reports without a value for the metric
     ungrouped: int  # matching reports without a known group key
@@ -94,7 +97,29 @@ def _label(field: str, raw: str) -> str:
     raise ValueError(f"{raw!r} is not a value of {field}; use one of {', '.join(_LABELS[field])}")
 
 
-def resolve(connection: duckdb.DuckDBPyConnection, plan: Plan) -> Query:
+_STRICT = re.compile(
+    r"\b(?:over|under|above|below|exceed\w*|(?:more|greater|larger|bigger|higher|stronger|faster"
+    r"|less|fewer|smaller|lower|weaker) than)\b",
+    re.I,
+)
+_INCLUSIVE = re.compile(
+    r"\b(?:at least|at most|minimum|maximum|up to|no (?:more|less|fewer) than|from|between"
+    r"|or (?:more|greater|larger|bigger|higher|stronger|above|over|less|fewer|smaller|lower|below"
+    r"|under))\b",
+    re.I,
+)
+
+
+def _boundary(op: str, question: str) -> str:
+    """Make "over 50" exclude 50 and "at least 50" include it. Leave mixed wording alone."""
+    strict, inclusive = bool(_STRICT.search(question)), bool(_INCLUSIVE.search(question))
+    if strict == inclusive:
+        return op
+    changes = {"gte": "gt", "lte": "lt"} if strict else {"gt": "gte", "lt": "lte"}
+    return changes.get(op, op)
+
+
+def resolve(connection: duckdb.DuckDBPyConnection, plan: Plan, question: str) -> Query:
     """Type every filter value against the schema and the dataset.
 
     Raise ValueError for a value that the planner must correct.
@@ -122,24 +147,29 @@ def resolve(connection: duckdb.DuckDBPyConnection, plan: Plan) -> Query:
             return dt.time.fromisoformat(text)
         if field == "id":
             return text.upper()
-        value = question_value(field, text)
+        value = question_value(field, text, question)
         if value is None:
             raise NeedsClarification(
                 f"The supplied rules give no size for “{text}”. "
                 "Which hail diameter in inches do you mean?"
+                if field == "hail_size_in"
+                else f"The supplied rules cannot convert “{text}”. What is it in mph or knots?"
             )
-        return value
+        return value.quantize(STORED)
 
     def condition(item: Filter) -> Condition:
         if item.value is None:
             return Condition(item.field, item.op, None)
         if isinstance(item.value, list):
             return Condition(item.field, item.op, [typed(item.field, raw) for raw in item.value])
-        return Condition(item.field, item.op, typed(item.field, item.value))
+        value, op = typed(item.field, item.value), item.op
+        stated = item.field in NUMERIC and question_values(item.field, question)
+        if stated and value in {number.quantize(STORED) for number in stated}:
+            op = _boundary(op, question)
+        return Condition(item.field, op, value)
 
-    query = Query(
-        plan, [condition(f) for f in plan.filters], [condition(f) for f in plan.percentage_of], notes
-    )
+    filters = [condition(item) for item in plan.filters]
+    query = Query(plan, filters, [condition(item) for item in plan.percentage_of], notes)
     if not any(item.field in ("state", "id") for item in query.filters):
         for item in query.filters:
             states = sorted(s for s, c in places if (item.field, c) == ("county", item.value))
@@ -154,7 +184,11 @@ def resolve(connection: duckdb.DuckDBPyConnection, plan: Plan) -> Query:
 def _predicate(item: Condition) -> Sql:
     if item.field == "damaged":
         if item.op in ("known", "unknown"):
-            return f"len(damaged) {'>' if item.op == 'known' else '='} 0", []
+            if item.op == "known":
+                return "len(damaged) > 0", []
+            # A report that denies damage is not silent about it.
+            status = "coalesce(json_extract_string(field_status, '$.damaged'), '')"
+            return f"len(damaged) = 0 AND {status} <> 'explicit_none'", []
         sql = (
             "CASE WHEN list_has_any(damaged, ?::VARCHAR[]) THEN true"
             " WHEN json_extract_string(field_status, '$.damaged') IN ('known', 'explicit_none')"
@@ -191,7 +225,7 @@ _AGGREGATES = {
     "average": "sum(m)",  # divided in Python, because avg returns a binary float
     "minimum": "min(m)",
     "maximum": "max(m)",
-    "percentage": "count_if(m)",
+    "percentage": "count(*) FILTER (WHERE m)",
 }
 
 
@@ -270,7 +304,7 @@ def select_cohort(
     )
 
 
-def _finish(operation: str, raw: Any, known: int) -> Any:
+def _finish(operation: str, raw: Any, matching: int, known: int) -> Any:
     """Turn the SQL aggregate into the value. Without known inputs there is none, not zero."""
     if operation in ("count_reports", "count_known"):
         return raw
@@ -279,7 +313,9 @@ def _finish(operation: str, raw: Any, known: int) -> Any:
     if operation == "average":
         return Decimal(raw) / known
     if operation == "percentage":
-        return Decimal(100 * raw) / known
+        # Narratives rarely state that something did not happen, so a share of the known
+        # reports alone would overstate it.
+        return Decimal(100 * raw) / matching
     return raw
 
 
@@ -305,23 +341,31 @@ def group_keys(plan: Plan) -> list[str]:
     return list(plan.group_by)
 
 
-def _groups(connection: duckdb.DuckDBPyConnection, query: Query) -> tuple[list[Group], int]:
+def _groups(
+    connection: duckdb.DuckDBPyConnection, query: Query
+) -> tuple[list[Group], dict[tuple, list[str]], int]:
+    """Return the groups, the reports that each one is about, and how many have no key."""
     keys = group_keys(query.plan)
-    groups, lost = [], set()
+    groups, about, lost = [], {}, set()
     for row in _aggregate(connection, query, keys):
         if None in row.key:
             lost.update(row.matching)
             continue
+        about[row.key] = row.extremes or row.matching
         groups.append(
             Group(
                 key=dict(zip(keys, row.key, strict=True)),
-                value=_finish(query.plan.operation, row.raw, len(row.known)),
+                value=_finish(
+                    query.plan.operation, row.raw, len(row.matching), len(row.known)
+                ),
                 matching_reports=len(row.matching),
                 known_reports=len(row.known),
+                satisfying_reports=row.raw if query.plan.operation == "percentage" else None,
                 contributing_report_ids=row.extremes or row.known,
             )
         )
-    return sorted(groups, key=lambda group: list(group.key.values())), len(lost)
+    groups.sort(key=lambda group: list(group.key.values()))
+    return groups, about, len(lost)
 
 
 def _list(connection: duckdb.DuckDBPyConnection, query: Query) -> list[ReportValue]:
@@ -346,23 +390,27 @@ def execute(connection: duckdb.DuckDBPyConnection, query: Query) -> Result:
         known = [row.report_id for row in reports if row.value is not None]
         reports, tied = _top(plan, reports)
         contributing = [row.report_id for row in reports if row.value is not None]
+        described = contributing
     else:
         [total] = _aggregate(connection, query, [])
         known = total.known
         if plan.operation == "percentage":
             satisfying = total.raw
         if plan.group_by:
-            groups, ungrouped = _groups(connection, query)
+            groups, about, ungrouped = _groups(connection, query)
             groups, tied = _top(plan, groups)
             contributing = sorted({i for g in groups for i in g.contributing_report_ids})
+            described = sorted({i for g in groups for i in about[tuple(g.key.values())]})
         else:
-            value = _finish(plan.operation, total.raw, len(known))
+            value = _finish(plan.operation, total.raw, len(total.matching), len(known))
             contributing = total.extremes or known
+            described = total.extremes or total.matching
 
     missing = sorted(set(cohort.matching) - set(known))
     return Result(
         cohort=cohort,
         contributing=contributing,
+        described=described,
         computed=Computed(
             operation=plan.operation,
             metric=plan.metric,

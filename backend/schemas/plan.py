@@ -1,6 +1,6 @@
 """The validated plan that the LLM planner returns, and the claims that synthesis returns."""
 
-from typing import Literal, Self, get_args
+from typing import Any, Literal, Self, get_args
 
 from pydantic import model_validator
 
@@ -32,6 +32,8 @@ Operation = Literal[
 ]
 
 EXTRACTED: frozenset[str] = frozenset(get_args(Extraction))
+# Other extracted fields miss values too often to decide which narratives are searched.
+SEARCHABLE = frozenset(get_args(Metadata)) | {"event_type"}
 COUNTS = frozenset({"deaths", "injuries"})
 NUMERIC = COUNTS | {"property_damage_usd", "hail_size_in", "wind_speed_mph"}
 ORDERED = NUMERIC | {"tornado_rating", "date", "time"}  # EF0 to EF5 sort as text
@@ -59,6 +61,8 @@ class Filter(Contract):
         if self.op in ("known", "unknown"):
             if self.value is not None:
                 raise ValueError(f"{self.op} takes a null value")
+            if self.field not in EXTRACTED:
+                raise ValueError(f"every report has a known {self.field}; remove this filter")
         elif self.op == "in":
             if not isinstance(self.value, list) or not self.value:
                 raise ValueError("in needs a list of values")
@@ -87,6 +91,33 @@ class Plan(Contract):
         Literal["not_in_reports", "prediction", "distinct_storms", "unmodeled_calculation"] | None
     )
 
+    @model_validator(mode="before")
+    @classmethod
+    def _rewrite(cls, data: Any) -> Any:
+        """Rewrite two invalid forms that have one clear meaning.
+
+        A small model often repeats them after a correction request.
+        """
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        ranked = {"maximum": "desc", "minimum": "asc"}.get(data.get("operation"))
+        if ranked and not data.get("group_by") and data.get("sort") in (None, ranked):
+            # "Maximum, limit 3" is a list of the top three. A limit of 1 is the maximum itself.
+            if data.get("limit") in (None, 1):
+                data |= {"sort": None, "limit": None}
+            else:
+                data |= {"operation": "list_reports", "sort": ranked}
+        filters, query = data.get("filters"), data.get("retrieval_query")
+        if data.get("route") == "retrieval" and isinstance(filters, list) and query:
+            # An asset in a text search is a search word, not a decision of the extraction.
+            assets = [f for f in filters if isinstance(f, dict) and f.get("field") == "damaged"]
+            words = [f["value"] for f in assets if isinstance(f.get("value"), str)]
+            words += [w for f in assets if isinstance(f.get("value"), list) for w in f["value"]]
+            data["filters"] = [item for item in filters if item not in assets]
+            data["retrieval_query"] = " ".join(map(str, [query, *words]))
+        return data
+
     @model_validator(mode="after")
     def _consistent(self) -> Self:
         if self.route == "clarification" and not (self.clarification or "").strip():
@@ -97,8 +128,14 @@ class Plan(Contract):
             raise ValueError(f"{self.route} needs `retrieval_query`")
         if self.route in ("analytical", "hybrid"):
             self._check_operation()
-        elif self.route == "retrieval" and self.operation:
-            raise ValueError("retrieval takes no operation; use hybrid to calculate first")
+        elif self.route == "retrieval":
+            if self.operation:
+                raise ValueError("retrieval takes no operation; use hybrid to calculate first")
+            if fields := {item.field for item in self.filters} - SEARCHABLE:
+                raise ValueError(
+                    f"retrieval cannot filter by {', '.join(sorted(fields))}. Put a description in "
+                    "retrieval_query instead. For a number, use analytical with list_reports"
+                )
         return self
 
     def _check_operation(self) -> None:
@@ -122,7 +159,9 @@ class Plan(Contract):
             if self.sort and self.metric not in ORDERED:
                 raise ValueError("sorting a list needs a metric with an order")
         elif not self.group_by and (self.sort or self.limit):
-            raise ValueError("sort and limit need group_by or list_reports")
+            raise ValueError(
+                "sort and limit need list_reports to rank reports, or group_by to rank groups"
+            )
         if len(set(self.group_by)) != len(self.group_by):
             raise ValueError("group_by repeats a key")
         if self.limit is not None and (self.limit < 1 or not self.sort):

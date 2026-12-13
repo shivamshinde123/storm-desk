@@ -43,7 +43,9 @@ All filters apply together: {"field", "op", "value"}.
 - "Tornado reports" is event_type eq Tornado. "Hail reports" is event_type eq Hail. For damage
   to an asset use damaged eq, such as "homes".
 - For the retrieval route, filter only by id, state, county, date, time and event_type. Put
-  everything else in retrieval_query.
+  everything else in retrieval_query. An object that is not an asset category, such as a crane,
+  also belongs there.
+- "Which reports had winds over 80 mph?" is analytical with list_reports, since wind is a field.
 
 OPERATION, for analytical and hybrid only
 - count_reports: how many reports. metric null.

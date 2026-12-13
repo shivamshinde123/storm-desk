@@ -110,6 +110,9 @@ def _row(report: SourceReport, record: StormRecord, audit: ExtractionResult | No
     }
     evidence = {name: field.quote for name, field in scalars.items()}
     evidence["damaged"] = [item.model_dump() for item in record.damaged]
+    denial = audit and audit.fields.get("damaged")
+    if denial and denial.status == "explicit_none":
+        evidence["no_damage"] = denial.quote  # not in the export, which has only categories
     identity = audit and audit.identity
     return [
         report.id,

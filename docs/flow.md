@@ -36,11 +36,11 @@ The overall path is: explicit ingestion command → CSV validation → model A r
 
 Implemented entry: `ask(question, prepared, provider, trace_id=None)` in `backend/workflow/ask.py` returns an `Answer`. No API route calls it yet. To try it: `uv run python -m backend.workflow.ask "QUESTION"`, with `--source`, `--export` and `--prepared` for another prepared set.
 
-1. `ask` opens one DuckDB cursor and calls `make_query`. That sends the planner prompt, validates the reply as a `Plan`, checks that its measurements are the ones in the question, and calls `engine.resolve` to type each filter value. One invalid reply gets one repair, and a second raises `PlanError`. A hail comparison without an authorized size raises `NeedsClarification`, which becomes a question to the user.
+1. `ask` opens one DuckDB cursor and calls `make_query`. That sends the planner prompt, validates the reply as a `Plan`, and calls `engine.resolve` to type each filter value and check that the question states it. A plan that ignores a state, month, report ID or measurement in the question is also invalid. One invalid reply gets one repair, and a second raises `PlanError`. A hail comparison without an authorized size raises `NeedsClarification`, which becomes a question to the user.
 2. `clarification` and `unsupported` return here, without IDs.
 3. `analytical`: `engine.execute` selects the cohort, then runs the aggregate, group or list query. `render.answer` writes the text and `render.limitations` the caveats. `_evidence` loads one reference per contributor and field, and raises `EvidenceError` if a stored quote is not in its report.
-4. `hybrid`: the analytical steps, then `_rank` and `_read` over the contributing reports only. If reading fails, the calculated part is returned as partial.
-5. `retrieval`: `engine.select_cohort` filters, `_rank` orders, and `_read` asks the model for claims. `check_claim` tests each one. Valid claims are kept. If none is valid, there is one repair.
+4. `hybrid`: the analytical steps, then `_rank` and `_read` over the reports that the result is about. If reading fails, the calculated part is returned as partial.
+5. `retrieval`: `engine.select_cohort` filters, `_rank` orders, and `_read` asks the model for claims. `check_claim` tests each one. Valid claims are kept. If none is valid, there is one repair, and then `EvidenceError`.
 6. `_map_points` adds the matching reports with a valid coordinate pair.
 
 `ProviderError`, `PlanError` and `EvidenceError` mean that processing failed. The caller must not present them as missing facts.

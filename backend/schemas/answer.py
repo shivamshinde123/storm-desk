@@ -18,6 +18,7 @@ class Group(Contract):
     value: Value
     matching_reports: int
     known_reports: int
+    satisfying_reports: int | None  # percentage only
     contributing_report_ids: list[str]
 
 
@@ -37,7 +38,7 @@ class Computed(Contract):
     known_reports: int  # matching reports with a value for the metric or the condition
     missing_reports: int
     undetermined_reports: int  # outside the match because a filtered field is unknown
-    satisfying_reports: int | None  # percentage only: the numerator over known_reports
+    satisfying_reports: int | None  # percentage only: the numerator over matching_reports
     groups: list[Group]
     reports: list[ReportValue]
 

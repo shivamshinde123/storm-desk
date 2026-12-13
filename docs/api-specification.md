@@ -31,7 +31,7 @@ Request body contains `question`, a nonempty string after trimming. The request 
 | `answer` | Plain-language answer, supported portion, abstention, or focused question. |
 | `computed` | Result of the analytical and hybrid routes, otherwise `null`. See [computed result](#computed-result). |
 | `sources` | Evidence references linked to report IDs and claims. Keep complete applicable sources accessible. |
-| `eligible_report_ids` | Full exact-filter cohort examined for eligibility when applicable. Empty when execution stops before a cohort is determined. |
+| `eligible_report_ids` | Full exact-filter cohort examined for eligibility when applicable. For retrieval it also includes reports whose event type is unknown, since their text is searched too. Empty when execution stops before a cohort is determined. |
 | `matching_report_ids` | Exact structured filter cohort for analytical and hybrid results. Relevance-ranked report hits for retrieval. The UI uses this complete set for the table and map. |
 | `contributing_report_ids` | IDs used directly in the returned result or explanation. For exact report counts this is the matching set, for known-value aggregates it contains contributing values, and for extrema it includes every tied winner. For qualitative claims it contains the supporting source reports. Grouped results retain contributors by group in the typed result. |
 | `match_scope` | `exact`, `ranked`, or `null` when no result set was established. The UI labels ranked matches as non-exhaustive. |
@@ -50,8 +50,8 @@ An evidence reference contains `report_id`, `field_or_claim`, `quote`, and `evid
 | `matching_reports` | Reports that match every filter. |
 | `known_reports`, `missing_reports` | Matching reports with and without a value for the metric or the percentage condition. |
 | `undetermined_reports` | Reports left out of the match because a filtered field has no usable value. |
-| `satisfying_reports` | For a percentage, the numerator over `known_reports`. Otherwise null. |
-| `groups` | `key`, `value`, `matching_reports`, `known_reports` and `contributing_report_ids` per group. |
+| `satisfying_reports` | For a percentage, the reports known to meet the condition. `value` is their share of `matching_reports`. Otherwise null. |
+| `groups` | `key`, `value`, `matching_reports`, `known_reports`, `satisfying_reports` and `contributing_report_ids` per group. |
 | `reports` | `report_id` and `value` per listed report. |
 
 Illustrative contract example using the wind value and quote documented for SD-0001 and the coordinate pair in the supplied CSV.

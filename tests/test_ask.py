@@ -8,6 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from backend import store
+from backend.analytics.engine import resolve
 from backend.ingestion.normalize import question_value
 from backend.llm.ollama import ProviderError
 from backend.schemas.extraction import ExtractionResult, FieldResult, Identity
@@ -67,8 +68,8 @@ REPORTS = {
     ),
     "T-5": (
         "Ohio", "Lake", "2025-05-02", (41.7, -81.2),
-        "Flood water covered a road and a driver was rescued by boat.", {}, {},
-        {"event_type": "ambiguous"},
+        "Flood water covered a road and a driver was rescued by boat. No damage was reported.",
+        {}, {}, {"event_type": "ambiguous", "damaged": "explicit_none"},
     ),
 }
 
@@ -96,7 +97,13 @@ def prepared(tmp_path_factory):
         fields = {name: FieldResult(status="known" if name in known else "not_stated")
                   for name in SCALARS}
         fields["damaged"] = FieldResult(status="known" if assets else "not_stated")
-        fields |= {name: FieldResult(status=status) for name, status in unsettled.items()}
+        fields |= {
+            name: FieldResult(
+                status=status,
+                quote="No damage was reported" if status == "explicit_none" else None,
+            )
+            for name, status in unsettled.items()
+        }
         audits[report_id] = ExtractionResult(
             identity=Identity(report_id=report_id, source_hash="h", model="m",
                               prompt_version="p", schema_version="s"),
@@ -203,7 +210,7 @@ def test_sum_is_exact_and_partial_only_if_the_complete_total_was_asked(prepared)
         "The stated total is $350,000.50 in property damage, from 2 of 5 reports."
     )
     assert stated.contributing_report_ids == ["T-2", "T-3"]
-    assert "3 of 5 reports have no usable value" in stated.limitations[0]
+    assert "was found in 3 of 5 reports" in stated.limitations[0]
     assert run(prepared, **plan, complete=True).status == "partially_answerable"
 
 
@@ -225,10 +232,48 @@ def test_average_divides_by_known_values(prepared):
 def test_percentage_shows_both_denominators(prepared):
     answer = run(prepared, operation="percentage", percentage_of=[where("deaths", "gt", 0)])
     computed = answer.computed
-    assert (computed.value, computed.satisfying_reports, computed.known_reports) == (50, 1, 2)
-    assert answer.answer.startswith("50%: 1 of the 2 reports")
-    assert "the known cases are 20%" in answer.limitations[0]
+    assert (computed.value, computed.satisfying_reports, computed.known_reports) == (20, 1, 2)
+    assert answer.answer.startswith("20%: 1 of 5 reports is known to meet the condition")
+    assert "Among the 2 that could be checked, the share is 50%." in answer.limitations[0]
     assert answer.contributing_report_ids == ["T-1", "T-3"]  # an explicit zero counts
+
+
+def test_percentage_without_any_known_value_is_unanswerable(prepared):
+    answer = run(prepared, operation="percentage", percentage_of=[where("injuries", "gt", 0)])
+    assert (answer.status, answer.computed.value) == ("unanswerable", None)
+    assert (answer.computed.known_reports, answer.computed.satisfying_reports) == (0, 0)
+
+
+def test_grouped_percentage_shows_its_own_coverage(prepared):
+    answer = run(
+        prepared, operation="percentage", percentage_of=[where("deaths", "gt", 0)],
+        group_by=["state"], sort="desc", limit=1,
+    )
+    [texas] = answer.computed.groups
+    assert (texas.value, texas.satisfying_reports, texas.known_reports) == (50, 1, 1)
+    assert "- Texas: 50% (1 of 2 reports, 1 could be checked)" in answer.answer
+    assert not any("%" in note for note in answer.limitations)
+
+
+def test_zero_known_matches_is_partial_while_reports_are_unchecked(prepared):
+    answer = run(
+        prepared, operation="count_reports",
+        filters=[where("state", "eq", "Texas"), where("injuries", "gt", 0)],
+    )
+    assert (answer.status, answer.computed.value) == ("partially_answerable", 0)
+    assert answer.computed.undetermined_reports == 2
+
+
+def test_stated_absence_of_damage_is_cited_and_is_not_unknown(prepared):
+    unknown = run(prepared, operation="count_reports", filters=[where("damaged", "unknown")])
+    assert unknown.matching_report_ids == ["T-3", "T-4"]
+    others = run(
+        prepared, operation="list_reports",
+        filters=[where("damaged", "ne", "homes"), where("id", "eq", "T-5")],
+    )
+    assert [(s.field_or_claim, s.quote) for s in others.sources] == [
+        ("damaged", "No damage was reported"), ("id", None),
+    ]
 
 
 def test_filter_on_an_extracted_field_discloses_what_it_could_not_check(prepared):
@@ -240,11 +285,11 @@ def test_filter_on_an_extracted_field_discloses_what_it_could_not_check(prepared
 
 def test_damaged_asset_filter_separates_no_from_unknown(prepared):
     homes = run(prepared, operation="count_reports", filters=[where("damaged", "eq", "Homes")])
-    # T-2 names another asset, so it is a no. T-3, T-4 and T-5 name none.
-    assert (homes.matching_report_ids, homes.computed.undetermined_reports) == (["T-1"], 3)
+    # T-2 names another asset and T-5 denies damage, so both are a no.
+    assert (homes.matching_report_ids, homes.computed.undetermined_reports) == (["T-1"], 2)
     assert [s.quote for s in homes.sources] == ["destroyed two homes"]
     others = run(prepared, operation="count_reports", filters=[where("damaged", "ne", "homes")])
-    assert (others.matching_report_ids, others.computed.undetermined_reports) == (["T-2"], 3)
+    assert (others.matching_report_ids, others.computed.undetermined_reports) == (["T-2", "T-5"], 2)
 
 
 def test_grouped_ranking_keeps_ties_at_the_limit(prepared):
@@ -342,7 +387,14 @@ def test_a_stored_quote_outside_its_report_stops_the_answer(prepared, monkeypatc
         ("hail_size_in", "quarter", "1"),
         ("hail_size_in", "2-inch", "2"),
         ("property_damage_usd", "$1.5 million", "1500000"),
+        ("property_damage_usd", "one hundred thousand dollars", "100000"),
+        ("property_damage_usd", "two and a half million dollars", "2500000"),
+        ("hail_size_in", "two and a half inches", "2.5"),
+        ("hail_size_in", "half an inch", "0.5"),
+        ("hail_size_in", "three quarter inch", "0.75"),
+        ("hail_size_in", "1 3/4 inches", "1.75"),
         ("deaths", "two", "2"),
+        ("deaths", "twenty-five", "25"),
     ],
 )
 def test_question_values_use_the_extraction_rules(field, raw, expected):
@@ -350,7 +402,8 @@ def test_question_values_use_the_extraction_rules(field, raw, expected):
 
 
 @pytest.mark.parametrize(
-    ("field", "raw"), [("wind_speed_mph", "fast"), ("deaths", "-1"), ("deaths", "1.5")]
+    ("field", "raw"),
+    [("wind_speed_mph", "fast"), ("deaths", "-1"), ("deaths", "1.5"), ("deaths", "2 or 3")],
 )
 def test_unreadable_question_values_are_errors(field, raw):
     with pytest.raises(ValueError):
@@ -361,12 +414,20 @@ def test_unreadable_question_values_are_errors(field, raw):
     ("question", "field", "raw", "accepted"),
     [
         ("Hail of golf ball size or larger?", "hail_size_in", "golf ball", True),
-        ("Hail of golf ball size or larger?", "hail_size_in", "1.75", False),
+        ("Hail of golf ball size or larger?", "hail_size_in", "1.75", True),
+        ("Hail of golf ball size or larger?", "hail_size_in", "baseball", False),
         ("Hail of ping pong ball size?", "hail_size_in", 1.5, False),
         ("Winds over 50 knots?", "wind_speed_mph", "50 knots", True),
         ("Winds over 50kts?", "wind_speed_mph", "50", False),
-        ("Winds over 50 knots?", "wind_speed_mph", "57.5 mph", False),
+        ("Winds over 50 knots?", "wind_speed_mph", "57.5 mph", True),
+        ("Winds over 50 knots?", "wind_speed_mph", "50 mph", False),
+        ("Winds between 50 and 60 knots?", "wind_speed_mph", "50 knots", True),
+        ("Damage above $100 thousand?", "property_damage_usd", "$100", False),
+        ("Damage above $100 thousand?", "property_damage_usd", 100000, True),
+        ("More than one hundred thousand dollars?", "property_damage_usd", 100000, True),
         ("Winds over 50?", "wind_speed_mph", 50, True),
+        ("Winds over 50 in these reports?", "wind_speed_mph", 50, True),
+        ("Hail over 2 in?", "hail_size_in", "2 in", True),
         ("Damage above $10,000?", "property_damage_usd", 10000, True),
         ("More than two deaths?", "deaths", 2, True),
         ("Reports with deaths?", "deaths", 0, True),
@@ -377,17 +438,29 @@ def test_a_value_that_the_question_does_not_state_is_refused(
 ):
     plan = PLAN | {"operation": "count_reports", "filters": [where(field, "gte", raw)]}
     if accepted:
-        assert ask(question, prepared, Script(plan)).status == "answerable"
+        assert ask(question, prepared, Script(plan)).route == "analytical"
     else:
         with pytest.raises(PlanError):
             ask(question, prepared, Script(plan, plan))
 
 
+def test_fractional_thresholds_use_the_stored_precision(prepared):
+    with prepared.connection.cursor() as connection:
+        plan = Plan.model_validate(
+            PLAN | {
+                "operation": "count_reports",
+                "filters": [where("hail_size_in", "eq", "1/3 inch")],
+            }
+        )
+        [condition] = resolve(connection, plan, "Hail of 1/3 inch?").filters
+        stored = connection.execute("SELECT (1.0 / 3)::DECIMAL(18, 6)").fetchone()[0]
+    assert condition.value == stored
+
+
 def test_hail_comparison_filters_convert_and_unsupported_ones_ask(prepared):
     def hail(size):
-        return run(
-            prepared, operation="count_reports", filters=[where("hail_size_in", "gte", size)]
-        )
+        plan = {"operation": "count_reports", "filters": [where("hail_size_in", "gte", size)]}
+        return ask(f"How many had {size} hail?", prepared, Script(PLAN | plan))
 
     assert hail("golf ball").matching_report_ids == ["T-3"]
     asked = hail("ping pong ball")
@@ -410,6 +483,9 @@ def test_hail_comparison_filters_convert_and_unsupported_ones_ask(prepared):
         {"operation": "count_reports", "filters": [where("state", "gt", "Ohio")]},
         {"operation": "count_reports", "filters": [where("state; DROP TABLE x", "eq", "Ohio")]},
         {"route": "retrieval"},
+        {"route": "retrieval", "retrieval_query": "x", "filters": [where("deaths", "gt", 0)]},
+        {"operation": "maximum", "metric": "wind_speed_mph", "sort": "asc", "limit": 3},
+        {"operation": "count_reports", "filters": [where("state", "unknown")]},
         {"route": "retrieval", "retrieval_query": "x", "operation": "count_reports"},
         {"route": "dynamic_analytics"},
         {"route": "clarification"},
@@ -419,6 +495,58 @@ def test_hail_comparison_filters_convert_and_unsupported_ones_ask(prepared):
 def test_invalid_plans_are_rejected(change):
     with pytest.raises(ValidationError):
         Plan.model_validate(PLAN | change)
+
+
+def test_clear_but_invalid_forms_are_rewritten():
+    top = {"operation": "maximum", "metric": "wind_speed_mph", "sort": "desc"}
+    three = Plan.model_validate(PLAN | top | {"limit": 3})
+    assert (three.operation, three.sort, three.limit) == ("list_reports", "desc", 3)
+    one = Plan.model_validate(PLAN | top | {"limit": 1})
+    assert (one.operation, one.sort, one.limit) == ("maximum", None, None)
+    crane = Plan.model_validate(
+        PLAN | {
+            "route": "retrieval", "retrieval_query": "collapse",
+            "filters": [where("damaged", "in", ["crane"]), where("state", "eq", "Ohio")],
+        }
+    )
+    assert crane.retrieval_query == "collapse crane"
+    assert [item.field for item in crane.filters] == ["state"]
+
+
+@pytest.mark.parametrize(
+    ("question", "filters"),
+    [
+        ("Which reports had winds over 50 knots?", []),
+        ("How many reports had golf ball hail?", []),
+        ("How many reports are from Texas and Kansas?", [where("state", "eq", "Texas")]),
+        ("How many reports were there in March?", []),
+        ("What does SD-0001 say?", []),
+    ],
+)
+def test_a_plan_that_drops_a_stated_condition_is_refused(prepared, question, filters):
+    plan = PLAN | {"operation": "count_reports", "filters": filters}
+    with pytest.raises(PlanError, match="no filter uses it"):
+        ask(question, prepared, Script(plan, plan))
+
+
+def test_a_text_search_cannot_answer_a_comparison(prepared):
+    search = PLAN | {"route": "retrieval", "retrieval_query": "largest hail"}
+    exact = PLAN | {"operation": "maximum", "metric": "hail_size_in"}
+    answer = ask("What was the biggest hail?", prepared, Script(search, exact))
+    assert answer.computed.value == Decimal("1.75")
+
+
+@pytest.mark.parametrize(
+    ("question", "op", "expected"),
+    [
+        ("Winds over 69 mph?", "gte", []),
+        ("Winds of at least 69 mph?", "gt", ["T-1", "T-2"]),
+        ("Winds of 69 mph or more?", "gte", ["T-1", "T-2"]),
+    ],
+)
+def test_boundary_wording_decides_whether_the_limit_is_included(prepared, question, op, expected):
+    plan = {"operation": "count_reports", "filters": [where("wind_speed_mph", op, "69 mph")]}
+    assert ask(question, prepared, Script(PLAN | plan)).matching_report_ids == expected
 
 
 def test_one_repair_then_a_processing_error(prepared):
@@ -488,14 +616,24 @@ def test_bad_claims_are_dropped_and_repaired_once(prepared):
     assert (len(mixed.sources), mixed.status) == (1, "answerable")
     assert any("left out" in note for note in mixed.limitations)
     assert run(prepared, claims(invented), claims(good), **plan).status == "answerable"
-    failed = run(prepared, claims(invented), claims(invented), **plan)
-    assert (failed.status, failed.sources) == ("partially_answerable", [])
-    assert "T-1" in failed.answer
+    with pytest.raises(EvidenceError):
+        run(prepared, claims(invented), claims(invented), **plan)
 
 
-def test_failed_reading_without_search_hits_is_an_error(prepared):
+@pytest.mark.parametrize("query", ["tornado", "zzz"])
+def test_a_failed_explanation_is_an_error_and_not_an_answer(prepared, query):
     with pytest.raises(ProviderError):
-        run(prepared, ProviderError("stopped"), route="retrieval", retrieval_query="zzz")
+        run(prepared, ProviderError("stopped"), route="retrieval", retrieval_query=query)
+
+
+def test_text_search_keeps_reports_with_an_unknown_event_type(prepared):
+    reply = claims(("T-5", "Flood water covered a road", "Flood water covered a road."))
+    answer = run(
+        prepared, reply, route="retrieval", retrieval_query="flood road",
+        filters=[where("event_type", "eq", "Flood")],
+    )
+    assert (answer.status, answer.eligible_report_ids) == ("answerable", ["T-5"])
+    assert "searched too" in answer.limitations[0]
 
 
 @pytest.mark.parametrize(
@@ -508,6 +646,13 @@ def test_failed_reading_without_search_hits_is_an_error(prepared):
         (("T-1", "destroyed two homes", "Three homes were destroyed."), "number"),
         (("T-1", "winds of 60 knots", "Winds reached 69 mph."), "number"),
         (("T-1", "No deaths occurred", "Deaths occurred."), "negation"),
+        (("T-1", "destroyed two homes", "One home was destroyed."), "number"),
+        (("T-1", "winds of 60 knots", "Winds reached 60 mph."), "number"),
+        (("T-1", "winds of 60 knots", "Winds reached 60 knots."), None),
+        (("T-1", "a barn", "One barn was hit."), None),
+        (("T-1", REPORTS["T-1"][4], "Two homes were destroyed."), None),
+        (("T-1", REPORTS["T-1"][4], "Deaths occurred."), "negation"),
+        (("T-1", "winds of 60 knots", "The highest winds were 60 knots."), "compares"),
         (("T-1", "a barn", "Homes collapsed."), "wording"),
         (("T-1", "a barn", " "), "blank"),
     ],
@@ -541,6 +686,19 @@ def test_hybrid_reads_only_the_reports_behind_the_result(prepared):
     assert {s.field_or_claim for s in answer.sources} == {
         "property_damage_usd", "Hail broke windows.",
     }
+
+
+def test_hybrid_describes_the_whole_winning_group(prepared):
+    script = Script(
+        PLAN | HYBRID | {"operation": "sum", "group_by": ["state"], "sort": "desc", "limit": 1},
+        claims(("T-4", "A tornado crossed a field", "A tornado crossed a field.")),
+    )
+    answer = ask("Which state had the most damage, and what happened?", prepared, script)
+    assert [g.key for g in answer.computed.groups] == [{"state": "Texas"}]
+    assert answer.computed.groups[0].contributing_report_ids == ["T-3"]
+    assert answer.contributing_report_ids == ["T-3", "T-4"]
+    read = script.messages[1][1]["content"]
+    assert "T-3" in read and "T-4" in read and "T-2" not in read
 
 
 def test_hybrid_keeps_the_calculated_part_if_reading_fails(prepared):

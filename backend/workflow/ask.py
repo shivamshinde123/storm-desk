@@ -11,6 +11,7 @@ import sys
 import time
 import uuid
 from collections.abc import Sequence
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -20,13 +21,13 @@ from backend import store
 from backend.analytics import engine
 from backend.analytics.engine import NeedsClarification, Query, Result
 from backend.ingestion.extract import Provider
-from backend.ingestion.normalize import figures, quote_problem
+from backend.ingestion.normalize import quantities, quote_problem
 from backend.llm.ollama import OllamaProvider, ProviderError
 from backend.retrieval.lexical import LexicalIndex, tokenize
 from backend.schemas.answer import Answer, Evidence, MapPoint
 from backend.schemas.plan import EXTRACTED, Claim, Claims
 from backend.workflow import render
-from backend.workflow.planner import PlanError, describe_problem, make_query
+from backend.workflow.planner import COMPARISON, PlanError, describe_problem, make_query
 
 PROMPT = (Path(__file__).resolve().parents[2] / "prompts" / "synthesis.md").read_text("utf-8")
 SCHEMA = Claims.model_json_schema()
@@ -66,11 +67,6 @@ def _evidence(
 ) -> list[Evidence]:
     """Cite every contributor for each field that the result rests on."""
     fields = _fields(query)
-    # These can rest on a value that is absent, which no quote can show.
-    quotable = not query.percentage_of and not any(
-        item.op == "unknown" or (item.field, item.op) == ("damaged", "ne")
-        for item in query.filters
-    )
     sources = []
     for report_id, text, stored in connection.execute(
         "SELECT id, original_text, field_evidence FROM storm_reports"
@@ -92,9 +88,13 @@ def _evidence(
             if field == "damaged":
                 items = evidence["damaged"]
                 quotes = [i["quote"] for i in items if assets is None or i["value"] in assets]
+                if not quotes and "no_damage" in evidence:
+                    quotes = [evidence["no_damage"]]
             else:
                 quotes = [evidence[field]] if evidence[field] else []
-            if (not quotes and quotable) or any(quote not in text for quote in quotes):
+            # One false condition settles a percentage, so its other fields can be unknown.
+            required = not query.percentage_of
+            if (required and not quotes) or any(quote not in text for quote in quotes):
                 raise EvidenceError(f"{report_id}: no exact quote supports {field}")
             sources += [
                 Evidence(
@@ -130,6 +130,19 @@ class Reading(NamedTuple):
 _NEGATION = re.compile(r"\b(?:no|not|none|never|without|nobody|cannot)\b|n[’']t\b", re.I)
 
 
+def _unsupported_figure(statement: str, quote: str) -> bool:
+    """Whether the statement has a number, or a number with a unit, that the quote lacks."""
+    statement = re.sub(r"\bno one\b", "nobody", statement, flags=re.I)
+    stated = quantities(quote)
+    if re.search(r"\b(?:an?|single)\b", quote, re.I):
+        stated.append((Decimal(1), None))  # "a barn" supports "one barn"
+    numbers = {number for number, _ in stated}
+    return any(
+        (number, unit) not in stated if unit else number not in numbers
+        for number, unit in quantities(statement)
+    )
+
+
 def check_claim(claim: Claim, narratives: dict[str, str]) -> str | None:
     """Return why a claim cannot be shown, or None.
 
@@ -143,13 +156,22 @@ def check_claim(claim: Claim, narratives: dict[str, str]) -> str | None:
     if not claim.statement.strip():
         return f"{claim.report_id}: the statement is blank"
     label = f"{claim.report_id} {claim.statement!r}"
-    if not figures(claim.statement) <= figures(claim.quote):
-        return f"{label}: it has a number that its quote lacks"
-    if bool(_NEGATION.search(claim.statement)) != bool(_NEGATION.search(claim.quote)):
-        return f"{label}: only one of the statement and the quote has a negation"
+    if _unsupported_figure(claim.statement, claim.quote):
+        return f"{label}: it has a number or unit that its quote lacks"
+    compared = {word.lower() for word in COMPARISON.findall(claim.statement)}
+    if compared - {word.lower() for word in COMPARISON.findall(claim.quote)}:
+        return f"{label}: it compares or totals, which its quote does not"
     terms = {term for term in tokenize(claim.statement) if len(term) > 3}
-    if not terms & set(tokenize(claim.quote)):
+    related = [
+        part
+        for part in re.split(r"(?<=[.!?;])\s+|\bbut\b", claim.quote)
+        if terms & set(tokenize(part))
+    ]
+    if not related:
         return f"{label}: it shares no wording with its quote"
+    negated = bool(_NEGATION.search(claim.statement))
+    if all(bool(_NEGATION.search(part)) != negated for part in related):
+        return f"{label}: only one of the statement and the quote has a negation"
     return None
 
 
@@ -254,8 +276,9 @@ def _retrieve(
     provider: Provider,
 ) -> dict[str, Any]:
     cohort = engine.select_cohort(connection, query.filters)
-    eligible = cohort.matching
-    notes = render.undetermined(query, cohort)
+    # Reading the text can settle what extraction left open, so keep those reports in.
+    eligible = sorted([*cohort.matching, *cohort.undetermined])
+    notes = render.undetermined(query, cohort, searched=True)
     if not eligible:
         return {
             "status": "unanswerable",
@@ -265,6 +288,8 @@ def _retrieve(
         }
     hits, candidates = _rank(index, query.plan.retrieval_query or question, eligible)
     reading = _read(question, candidates, connection, provider)
+    if reading.failure:
+        raise reading.failure  # a ranked list alone does not answer the question
     contributing = list(dict.fromkeys(claim.report_id for claim in reading.claims))
     read_all = len(reading.read) == len(eligible)
     if not read_all:
@@ -272,14 +297,7 @@ def _retrieve(
             f"This uses {len(reading.read)} of {render.reports(len(eligible))}, chosen by a "
             "ranked word search. Other relevant reports may exist."
         )
-    if reading.failure:
-        if not hits:
-            raise reading.failure  # nothing verified is left to show
-        status = "partially_answerable"
-        answer = "These reports rank highest for the question, but no checked description is "
-        answer += f"available: {', '.join(hits)}."
-        notes.append("The description step failed. Open the reports to read them.")
-    elif reading.claims:
+    if reading.claims:
         status, answer = "answerable", _statements(reading.claims)
         notes += _dropped_note(reading)
     else:
@@ -302,8 +320,10 @@ def _status(query: Query, result: Result) -> str:
     plan, computed = query.plan, result.computed
     if not computed.matching_reports:
         # Zero is a valid count and an empty list is a valid list. Other values need a report.
-        listed = plan.operation in ("count_reports", "count_known", "list_reports")
-        return "answerable" if listed else "unanswerable"
+        if plan.operation not in ("count_reports", "count_known", "list_reports"):
+            return "unanswerable"
+        # With unchecked reports, zero known matches does not show that there are none.
+        return "partially_answerable" if computed.undetermined_reports else "answerable"
     if plan.group_by and not computed.groups:
         return "unanswerable"
     if plan.operation != "count_known" and not computed.known_reports:
@@ -330,17 +350,20 @@ def _analyze(
     sources = _evidence(connection, query, contributing)
 
     if query.plan.route == "hybrid" and contributing:
-        # Read only the reports behind the calculated result, never the whole dataset.
-        _, candidates = _rank(index, query.plan.retrieval_query or question, contributing)
+        # Read only the reports that the result is about, never the whole dataset. For a
+        # winning state, these include its reports without a value for the metric.
+        described = result.described
+        _, candidates = _rank(index, query.plan.retrieval_query or question, described)
         reading = _read(question, candidates, connection, provider)
-        if len(reading.read) < len(contributing):
+        if len(reading.read) < len(described):
             notes.append(
                 f"The description uses {len(reading.read)} of the "
-                f"{render.reports(len(contributing))} behind the result."
+                f"{render.reports(len(described))} that the result is about."
             )
         if reading.claims:
             answer += f"\n\nFrom the reports:\n{_statements(reading.claims)}"
             sources += _claim_evidence(reading.claims)
+            contributing = sorted({*contributing, *(c.report_id for c in reading.claims)})
             notes += _dropped_note(reading)
         else:
             status = "partially_answerable"

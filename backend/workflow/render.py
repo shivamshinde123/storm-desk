@@ -77,16 +77,18 @@ def _ids(ids: Sequence[str]) -> str:
 def _condition(item: Condition) -> str:
     field = name(item.field)
     if item.op in ("known", "unknown"):
-        return f"{field} {'are' if item.field == 'damaged' else 'is'} " + (
-            "reported" if item.op == "known" else "not reported"
-        )
+        verb = "have" if item.field in COUNTS | {"damaged"} else "has"
+        return f"{field} {verb} {'a' if item.op == 'known' else 'no'} known value"
     values = item.value if item.op == "in" else [item.value]
     shown = " or ".join(show(value, item.field) for value in values)
     if item.field == "damaged":
         return f"{field} {'do not ' if item.op == 'ne' else ''}include {shown}"
     if item.field in ("date", "time") and item.op in _DATE_OPERATORS:
         return f"{field} {_DATE_OPERATORS[item.op]} {shown}"
-    return f"{field} {_OPERATORS[item.op]} {shown}"
+    operator = _OPERATORS[item.op]
+    if item.field in COUNTS:
+        operator = operator.replace("is", "are", 1)
+    return f"{field} {operator} {shown}"
 
 
 def conditions(items: Sequence[Condition]) -> str:
@@ -127,8 +129,9 @@ def _single(query: Query, result: Result) -> str:
     value = show(computed.value, plan.metric)
     if plan.operation == "percentage":
         return (
-            f"{value}%: {computed.satisfying_reports:,} of the {known} that state enough to check "
-            f"whether {conditions(query.percentage_of)}."
+            f"{value}%: {computed.satisfying_reports:,} of {matching} "
+            f"{'is' if computed.satisfying_reports == 1 else 'are'} known to meet the condition "
+            f"({conditions(query.percentage_of)})."
         )
     if plan.operation == "sum":
         what = "in property damage" if plan.metric == "property_damage_usd" else metric
@@ -159,12 +162,15 @@ def _grouped(query: Query, result: Result) -> str:
     }[plan.operation]
 
     def line(group: Group) -> str:
-        text = f"- {', '.join(group.key.values())}: {show(group.value, None if counted else plan.metric)}"
-        if plan.operation == "percentage" and group.value is not None:
-            text += "%"
-        if not counted:
-            text += f" ({group.known_reports} of {reports(group.matching_reports)} state it)"
-        return text
+        value = show(group.value, None if counted else plan.metric)
+        text = f"- {', '.join(group.key.values())}: {value}"
+        if counted:
+            return text
+        known = f"{group.known_reports} of {reports(group.matching_reports)} known"
+        if plan.operation != "percentage" or group.value is None:
+            return f"{text} ({known})"
+        yes = f"{group.satisfying_reports} of {reports(group.matching_reports)}"
+        return f"{text}% ({yes}, {group.known_reports} could be checked)"
 
     title = f"{measure} by {' and '.join(map(name, plan.group_by))}{_ORDER[plan.sort]}:"
     return "\n".join([title, *map(line, result.computed.groups)])
@@ -193,11 +199,16 @@ def _incomplete(count: int) -> str:
     )
 
 
-def undetermined(query: Query, cohort: Cohort) -> list[str]:
-    """Disclose reports that a missing value kept out of the match."""
+def undetermined(query: Query, cohort: Cohort, searched: bool = False) -> list[str]:
+    """Disclose reports that a filter cannot decide, because a value is missing."""
     if not cohort.undetermined:
         return []
     fields = dict.fromkeys(name(i.field) for i in query.filters if i.field in EXTRACTED)
+    if searched:
+        return [
+            f"{reports(len(cohort.undetermined))} without a known {' or '.join(fields)} were "
+            "searched too, so check that the cited ones fit the question."
+        ]
     return [
         f"{reports(len(cohort.undetermined))} could not be checked and were left out, because no "
         f"usable {' or '.join(fields)} was found.{_incomplete(cohort.unresolved)}"
@@ -210,17 +221,24 @@ def limitations(query: Query, result: Result) -> list[str]:
     notes = undetermined(query, result.cohort)
     if missing := computed.missing_reports:
         missed = f"{missing:,} of {reports(computed.matching_reports)}"
-        if plan.operation == "percentage":
-            share = Decimal(100 * computed.satisfying_reports) / computed.matching_reports
+        if plan.operation == "percentage" and plan.group_by:
             notes.append(
-                f"{missed} do not state enough to check the condition. They are not counted as "
-                f"a no. As a share of all matching reports, the known cases are {show(share)}%."
-                + _incomplete(result.unresolved)
+                f"{missed} could not be checked for the condition, so the true shares can be "
+                f"higher.{_incomplete(result.unresolved)}"
+            )
+        elif plan.operation == "percentage":
+            among = ""
+            if known := computed.known_reports:
+                share = show(Decimal(100 * computed.satisfying_reports) / known)
+                among = f" Among the {known:,} that could be checked, the share is {share}%."
+            notes.append(
+                f"{missed} could not be checked for the condition, so the true share can be "
+                f"higher.{among}{_incomplete(result.unresolved)}"
             )
         else:
             notes.append(
-                f"{missed} have no usable value for {name(plan.metric)}. Missing does not mean "
-                f"zero.{_incomplete(result.unresolved)}"
+                f"No usable value for {name(plan.metric)} was found in {missed}. Missing does not "
+                f"mean zero.{_incomplete(result.unresolved)}"
             )
     if result.ungrouped:
         notes.append(f"{reports(result.ungrouped)} without a known group are not shown.")

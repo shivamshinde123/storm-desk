@@ -969,57 +969,130 @@ def normalize_summary(text: str, summary: str) -> FieldResult:
     return FieldResult(status="failed", value=fallback, notes=notes, repairs=[problem])
 
 
-# --- Values in a question ----------------------------------------------------------------
+# --- Values in a question or a claim ------------------------------------------------------
+
+_SCALES = {"hundred": 10**2, "thousand": 10**3, "million": 10**6, "billion": 10**9}
+_NUMBER_WORD = rf"(?:{'|'.join([*_WORDS, *_SCALES])})"
+_SPOKEN = re.compile(
+    rf"\b(?:an?\s+(?=(?:{'|'.join(_SCALES)})\b))?{_NUMBER_WORD}\b"
+    rf"(?:(?:[\s-]+|(?<=hundred) and |(?<=thousand) and |(?<=million) and ){_NUMBER_WORD}\b)*",
+    re.I,
+)
+_AND_A_HALF = re.compile(rf"\b(\d+|{'|'.join(_WORDS)})\s+and\s+(?:a|one)[\s-]+half\b", re.I)
+_INCH_PARTS = re.compile(
+    r"\b(three[\s-]+quarters?|(?:a\s+)?half|(?:a\s+)?quarter)"
+    r"(?=(?:\s+of)?(?:\s+an?)?[\s-]+inch)(?:\s+of)?(?:\s+an?)?(?=[\s-]+inch)",
+    re.I,
+)
+_FIGURE = rf"(?<![\w.,/])(?<![A-Za-z]-)(?:(?:\d+[\s-]+)?\d+/[1-9]\d*|{_DIGITS})"
+_UNIT_WORDS = {
+    "mph": rf"{_MPH}|miles an hour",
+    "knots": _KNOTS,
+    # "60 in Texas" is not a size.
+    "inches": r"inch(?:es)?|in\.|in(?=\s*(?:hail|diameter|[?,;)]|$))|\"",
+    "feet": r"feet|foot|ft",
+    "miles": r"miles?",
+    "yards": r"yards?",
+    "dollars": r"dollars?|usd",
+    "percent": r"percent|%",
+    "cm": r"cm|centimet\w+",
+    "mm": r"mm|millimet\w+",
+    "km/h": r"km/h|kmh|kph|kilomet\w+ (?:per|an) hour",
+    "m/s": r"m/s|met\w+ per second",
+}
+_QUANTITY = re.compile(
+    rf"(?P<sign>\$\s*)?(?P<number>{_FIGURE})(?:\s*(?P<scale>{_MAGNITUDES})(?![a-z]))?"
+    rf"(?:[\s-]*(?:{'|'.join(f'(?P<u{n}>{u})' for n, u in enumerate(_UNIT_WORDS.values()))})"
+    r"(?![a-z]))?",
+    re.I,
+)
+_JOINS_RANGE = re.compile(rf"\s*(?:to|and|or|[{_DASHES}])\s*\$?\s*", re.I)
+HAIL_NAMES = re.compile(
+    r"\b(golf[\s-]?ball|baseball|quarter)s?\b(?![\s-]*inch|\s+of\s+(?:the|20\d\d))", re.I
+)
 
 
-def figures(text: str) -> set[Decimal]:
-    """Return every number in digits or words. "One" is left out, as it is often a pronoun."""
-    raw = re.findall(rf"{_DIGITS}|[a-z]+", text.lower())
-    numbers = {parse_number(item) for item in raw if item not in ("one", "half", "quarter")}
-    return {number for number in numbers if number is not None}
+def _spoken(match: re.Match) -> str:
+    if re.search(r"\d\s*$", match.string[: match.start()]):
+        return match[0]  # "100 thousand" is read with its scale
+    total = current = 0
+    for word in re.findall(r"[a-z]+", match[0].lower()):
+        if word in _WORDS:
+            current += _WORDS[word]
+        elif word == "hundred":
+            current = (current or 1) * 100
+        elif word in _SCALES:
+            total, current = total + (current or 1) * _SCALES[word], 0
+    return str(total + current)
 
 
-def question_problem(field: str, raw: str, question: str) -> str | None:
-    """Return why a value is not the one that the question states, or None.
+def _in_digits(text: str) -> str:
+    """Write number words as digits, so 'two and a half inches' becomes '2.5 inches'."""
 
-    It catches a conversion by the model, which could be invented, and a lost unit.
+    def part(match: re.Match) -> str:
+        word = match[1].lower()
+        return "0.75" if word.startswith("three") else "0.5" if "half" in word else "0.25"
+
+    text = _AND_A_HALF.sub(lambda match: f"{parse_number(match[1])}.5", text)
+    return _SPOKEN.sub(_spoken, _INCH_PARTS.sub(part, text))
+
+
+def quantities(text: str) -> list[tuple[Decimal, str | None]]:
+    """Return every number with its scale applied and its unit, if one is stated.
+
+    The first number of a range takes the unit of the second, as in '39 to 48 knots'.
     """
+    text = _in_digits(text)
+    found: list[tuple[Decimal, str | None]] = []
+    later: tuple[int, str | None] | None = None
+    for match in reversed(list(_QUANTITY.finditer(text))):
+        number = parse_number(match["number"])
+        if number is None:
+            continue
+        unit = next((u for n, u in enumerate(_UNIT_WORDS) if match[f"u{n}"]), None)
+        unit = unit or ("dollars" if match["sign"] else None)
+        if unit is None and later and _JOINS_RANGE.fullmatch(text[match.end() : later[0]]):
+            unit = later[1]
+        later = (match.start(), unit)
+        found.append((number * _MAGNITUDE[(match["scale"] or "").lower()], unit))
+    return found[::-1]
+
+
+def question_values(field: str, text: str) -> set[Decimal]:
+    """Return every value that the text could state for a field, converted by the same rules
+    that produced the stored values. A number without a unit is in the unit of the field."""
+    factors: dict[str | None, Decimal | int] = {
+        "wind_speed_mph": {None: 1, "mph": 1, "knots": KNOT_TO_MPH},
+        "hail_size_in": {None: 1, "inches": 1},
+        "property_damage_usd": {None: 1, "dollars": 1},
+    }.get(field, {None: 1})
+    values = {number * factors[unit] for number, unit in quantities(text) if unit in factors}
+    if field == "hail_size_in":
+        values |= {HAIL_SIZE_IN[_descriptor(name)] for name in HAIL_NAMES.findall(text)}
+    return values
+
+
+def question_value(field: str, raw: str, question: str | None = None) -> Decimal | None:
+    """Convert one filter value, such as '60 knots' or 'golf ball size'.
+
+    With `question`, refuse a value that it does not state. That catches a number, unit or
+    comparison that the model changed or invented. Return None if the assignment gives no
+    conversion, and raise ValueError if the text states no single value.
+    """
+    values = question_values(field, raw)
+    if re.match(r"\s*[-−]\s*\d", raw) or len(values) > 1:
+        raise ValueError(f"{raw!r} is not a single value for {field}")
+    if not values:
+        convertible = field in ("wind_speed_mph", "hail_size_in")
+        if not convertible or (field == "wind_speed_mph" and not quantities(raw)):
+            raise ValueError(f"{raw!r} is not a value for {field}")
+        if question is not None and _descriptor(raw) not in _descriptor(question):
+            raise ValueError(f"{raw!r} is not in the question; copy the value as written")
+        return None
+    [value] = values
+    if field in ("deaths", "injuries") and value != value.to_integral_value():
+        raise ValueError(f"{raw!r} is not a whole number")
     # "With deaths" has no figure and becomes "above 0" or "at least 1".
-    if figures(raw) - figures(question) - {Decimal(0), Decimal(1)}:
-        return f"{raw!r} is not in the question; copy the value as the user wrote it"
-    knots = re.compile(rf"(?:\b|\d)(?:{_KNOTS})\b", re.I)
-    units = re.compile(rf"(?:\b|\d)(?:{_MPH}|{_KNOTS})\b", re.I)
-    if field == "wind_speed_mph" and knots.search(question) and not units.search(raw):
-        return f"{raw!r} has lost its unit; copy the unit that the user wrote"
-    return None
-
-
-def question_value(field: str, raw: str) -> Decimal | None:
-    """Convert a value as a user writes it, such as '60 knots' or 'golf ball size'.
-
-    The rules are the ones that produced the stored values. A bare number is in the unit of
-    the field. Return None if the assignment gives no conversion, and raise ValueError if
-    the text states no single value.
-    """
-    raw = raw.strip()
-    if field == "wind_speed_mph":
-        amount = re.fullmatch(rf"(.+?)[\s-]*({_MPH}|{_KNOTS})?", raw, re.I)
-        value = amount and _wind_value(amount[1], amount[2] or "mph")
-    elif field == "hail_size_in":
-        amount = re.fullmatch(rf"(.+?)[\s-]*({_INCHES})?", raw, re.I)
-        digits = re.search(r"\d", raw)
-        value = amount and _hail_value(amount[1], amount[2] or ("in" if digits else ""))
-        if value is None:
-            return None
-    elif field == "property_damage_usd":
-        amount = _AMOUNT.fullmatch(raw)
-        number = amount and parse_number(amount["number"])
-        scale = _MAGNITUDE[(amount["magnitude"] or "").lower()] if amount else 1
-        value = None if number is None else number * scale
-    else:
-        value = parse_number(raw)
-        if value is not None and value != value.to_integral_value():
-            raise ValueError(f"{raw!r} is not a whole number")
-    if value is None:
-        raise ValueError(f"{raw!r} is not a value for {field}")
+    if question is not None and value not in {0, 1} | question_values(field, question):
+        raise ValueError(f"{raw!r} is not in the question; copy the value and unit as written")
     return value
