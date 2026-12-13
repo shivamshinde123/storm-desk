@@ -58,7 +58,8 @@ PILOT_IDS = (
 
 class Provider(Protocol):
     identity: str
-    embedding: str | None  # identity of the embedding model, if one is configured
+    embedding_model: str  # as configured, or empty
+    embedding: str | None  # its identity, or None if it is missing or cannot be used
 
     def chat(self, messages: list[Message], schema: dict[str, Any]) -> str: ...
 

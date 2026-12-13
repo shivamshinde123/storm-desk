@@ -256,7 +256,8 @@ def _rank(
     """
     notes = []
     hits = [hit.report_id for hit in prepared.index.search(query, eligible, TOP_K)]
-    if model := prepared.manifest.embedding_model:
+    model = prepared.manifest.embedding_model
+    if model or provider.embedding_model:
         try:
             near = semantic.search(connection, provider, model, query, eligible, TOP_K)
         except ProviderError as error:

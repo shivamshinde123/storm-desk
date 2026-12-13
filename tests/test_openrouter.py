@@ -84,21 +84,31 @@ def test_embeds_in_batches_and_restores_the_order(server, monkeypatch):
     monkeypatch.setattr(openrouter, "EMBEDDING_BATCH", 2)
     provider = OpenRouterProvider(MODEL, "secret", 5, server.url, "maker/embed:free")
     assert provider.embedding == "openrouter/maker/embed:free"
-    second, first = {"index": 1, "embedding": [2.0]}, {"index": 0, "embedding": [1.0]}
+    second, first = {"index": 1, "embedding": [0, 2]}, {"index": 0, "embedding": [1, 0]}
     server.replies = [(200, {}, {"data": [second, first]}), (200, {}, {"data": [first]})]
-    assert provider.embed(["a", "b", "c"]) == [[1.0], [2.0], [1.0]]
+    assert provider.embed(["a", "b", "c"]) == [[1, 0], [0, 1], [1, 0]]
     assert server.body["input"] == ["c"]
     assert server.body["provider"]["max_price"] == {"prompt": 0}
-    server.replies = [(200, {}, {"data": [first]})]
-    with pytest.raises(ProviderError, match="incomplete"):
-        provider.embed(["a", "b"])
+    for items in ([first], [first, second, first]):
+        server.replies = [(200, {}, {"data": items})]
+        with pytest.raises(ProviderError, match="incomplete"):
+            provider.embed(["a", "b"])
+
+
+def test_a_long_limit_on_embeddings_does_not_block_answers(server):
+    provider = OpenRouterProvider(MODEL, "secret", 5, server.url, "maker/embed:free")
+    server.replies = [(429, {"Retry-After": "3600"}, {}), (200, {}, DONE)]
+    with pytest.raises(ProviderError, match="HTTP 429"):
+        provider.embed(["a"])
+    assert provider.chat([], {}) == "{}"
 
 
 def test_refuses_a_paid_or_missing_embedding_model(server):
-    with pytest.raises(ProviderError, match="not free"):
-        OpenRouterProvider(MODEL, "secret", 5, server.url, "maker/embed")
-    with pytest.raises(ProviderError, match="EMBED_MODEL"):
-        connect(server).embed(["a"])
+    for name in ("maker/embed", ""):
+        provider = OpenRouterProvider(MODEL, "secret", 5, server.url, name)
+        assert provider.chat([], {}) == "{}" and provider.embedding is None
+        with pytest.raises(ProviderError, match="EMBED_MODEL"):
+            provider.embed(["a"])
 
 
 @pytest.mark.parametrize(

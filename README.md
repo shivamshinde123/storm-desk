@@ -104,14 +104,18 @@ published. Run `--from-export` again after changing the CSV, the export, `backen
 ### Search by meaning (optional)
 
 Text search matches words. Set `EMBED_MODEL` in `.env` to also find reports that say the same
-thing in other words, then run `--from-export` again. 300 reports take
-about 5 seconds with OpenRouter and a minute with Ollama.
+thing in other words, then rebuild the data. 300 reports take about 5
+seconds with OpenRouter and a minute with Ollama.
+
+```sh
+uv run --env-file .env python -m backend.ingestion.prepare --from-export
+```
 
 - OpenRouter: `nvidia/nemotron-3.5-embed-1b:free`
 - Ollama: `nomic-embed-text`, after `ollama pull nomic-embed-text`
 
-Questions need the same `EMBED_MODEL`. Without it, or if it fails, the app searches by words
-alone and says so in the answer. On four reworded test queries, word search found 12 of 37
+Questions need the same `EMBED_MODEL`. Without it, or if it fails, the app picks reports by
+words alone and says so in the answer, unless it read every eligible report anyway. On four reworded test queries, word search found 12 of 37
 relevant reports and the combined search found 23.
 
 ## Ask a question

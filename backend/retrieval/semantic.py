@@ -14,7 +14,7 @@ RRF_K = 60
 def search(
     connection: duckdb.DuckDBPyConnection,
     provider: Provider,
-    model: str,
+    model: str | None,
     query: str,
     eligible_ids: Collection[str],
     limit: int,
@@ -23,15 +23,19 @@ def search(
 
     Every report has some similarity, so a hit does not show that the report is relevant.
     `model` is the one that embedded the reports. Vectors of another one cannot be compared.
+    Raise ProviderError if this search cannot run.
     """
-    if provider.embedding != model:
+    if not model or provider.embedding != model:
         raise ProviderError(f"the reports were embedded by {model}, not {provider.embedding}")
     [vector] = provider.embed([query])
-    rows = connection.execute(
-        "SELECT id FROM report_embeddings WHERE id IN (SELECT unnest(?::VARCHAR[]))"
-        " ORDER BY list_cosine_similarity(embedding, ?::FLOAT[]) DESC, id LIMIT ?",
-        [list(eligible_ids), vector, limit],
-    ).fetchall()
+    try:
+        rows = connection.execute(
+            "SELECT id FROM report_embeddings WHERE id IN (SELECT unnest(?::VARCHAR[]))"
+            " ORDER BY list_cosine_similarity(embedding, ?::FLOAT[]) DESC, id LIMIT ?",
+            [list(eligible_ids), vector, limit],
+        ).fetchall()
+    except duckdb.Error as error:  # the query vector has another number of dimensions
+        raise ProviderError(f"the stored vectors do not fit the query: {error}") from error
     return [row[0] for row in rows]
 
 

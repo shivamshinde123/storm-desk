@@ -34,13 +34,12 @@ class OpenRouterProvider:
     def __init__(
         self, model: str, key: str, timeout: float, url: str = URL, embedding_model: str = ""
     ) -> None:
-        for name in filter(None, (model, embedding_model)):
-            if not name.endswith(":free"):
-                raise ProviderError(f"model {name!r} is not free; use an ID that ends in :free")
+        if not model.endswith(":free"):
+            raise ProviderError(f"model {model!r} is not free; use an ID that ends in :free")
         self._url = url
         self._key = key
         self._timeout = timeout
-        self._blocked_until = 0.0  # when a long rate limit ends
+        self._blocked_until: dict[str, float] = {}  # when a long rate limit ends, by path
         self._headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
         # A redirect would carry the key to another address.
         self._opener = urllib.request.build_opener(NoRedirects())
@@ -56,8 +55,9 @@ class OpenRouterProvider:
         if "structured_outputs" not in entry.get("supported_parameters", []):
             raise ProviderError(f"model {model!r} does not support structured outputs")
         self._model = model
-        self._embedding_model = embedding_model
-        self.embedding = f"openrouter/{embedding_model}" if embedding_model else None
+        self.embedding_model = embedding_model
+        free = embedding_model.endswith(":free")  # questions can be answered without it
+        self.embedding = f"openrouter/{embedding_model}" if free else None
         # The dated name shows when OpenRouter starts serving another version.
         version = entry.get("canonical_slug") or model
         self.identity = f"openrouter/{version} {json.dumps(OPTIONS, sort_keys=True)}"
@@ -107,12 +107,12 @@ class OpenRouterProvider:
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
         """Return one vector per text, in order."""
         if not self.embedding:
-            raise ProviderError("set EMBED_MODEL to a free OpenRouter embedding model")
+            raise ProviderError("set EMBED_MODEL to an OpenRouter embedding ID that ends in :free")
         vectors = []
         for start in range(0, len(texts), EMBEDDING_BATCH):
             batch = [*texts[start : start + EMBEDDING_BATCH]]
             body = {
-                "model": self._embedding_model,
+                "model": self.embedding_model,
                 "input": batch,
                 "provider": {"max_price": {"prompt": 0}},
             }
@@ -120,13 +120,16 @@ class OpenRouterProvider:
             try:
                 found = {item["index"]: item["embedding"] for item in items}
                 vectors += [found[number] for number in range(len(batch))]
-            except (KeyError, TypeError) as error:
-                raise ProviderError("OpenRouter returned incomplete embeddings") from error
+                complete = len(items) == len(batch)
+            except (KeyError, TypeError):
+                complete = False
+            if not complete:
+                raise ProviderError("OpenRouter returned incomplete embeddings")
         return checked_vectors(vectors, len(texts))
 
     def _request(self, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         """Send one request, waiting out short rate limits and provider outages."""
-        if time.time() < self._blocked_until:
+        if time.time() < self._blocked_until.get(path, 0.0):
             raise ProviderError("OpenRouter's rate limit for this key is still in force")
         for attempt in range(1, ATTEMPTS + 1):
             status, headers, reply = self._send(path, body)
@@ -135,7 +138,7 @@ class OpenRouterProvider:
             wait = _wait(headers, attempt)
             if status not in _TEMPORARY or attempt == ATTEMPTS or wait > LONGEST_WAIT:
                 if status == 429 and wait > LONGEST_WAIT:
-                    self._blocked_until = time.time() + wait
+                    self._blocked_until[path] = time.time() + wait
                 break
             time.sleep(wait)
         detail = str(reply.get("error", reply)).replace(self._key, "[key]")[:500]

@@ -65,13 +65,18 @@ def test_sends_a_schema_constrained_request_without_tools(server):
 def test_embeds_with_an_installed_model_only(server):
     provider = OllamaProvider("local:7b", server.url, 5, "local:7b")
     assert provider.embedding == "ollama/local:7b@abc"
-    server.reply = {"embeddings": [[1.0, 2.0]]}
-    assert provider.embed(["hail"]) == [[1.0, 2.0]]
+    server.reply = {"embeddings": [[3.0, 4.0]]}
+    assert provider.embed(["hail"]) == [[0.6, 0.8]]
     assert server.body == {"model": "local:7b", "input": ["hail"], "truncate": False}
-    with pytest.raises(ProviderError, match="does not run locally"):
-        OllamaProvider("local:7b", server.url, 5, "hosted:cloud")
-    with pytest.raises(ProviderError, match="EMBED_MODEL"):
-        OllamaProvider("local:7b", server.url, 5).embed(["hail"])
+    for name, problem in (
+        ("hosted:cloud", "does not run locally"),
+        ("other", "not installed"),
+        ("", "EMBED_MODEL"),
+    ):
+        provider = OllamaProvider("local:7b", server.url, 5, name)
+        assert provider.embedding is None  # questions still work
+        with pytest.raises(ProviderError, match=problem):
+            provider.embed(["hail"])
 
 
 @pytest.mark.parametrize(

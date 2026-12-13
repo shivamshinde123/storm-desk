@@ -69,3 +69,5 @@ GPT-6.2 Sol High reported nine findings. Seven were fixed with tests: an account
 ## GitHub issue #17 · Search by meaning
 
 Claude Code Opus 5.5 High implemented this in the same thread, for the embedding part of the request quoted under issue #16.
+
+GPT-6.2 Sol High reported nine findings. An unusable embedding setting blocked all questions, an embedding rate limit blocked the answer step, and extreme, repeated or differently sized vectors were not caught. These were fixed with tests, and vectors are now stored at length 1. Two suggestions were declined: rechecking the local model's digest on every request, and adding a search note when every eligible report was read anyway.

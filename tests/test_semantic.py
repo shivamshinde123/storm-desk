@@ -27,7 +27,7 @@ VECTORS = {i: [0.0, 1.0] for i in TEXTS} | {"T-19": [0.9, 0.1], "T-20": [1.0, 0.
 
 class Provider:
     identity = "fake/chat"
-    embedding = "fake/embed"
+    embedding_model, embedding = "embed", "fake/embed"
 
     def __init__(self, *replies):
         self.replies, self.messages, self.embedded = list(replies), [], []
@@ -90,21 +90,30 @@ class Offline(Provider):
         raise ProviderError("offline")
 
 
+class Longer(Provider):
+    def embed(self, texts):
+        return [[1.0, 0.0, 0.0] for _ in texts]
+
+
 class Other(Provider):
     embedding = "fake/other"  # its vectors cannot be compared with the stored ones
 
 
 class Unconfigured(Provider):
-    embedding = None
+    embedding_model, embedding = "", None
 
 
-@pytest.mark.parametrize("provider_type", [Offline, Other, Unconfigured])
+@pytest.mark.parametrize("provider_type", [Offline, Longer, Other, Unconfigured])
 def test_falls_back_to_words_and_says_so(prepared, provider_type):
     answer, provider = search(prepared, provider_type)
     assert answer.status == "answerable"
     assert answer.matching_report_ids == ["T-01"]
     assert any("search by meaning was unavailable" in note for note in answer.limitations)
     assert not provider.embedded
+
+
+def test_keeps_tiny_and_huge_vectors_comparable():
+    assert checked_vectors([[1e-50, 0.0], [1e40, 0.0]], 2) == [[1.0, 0.0], [1.0, 0.0]]
 
 
 def test_fusion_favors_agreement():
@@ -115,7 +124,7 @@ def test_fusion_favors_agreement():
 @pytest.mark.parametrize(
     "vectors",
     [None, [[1.0]], [[1.0], [1.0, 2.0]], [[1.0], []], [[1.0], [0.0]], [[1.0], [float("nan")]],
-     [[1.0], ["x"]]],
+     [[1.0], ["x"]], [1.0, 2.0]],
 )
 def test_refuses_vectors_that_cannot_be_compared(vectors):
     with pytest.raises(ProviderError, match="no usable embeddings"):

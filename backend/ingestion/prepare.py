@@ -183,7 +183,9 @@ def _prepare(
     if results is not None and len(audits) != len(reports):
         raise ValueError("the source CSV changed during extraction; run again")
 
-    model = provider.embedding if provider else None
+    # Raises if the configured model cannot be used, before anything is written.
+    embeds = provider is not None and bool(provider.embedding_model)
+    vectors = provider.embed([report.text for report in reports]) if embeds else ()
     manifest = store.build(
         directory,
         reports,
@@ -191,8 +193,8 @@ def _prepare(
         audits,
         source_sha256,
         store.bytes_hash(export_data),
-        model,
-        provider.embed([report.text for report in reports]) if model else (),
+        provider.embedding if embeds else None,
+        vectors,
     )
     if results is not None:
         write_atomic(audit, audit_data)
