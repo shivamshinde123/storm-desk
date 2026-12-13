@@ -19,7 +19,7 @@
   font: 400 1rem/1.5 "Inter Variable", system-ui, sans-serif;
   accent-color: var(--teal);
   caret-color: var(--teal);
-  scrollbar-color: var(--pebble) transparent;
+  scrollbar-color: var(--ash) transparent;
 }
 
 *,
@@ -687,7 +687,7 @@ button[type="submit"]:disabled {
   fill: var(--ink);
 }
 
-.map .leaflet-bar {
+.map.leaflet-container .leaflet-bar {
   overflow: hidden;
   border: 1px solid var(--pebble);
   border-radius: 999px;
@@ -695,17 +695,17 @@ button[type="submit"]:disabled {
   box-shadow: var(--shadow);
 }
 
-.map .leaflet-bar a {
+.map.leaflet-container .leaflet-bar a {
   border-color: var(--pebble);
   color: var(--ink);
   font-weight: 400;
 }
 
-.map .leaflet-bar a:hover {
+.map.leaflet-container .leaflet-bar a:hover {
   background: var(--subtle);
 }
 
-.map .leaflet-bar a:focus-visible {
+.map.leaflet-container .leaflet-bar a:focus-visible {
   outline: 2px solid var(--teal);
   outline-offset: -3px;
   border-radius: 999px;
@@ -969,10 +969,6 @@ mark {
 }
 
 @media (min-width: 60rem) {
-  .start .where {
-    grid-row: 2; /* the map comes before the table, as it does after a question */
-  }
-
   .start .map {
     height: 26rem;
   }
@@ -984,17 +980,14 @@ mark {
   /* One fixed height, so that the map and the question field stay in place. */
   .asked .ask,
   .asked .where {
-    height: clamp(30rem, 100vh - 10rem, 48rem);
+    height: clamp(min(30rem, 100vh - 4rem), 100vh - 10rem, 48rem);
   }
 
   .asked .log {
     flex: 1;
-    padding-right: 0.75rem;
+    margin-left: -0.25rem; /* room for the focus ring of the sources */
+    padding: 0 0.75rem 1.5rem 0.25rem;
     overflow-y: auto;
-  }
-
-  .asked .where {
-    grid-area: 1 / 2;
   }
 
   .asked .map {

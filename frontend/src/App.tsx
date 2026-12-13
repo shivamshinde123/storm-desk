@@ -61,8 +61,14 @@ export function App() {
     // Bring the newest question into view. On a wide screen only the conversation scrolls.
     if (!started) return;
     const box = log.current!;
-    const newest = box.lastElementChild as HTMLElement;
-    if (box.scrollHeight > box.clientHeight) box.scrollTop = newest.offsetTop - 16;
+    const scrolls = box.scrollHeight > box.clientHeight;
+    let newest = box.lastElementChild as HTMLElement;
+    const question = newest.firstElementChild as HTMLElement;
+    // A long question would push its own answer out of view.
+    if (question.offsetHeight > (scrolls ? box.clientHeight : innerHeight) / 2) {
+      newest = question.nextElementSibling as HTMLElement;
+    }
+    if (scrolls) box.scrollTop = newest.offsetTop - 16;
     else newest.scrollIntoView({ block: "nearest" });
   }, [started, latest, waiting]);
 
@@ -254,6 +260,33 @@ export function App() {
           )}
         </section>
 
+        <section className={matched ? "where" : "where all"} aria-labelledby="map-title" aria-busy={loading}>
+          <div className="title">
+            <h2 id="map-title">Map</h2>
+            {legend}
+          </div>
+          <MapBoundary>
+            <Suspense fallback={<p className="map empty">Loading the map…</p>}>
+              <ReportMap
+                points={points}
+                used={used}
+                selected={viewed?.id}
+                beside={started}
+                describe={describe}
+                onOpen={openReport}
+              />
+            </Suspense>
+          </MapBoundary>
+          {(matched || reports) && (
+            <p className="note">
+              {total === 0
+                ? "There are no matching reports to plot."
+                : `${points.length} of ${total} ${matched ? "matching reports" : "reports"} have coordinates to plot.`}
+              {points.length < total && " The table lists all of them."}
+            </p>
+          )}
+        </section>
+
         <section className="reports" aria-labelledby="table-title" aria-busy={loading}>
           <div className="title">
             <h2 id="table-title">
@@ -285,32 +318,6 @@ export function App() {
               selected={viewed?.id}
               onOpen={openReport}
             />
-          )}
-        </section>
-
-        <section className={matched ? "where" : "where all"} aria-labelledby="map-title" aria-busy={loading}>
-          <div className="title">
-            <h2 id="map-title">Map</h2>
-            {legend}
-          </div>
-          <MapBoundary>
-            <Suspense fallback={<p className="map empty">Loading the map…</p>}>
-              <ReportMap
-                points={points}
-                used={used}
-                selected={viewed?.id}
-                describe={describe}
-                onOpen={openReport}
-              />
-            </Suspense>
-          </MapBoundary>
-          {(matched || reports) && (
-            <p className="note">
-              {total === 0
-                ? "There are no matching reports to plot."
-                : `${points.length} of ${total} ${matched ? "matching reports" : "reports"} have coordinates to plot.`}
-              {points.length < total && " The table lists all of them."}
-            </p>
           )}
         </section>
       </main>

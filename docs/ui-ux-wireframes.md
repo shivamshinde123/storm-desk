@@ -51,9 +51,9 @@ Then the conversation and the map stand side by side:
 +-----------------------------------------------------------------------+
 ```
 
-A source, a report ID in an answer, a row or a pin opens the report viewer. From 1,200 pixels it stands at the right edge and the page makes room. On smaller screens it covers the page as a modal dialog, and the map comes after the table. Pins take no keyboard focus, since up to 300 of them would stand in the way: the table opens the same reports. It shows the record, the original text with marked quotes, and the extracted values. `Escape` closes it and returns the focus. The table has sortable columns and 25 rows a page.
+A source, a report ID in an answer, a row or a pin opens the report viewer. From 1,200 pixels it stands at the right edge and the page makes room. On smaller screens it covers the page as a modal dialog. Pins take no keyboard focus, since up to 300 of them would stand in the way: the table opens the same reports. It shows the record, the original text with marked quotes, and the extracted values. `Escape` closes it and returns the focus. The table has sortable columns and 25 rows a page.
 
-On a narrow layout keep the question, answer, sources, and table usable in a single-column flow. Keep the map below textual results when width is limited. Table columns may use horizontal scrolling with clear headers. The source viewer uses the same selected report ID whether the interaction starts from a citation, row or pin. Its placement can adapt to viewport size.
+On a narrow layout keep the question, answer, sources, and table usable in a single-column flow, with the map below the answer and above the table. Table columns may use horizontal scrolling with clear headers. The source viewer uses the same selected report ID whether the interaction starts from a citation, row or pin. Its placement can adapt to viewport size.
 
 ## Main interaction
 

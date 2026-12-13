@@ -174,3 +174,5 @@ Claude Code Opus 5.5 High implemented this issue directly in the project thread.
 
 > While we wait let's work on the front end of the app. Let's make it a little better. You can follow the design.md that is present at the following link and use that as a reference to rewrite the front end design:
 > https://styles.refero.design/style/e9fff87a-63ce-4c19-840f-98233db62f58
+
+GPT-6.2 Sol High reported seven findings, all fixed: the map kept its old framing when it moved beside the conversation, the question field left the screen at 200% zoom, a very long question hid its answer on a phone, the Tab key reached the map after the table, focus rings were cut off, the scrollbar was too faint, and the style of the map buttons was overridden.
