@@ -2,32 +2,41 @@
 
 The model only rewrites. The answer carries the question that was used, so the user can see a
 wrong reading. The checks stop the mistakes that plain forms can show: a condition of the user
-that got lost, and a detail that nobody mentioned.
+that got lost, and a detail that nobody mentioned. If the meaning stays open, the user is asked.
 """
 
 import datetime as dt
 import json
+import logging
 import re
 from collections.abc import Sequence
 from difflib import get_close_matches
 from pathlib import Path
 from textwrap import wrap
-from typing import NamedTuple
+from typing import NamedTuple, get_args
 
 import duckdb
 
+from backend.analytics.engine import NeedsClarification
 from backend.ingestion.extract import Provider
 from backend.ingestion.normalize import Stated, stated
 from backend.schemas.api import MAX_QUESTION, Turn
-from backend.schemas.storm import Contract
+from backend.schemas.storm import Contract, EventType
 from backend.workflow.checks import MONTHS, MORE_DAYS, PERIOD, RELATIVE, STATES, name_months
-from backend.workflow.planner import PlanError, describe_problem
+from backend.workflow.planner import describe_problem
 
 PROMPT = (Path(__file__).resolve().parents[2] / "prompts" / "followup.md").read_text("utf-8")
 # An answer can list 300 reports. Its start has the result, and five turns then fit the context
 # of a small local model.
 MAX_ANSWER = 1500  # characters
 MAX_PLACES = 10  # reports per answer whose place and date are added
+MAX_CLARIFICATION = 300  # characters
+NOT_UNDERSTOOD = (
+    "I could not tell how this belongs to the earlier questions. Could you ask it as one complete "
+    "question?"
+)
+
+log = logging.getLogger(__name__)
 
 _ID = re.compile(r"\bSD-\d+\b", re.I)
 _STATE = re.compile(rf"\b(?:{'|'.join(sorted(STATES, key=len, reverse=True))})\b", re.I)
@@ -77,6 +86,41 @@ _SAME_AS = re.compile(r"\bsame [\w ]+ as\b", re.I)
 _SHIFTS = re.compile(
     r"\b(?:next|following|previous|prior|preceding|before|after|later|earlier|last)\b", re.I
 )
+# The event types of the last answer, as `render.scope` writes them.
+_EVENT_FILTER = re.compile(r"^Filters: (?:.* and )?event type is (?!not )(.+?)(?: and |\.$)", re.M)
+_EVENT_STEMS = {
+    word[:5]
+    for name in get_args(EventType)
+    for word in re.findall(r"[a-z]{4,}", name.lower())
+    if word not in ("coastal", "excessive", "extreme", "flow", "heavy", "high", "storm", "strong")
+}
+# "And hail?" asks about another event, but "winds over 60 mph" is a measurement and "broken
+# windows" is damage.
+_NEW_EVENT = re.compile(
+    r"\b(?:tornado(?:e?s)?|hail(?:storms?)?|(?:flash )?flood(?:s|ing)?|lightning|(?:wild)?fires?"
+    r"|blizzards?|avalanches?|droughts?|(?:dust|ice|winter|thunder|snow) ?storms?|heat(?:waves?)?"
+    r"|cold|rain(?:fall)?|snow(?:fall)?|rip currents?|debris flows?"
+    r"|(?:high|strong|damaging|thunderstorm) winds?|winds? (?:events?|reports?))\b"
+    rf"(?! (?:sizes?|speeds?|diameters?|of|at|larger|bigger|stronger|faster|{_COMPARED})\b)",
+    re.I,
+)
+_WIDENS = re.compile(
+    r"\b(?:overall|anywhere|everywhere|nationwide|in general|all (?:the )?(?:reports|states|events)"
+    r"|all year|any (?:state|time|month)|(?:whole|entire) (?:year|country|dataset))\b",
+    re.I,
+)
+_OTHER_STATES = re.compile(r"\b(?<!that )(?<!this )(?<!same )(?<!those )states?\b", re.I)
+_COUNTY = re.compile(rf"(?:{_STATE.pattern})(?=,? (?:County|Parish|City|River)\b)", re.I)
+_EXCLUDES = re.compile(r"\b(?:not|except|excluding|outside|other than|without)\b", re.I)
+ASKS_BACK = "Should the answer cover only {}, or also others?"
+
+# "How many reports are there in total?" needs nothing from the conversation.
+_ALL_REPORTS = re.compile(r"\breports?\b.*\b(?:in total|altogether|overall|in all)\b", re.I)
+_REFERS = re.compile(
+    r"\b(?:it|its|that|this|those|these|them|they|their|ones?|same|others?|and|but"
+    r"|(?<!are )(?<!is )(?<!were )(?<!was )there)\b",
+    re.I,
+)
 
 
 class Date(NamedTuple):
@@ -88,6 +132,7 @@ class Date(NamedTuple):
 
 class Rewrite(Contract):
     question: str
+    clarification: str | None  # a question to the user, if the meaning is open
 
 
 SCHEMA = Rewrite.model_json_schema()
@@ -297,7 +342,58 @@ def _check(
         # "Back to Kansas" can ask an older question again, and nothing can ask the last one.
         details = _ids(message) or _states(message)[0] or _dates(message)[0]
         if question.casefold() == earlier[-1] or not details:
-            raise ValueError("this repeats an earlier question; put the new message into it")
+            raise ValueError(
+                "this repeats an earlier question; put the new message into it, or return the new "
+                "message unchanged if it is already a complete question"
+            )
+
+
+def _dropped(message: str, question: str, history: Sequence[Turn]) -> str | None:
+    """Return the limits of the last question that a rewritten message silently left out.
+
+    Dropping one can be right or wrong, and only the user knows.
+    """
+    if re.findall(r"\w+", message.casefold()) == re.findall(r"\w+", question.casefold()):
+        return None  # already complete
+    if _ids(question):
+        return None
+    # A reply settles only what the app asked about. The rest still comes from the question before.
+    asked = ""
+    start = ASKS_BACK.partition("{")[0]
+    while len(history) > 1 and history[-1].answer.startswith((start, NOT_UNDERSTOOD)):
+        asked += history[-1].answer
+        message = f"{history[-1].question} {message}"
+        history = history[:-1]
+    last = history[-1]
+    if _WIDENS.search(message):
+        return None
+
+    def names(stems: set[str], text: str) -> bool:
+        return any(re.search(rf"\b(?!windows?\b){stem}", text, re.I) for stem in stems)
+
+    event = state = period = ""
+    if (found := _EVENT_FILTER.search(last.answer)) and not _NEW_EVENT.search(message):
+        stems = {w[:5] for w in re.findall(r"[a-z]+", found[1].lower())} & _EVENT_STEMS
+        if names(stems, last.question) and not names(stems, question):
+            event = f"{found[1].lower()} "
+    places = _states(_COUNTY.sub(" ", last.question))[0]
+    if not (
+        _OTHER_STATES.search(message)
+        or _states(_COUNTY.sub(" ", message))[0]
+        or places & _states(_COUNTY.sub(" ", question))[1]
+    ):
+        names_of = " or ".join(sorted(places)).title()
+        state = f" from {names_of}" if places else ""
+        if places and _EXCLUDES.search(last.question):
+            state = " from the same places"
+    if not _dates(message)[0] and not any(date.month for date in _dates(question)[0]):
+        period = " from the same period" if any(d.month for d in _dates(last.question)[0]) else ""
+    event, state, period = (
+        "" if part.strip() in asked else part for part in (event, state, period)
+    )
+    if not (event or state or period):
+        return None
+    return f"{event}reports{state}{period}"
 
 
 def _places(answer: str, connection: duckdb.DuckDBPyConnection) -> str:
@@ -321,7 +417,7 @@ def standalone(
     connection: duckdb.DuckDBPyConnection,
     provider: Provider,
 ) -> str:
-    """Return the complete question behind a message, or raise PlanError."""
+    """Return the complete question behind a message, or raise NeedsClarification."""
     conversation = "\n\n".join(
         f"User: {turn.question}\nAnswer: {answer}{_places(answer, connection)}"
         for turn in history
@@ -344,11 +440,19 @@ def standalone(
     for _ in range(2):  # the first call and at most one repair
         reply = provider.chat(messages, SCHEMA)
         try:
-            question = Rewrite.model_validate(json.loads(reply)).question.strip()
+            rewrite = Rewrite.model_validate(json.loads(reply))
+            if ask_back := (rewrite.clarification or "").strip():
+                if len(ask_back) > MAX_CLARIFICATION:
+                    raise ValueError("the clarification must be one short question")
+                raise NeedsClarification(ask_back)
+            question = rewrite.question.strip()
             _check(question, message, f"{conversation}{place}", earlier, years)
-            return question
         except ValueError as error:
             problem = describe_problem(error)
+        else:
+            if limits := _dropped(message, question, history):
+                raise NeedsClarification(ASKS_BACK.format(limits))
+            return question
         messages += [
             {"role": "assistant", "content": reply},
             {
@@ -357,4 +461,7 @@ def standalone(
                 "Return the complete corrected JSON object.",
             },
         ]
-    raise PlanError(f"no complete question: {problem}")
+    if _ALL_REPORTS.search(message) and not _REFERS.search(message):
+        return message
+    log.warning("no complete question for a follow-up: %s", problem)
+    raise NeedsClarification(NOT_UNDERSTOOD)

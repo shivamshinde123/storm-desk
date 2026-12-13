@@ -38,6 +38,16 @@ TOP_K = 10
 # The longest supplied narrative has 4,495 characters.
 MAX_CHARACTERS = 8000
 
+# These need no model, and a search for them would say that the reports lack something.
+_SMALL_TALK = re.compile(
+    r"(?:(?:thanks?|thank you|thx|ok|okay|great|cool|nice|good|perfect|got it|hi|hello|hey|bye"
+    r"|goodbye|so much|a lot|very much)[\s,.!]*)+",
+    re.I,
+)
+HINT = (
+    "Ask a question about the storm reports, for example: Which state has the most tornado reports?"
+)
+
 log = logging.getLogger(__name__)
 
 
@@ -412,10 +422,7 @@ def _run(
     prepared: store.Prepared,
     provider: Provider,
 ) -> dict[str, Any]:
-    try:
-        query = make_query(question, connection, provider)
-    except NeedsClarification as need:
-        return {"route": "clarification", "status": "needs_clarification", "answer": str(need)}
+    query = make_query(question, connection, provider)
     plan = query.plan
     if plan.route == "clarification":
         outcome = {"status": "needs_clarification", "answer": plan.clarification}
@@ -449,9 +456,18 @@ def ask(
     trace_id = trace_id or uuid.uuid4().hex
     start = time.perf_counter()
     with prepared.connection.cursor() as connection:  # a connection is not thread-safe
-        if history:
-            question = standalone(question, history, connection, provider)
-        outcome = _run(question, connection, prepared, provider)
+        try:
+            if _SMALL_TALK.fullmatch(question):
+                raise NeedsClarification(HINT)
+            if history:
+                question = standalone(question, history, connection, provider)
+            outcome = _run(question, connection, prepared, provider)
+        except NeedsClarification as need:
+            outcome = {
+                "route": "clarification",
+                "status": "needs_clarification",
+                "answer": str(need),
+            }
         empty = {
             "computed": None,
             "sources": [],

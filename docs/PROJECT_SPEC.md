@@ -590,6 +590,8 @@ LangGraph is recommended to coordinate the planner, retrieval, SQL execution, ev
 
 **Follow-up questions (P0, project owner, 2026-12-13).** A user can refer to earlier questions and answers: after "What was the highest wind speed in Kansas?", "What about Texas?" and "What was damaged in that report?" must work, and so must a short reply to a clarification. Before planning, the LLM turns the follow-up and up to five earlier turns into one complete question, which then takes any route above. Deterministic checks refuse a complete question that drops or changes a state, report, date or measurement of the follow-up, or adds one that the conversation lacks. The answer always shows the complete question, so that a wrong reading is visible. The server stores no conversation.
 
+**Asking back (P0, project owner, 2026-12-13).** If a follow-up is unclear, the app asks one short question instead of guessing or failing: when the complete question drops the event type, state or period of the question before it, when "it" can mean several reports, and when the follow-up is not understood after one repair. A question that is already complete is never questioned for this reason. A message such as "thanks" gets a hint about what to ask.
+
 Dynamic extraction is useful for facts not included in the required fields, but the assignment does not explicitly require arbitrary ad hoc analytics. Implement this route only if the core routes work and time remains. If disabled, the planner must know it is disabled and respond honestly about the limitation; do not simulate it with a top-K count.
 
 ### 8.2 LangGraph execution diagram

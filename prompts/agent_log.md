@@ -91,3 +91,13 @@ Claude Code Opus 5.5 High implemented this issue directly in the project thread.
 GPT-6.2 Sol High reported ten findings. The checks of the complete question missed changed states, dates and comparisons, and refused correct ones such as "3/15/2025" read as March 15, 2025. They were rewritten to compare whole dates, and figures with their unit and direction, and each reported case became a test. Also fixed: long histories took half a minute to check, returning to an older question failed, "the county of Washington" was read as the state, a long single question on the command line exited with 1, and the API could refuse its own answer as history. One suggestion was declined: the server log on the user's machine keeps the reason of a failed question, as for every other failure.
 
 A second, narrow GPT-6.2 Sol High review tried 148 pairs of follow-up and complete question, and 111 behaved correctly. Its nine findings were fixed with tests: date ranges and day-first dates, corrections of a comparison, `OH` and `co` as states, dates and comparisons that turned around, impossible dates, a changed "top 3", and two side effects on first questions. No more rules were added after that. The complete question is always shown, so a wrong reading stays visible.
+
+## GitHub issue #23 · Ask back when a follow-up is unclear
+
+Claude Code Opus 5.5 High implemented this issue directly in the project thread.
+
+> What if we add functionality that asks follow-up questions? If the question is not clear enough it will ask a question to clarify it
+
+> yes do this and other fixes you said you would do now.
+
+GPT-6.2 Sol High tried 82 conversations and reported eight findings. Seven were fixed with tests: words such as "total", "latest", "windows" or a county name could hide a dropped limit, "ice storms" was not seen as another event, a reply to the app could lose a limit that nobody asked about, and a failed rewrite could be answered for all reports. A bare "OK" stays small talk. A live run also showed the model inventing a report ID, which the plan check now refuses.

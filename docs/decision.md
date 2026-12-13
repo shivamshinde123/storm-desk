@@ -126,6 +126,15 @@ These rules settle details that the assignment leaves open. They are provisional
 | Refuse a rewrite that loses or invents a state, report, date or figure, or turns a comparison around. | An exact answer to another question is the worst outcome. Other losses, such as the event type, cannot be detected, so the answer returns the complete question. | Evaluation shows refused correct follow-ups. |
 | Use at most five turns and 1,500 characters of each answer. | This fits the context of the local 7B model. A longer list is cut, so "the 40th one" is not understood. | A larger model is the default. |
 
+## 2026-12-13 asking back (issue #23)
+
+| Decision | Rationale and trade-off | Revisit when |
+| --- | --- | --- |
+| Ask the user if a follow-up is unclear, instead of guessing or failing. | The project owner asked for it. A dropped "tornado" gives a correct number for another question. | Evaluation shows needless questions. |
+| Let code find a dropped event type, state or period. | A model that loses a limit does not know it. Code compares with the filters that the last answer shows. It cannot find a lost measure or damage category. | Those losses show up in the evaluation. |
+| Do not ask if the model left the message unchanged. | Then it was a complete question, and asking would annoy. "How many deaths were there?" is therefore answered for all reports. | Users expect limits to stay. |
+| Return the user's own message as `question` when asking back. | The next reply is read with the whole conversation, so nothing is settled before the user decides. | Never. |
+
 ## Open questions for discussion
 
 | ID | Ambiguity or tension | Working interpretation and confirmation needed |

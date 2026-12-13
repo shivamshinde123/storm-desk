@@ -89,7 +89,7 @@ def test_answers_a_question_that_needs_a_calculation_and_a_description(api):
 
 
 def test_answers_a_follow_up_from_the_earlier_turns(api):
-    api.model(COUNT, {"question": "How many reports are from Texas?"},
+    api.model(COUNT, {"question": "How many reports are from Texas?", "clarification": None},
               COUNT | {"filters": [where("state", "eq", "Texas")]})
     first = post(api).json()
     turn = {"question": first["question"], "answer": first["answer"]}  # as the API returned them

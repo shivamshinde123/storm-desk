@@ -314,6 +314,13 @@ def check_conditions(query: Query, question: str, first: dt.date, last: dt.date)
             "unmodeled_calculation"
         )
     items = [*query.filters, *query.percentage_of]
+    numbers = {int(number) for number in re.findall(r"\d+", question)}
+    for item in items:
+        # An invented ID would search one report that nobody asked about. "Report 12" is SD-0012.
+        if item.field == "id" and item.op in ("eq", "in"):
+            for report_id in _values(item):
+                if int(re.sub(r"\D", "", str(report_id)) or -1) not in numbers:
+                    raise ValueError(f"the question does not name {report_id}; leave out this ID")
     by_id = any(item.field == "id" for item in query.filters)
     if plan.route == "retrieval" and not by_id and _COMPARISON.search(question):
         raise ValueError(

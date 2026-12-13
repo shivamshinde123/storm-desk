@@ -24,7 +24,7 @@ Request body contains `question`, a string of 1 to 1,000 characters after trimmi
 }
 ```
 
-For a follow-up, `history` holds up to five earlier turns, oldest first. Each has the `question` and `answer` of an earlier response, unchanged. A clarification counts as a turn, and a failed request does not. The server keeps no conversation, so a client sends the turns each time and drops the oldest after five. Without `history`, the question is taken as complete.
+For a follow-up, `history` holds up to five earlier turns, oldest first. Each has the `question` and `answer` of an earlier response, unchanged. A clarification counts as a turn, so that its reply can be short, and a failed request does not. The server keeps no conversation, so a client sends the turns each time and drops the oldest after five. Without `history`, the question is taken as complete.
 
 ```json
 {
@@ -40,8 +40,8 @@ For a follow-up, `history` holds up to five earlier turns, oldest first. Each ha
 
 | Response field | Type and meaning |
 | --- | --- |
-| `question` | The complete question that was answered, here `What was the highest wind speed in Texas?`. Same as the request without `history`. Show it if it differs, since a follow-up can be read wrongly. |
-| `status` | `answerable`, `partially_answerable`, `unanswerable`, or `needs_clarification`. All four are completed workflow outcomes. |
+| `question` | The complete question that was answered, here `What was the highest wind speed in Texas?`. Same as the request without `history`, and if the app asks back about a follow-up. Show it if it differs, since a follow-up can be read wrongly. |
+| `status` | `answerable`, `partially_answerable`, `unanswerable`, or `needs_clarification`. All four are completed workflow outcomes. With `needs_clarification`, `answer` is a question to the user, or a hint after a message such as "thanks". |
 | `route` | `analytical`, `retrieval`, `hybrid`, `unsupported`, or `clarification`. `dynamic_analytics` is reserved for the disabled stretch route. |
 | `answer` | Plain-language answer, supported portion, abstention, or focused question. |
 | `computed` | Result of the analytical and hybrid routes, otherwise `null`. See [computed result](#computed-result). |
@@ -140,7 +140,7 @@ Example `/health` data response when report access is ready and inference is una
 | 404 | Unknown report ID with data ready. |
 | 422 | Invalid request body or field value. |
 | 503 | `data_not_ready`: prepared data is missing or stale. `inference_unavailable`: the model cannot be reached or refused the request. |
-| 500 | `question_not_understood`: no valid plan, or no complete question for a follow-up, after one repair. `evidence_not_verified`: no quote passed the checks, also if the model then withdrew its quotes. `internal_error`: anything else. |
+| 500 | `question_not_understood`: no valid plan after one repair. `evidence_not_verified`: no quote passed the checks, also if the model then withdrew its quotes. `internal_error`: anything else. |
 
 404 uses the code `not_found`, 405 `method_not_allowed` and 422 `invalid_request`. Every error except the health response has the same envelope. Paths and provider replies go only to the server log, under the same trace ID. For example, an unavailable planner returns:
 
