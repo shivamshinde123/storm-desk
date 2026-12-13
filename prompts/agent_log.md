@@ -101,3 +101,11 @@ Claude Code Opus 5.5 High implemented this issue directly in the project thread.
 > yes do this and other fixes you said you would do now.
 
 GPT-6.2 Sol High tried 82 conversations and reported eight findings. Seven were fixed with tests: words such as "total", "latest", "windows" or a county name could hide a dropped limit, "ice storms" was not seen as another event, a reply to the app could lose a limit that nobody asked about, and a failed rewrite could be answered for all reports. A bare "OK" stays small talk. A live run also showed the model inventing a report ID, which the plan check now refuses.
+
+## GitHub issue #7 · Web page
+
+Claude Code Opus 5.5 High implemented this issue directly in the project thread. "Yes" answered the question "Should I build this now, and then move on to the web page in issue #7?".
+
+> yes do this and other fixes you said you would do now.
+
+The page was checked in Chrome with real answers at four widths. The states for loading, failure, no matches, a failed map and a missing API were forced.

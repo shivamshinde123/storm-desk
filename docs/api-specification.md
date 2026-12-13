@@ -1,6 +1,6 @@
 # Storm Desk API specification
 
-Status: the four baseline routes are implemented in `backend/main.py`, with contracts in `backend/schemas/answer.py` and `api.py`. `GET /reports` is not implemented. Source: [Project specification, §§9–11 and 14](PROJECT_SPEC.md#111-api-design). Paths and purpose follow the source. Field names added to clarify the sketch and HTTP status mappings are design choices. They are tracked under [D-07](decision.md#open-questions-for-discussion).
+Status: all routes are implemented in `backend/main.py`, with contracts in `backend/schemas/answer.py` and `api.py`. Source: [Project specification, §§9–11 and 14](PROJECT_SPEC.md#111-api-design). Paths and purpose follow the source. Field names added to clarify the sketch and HTTP status mappings are design choices. They are tracked under [D-07](decision.md#open-questions-for-discussion).
 
 ## Conventions
 
@@ -12,7 +12,7 @@ Use JSON over synchronous HTTP. Resource paths are unversioned for the local ass
 | `POST /ask` | Baseline | Validate a question, run the workflow, and return answer, evidence and report sets. |
 | `GET /reports/{id}` | Baseline | Fetch a report by source ID with original text, structured values and evidence. |
 | `GET /dataset` | Baseline | Fetch coverage, dates and extraction status. |
-| `GET /reports` | Optional | Fetch paginated or filtered report rows if enabled. Parameters and sort capabilities are `TBD` to the extent needed by the implemented UI. |
+| `GET /reports` | Added for the page | Fetch one short row per report for the table. No parameters. |
 
 ## `POST /ask`
 
@@ -121,7 +121,7 @@ Illustrative contract example using the wind value and quote documented for SD-0
 | `/health` | `data_status` is `ready` or `not_ready`. `inference_status` is `available`, `unavailable`, or `unknown`. Returns 503 with the same body when prepared data is unusable, and 200 otherwise, even with inference unavailable. The check opens the data and compares its hashes. `inference_status` is the outcome of setting up the provider or of the last model call, and `unknown` before the first one. The request does not wait for a model. While no provider could be set up, each health request tries again in the background. An `unavailable` provider can have recovered, so a client should still let the user ask. |
 | `/reports/{id}` | `id`, `state`, `county`, `date`, `time`, `lat`, `lon`, `original_text`, and the fields of the [export](data-extraction-specification.md#export-contract) in the same form. Measurements are rounded to six decimals, as in the calculations. Also `no_damage_quote` (the words that deny any damage, or null), `extraction_status` (null if unknown) and `field_status` per field, which tells `not_stated` from a value that could not be settled. Dates are ISO, and the source time has no timezone. An unknown ID returns 404 when data is ready. See the [database schema](database-schema.md) and [export fields](data-extraction-specification.md#export-contract). |
 | `/dataset` | `report_count`, `first_date`, `last_date`, `with_coordinates`, `without_coordinates` and `extraction_status`, an object with a count per status. |
-| `/reports` | Optional report rows and any pagination metadata. Clients may load details for matching IDs in the baseline. Sorting and pagination must keep the answer cohort clear, and a displayed page cannot redefine the IDs used for evidence or the map. |
+| `/reports` | An array with every report, ordered by `id`: `id`, `state`, `county`, `date`, `lat`, `lon`, `event_type`, `tornado_rating`, `wind_speed_mph`, `hail_size_in`, `property_damage_usd`, `injuries`, `deaths` and `unsettled`. Values come without quotes. `lat` and `lon` are both null unless the pair can be plotted. `unsettled` names the null fields whose value the text may state but extraction could not settle. All other null fields are not stated. The client filters, sorts and pages the rows, which does not change the IDs of an answer. |
 
 Example `/health` data response when report access is ready and inference is unavailable:
 

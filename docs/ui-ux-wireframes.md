@@ -1,30 +1,29 @@
 # Storm Desk UI and UX wireframes
 
-Planning status: proposed single-page layout. Source: [Project specification, §11.2](PROJECT_SPEC.md#112-single-page-dashboard). Target user: an underwriter exploring the supplied reports. The [API result contract](api-specification.md#post-ask) defines matching IDs, evidence, map points, and answer states.
+Status: implemented in `frontend/src/`. Source: [Project specification, §11.2](PROJECT_SPEC.md#112-single-page-dashboard). Target user: an underwriter exploring the supplied reports. The [API result contract](api-specification.md#post-ask) defines matching IDs, evidence, map points, and answer states.
 
 ## Desktop layout
 
 ```text
 +-----------------------------------------------------------------------+
-| Storm Desk                                           Dataset coverage |
-| Ask a question about the supplied storm reports                       |
-| [                                                           ] [ Ask ] |
-| Suggested questions: counts, damage, wind, report search               |
+| Storm Desk                                    300 reports, date range |
 +----------------------------------------+------------------------------+
-| Answer                                 | Map                          |
-| Result with units and scope            | Local latitude/longitude grid|
-| Coverage or limitation                 | Plotted count / matching count|
-| Sources [Expand]                       | Select a pin to open a report |
+| Questions           [New conversation] | Map      (o) used  ( ) match |
+| Suggested questions, or the turns:     | Local latitude/longitude grid|
+|   question, "Understood as"            |                              |
+|   result with units and scope          |                              |
+|   limits                               |                              |
+|   > sources                            |                              |
+| Your question                          |                              |
+| [                            ] [ Ask ] | 9 of 10 ... to plot          |
 +----------------------------------------+------------------------------+
-| Matching reports     Exact matches or ranked results      Sort / page |
-| ID       State       Date       Event       Wind       Damage    Source|
-| ...                                                                    |
-+-----------------------------------------------------------------------+
-| Report viewer when a source, row, or pin is selected                  |
-| Selected report ID, metadata, extracted values and original narrative |
-| Highlight exact cited words when a narrative quote is available       |
+| Matching reports (10)                              (o) used ( ) match |
+| ID  State  County  Date  Event  Wind  Hail  Damage  Injuries  Deaths  |
+| ...                                              Previous 1-25  Next  |
 +-----------------------------------------------------------------------+
 ```
+
+A source, a report ID in an answer, a row or a pin opens the report viewer. From 1,200 pixels it stands at the right edge and the page makes room. On smaller screens it covers the page as a modal dialog. It shows the record, the original text with marked quotes, and the extracted values. `Escape` closes it and returns the focus. The table has sortable columns and 25 rows a page.
 
 On a narrow layout keep the question, answer, sources, and table usable in a single-column flow. Keep the map below textual results when width is limited. Table columns may use horizontal scrolling with clear headers. The source viewer uses the same selected report ID whether the interaction starts from a citation, row or pin. Its placement can adapt to viewport size.
 
@@ -63,7 +62,7 @@ flowchart TD
 | Answerable | Show scoped answer, sources, matching table and valid pins. Identify an exact result or a ranked hit list. | `Ranked matches. Other relevant reports may exist.` |
 | Partial | Show the supported portion and explain the missing portion with known/eligible coverage where available. | `2 of 4 matching reports state a damage amount.` |
 | Exact zero matches | An explicit count of zero may be shown. The table and map have no matches to display. | `No reports match the specified filters.` |
-| All relevant values unknown | Explain missing coverage and disclose any extraction failure that affects the result. Keep the matching rows if the API supplies them. Show null values as `Not reported`. | `No supported wind speeds are available for the matching reports.` |
+| All relevant values unknown | Explain missing coverage and disclose any extraction failure that affects the result. Keep the matching rows if the API supplies them. Show null values as `Not reported`, or `Unclear` if the text may give a value that extraction could not settle. | `No supported wind speeds are available for the matching reports.` |
 | Follow-up answered | Show the complete question that was answered, next to what the user typed. | `Understood as: What was the highest wind speed in Texas?` |
 | Unanswerable | Show the limitation, with any actual evidence available. | `The supplied reports do not contain insurer claim payments.` |
 | Needs clarification | Show the question of the app as a question, not as an answer, and keep the input focused. A short reply is enough, since it is sent as a follow-up. | `Should “worst” mean damage, casualties, or wind speed?` |

@@ -1,6 +1,6 @@
 # Storm Desk flow
 
-Status: offline preparation and the question workflow are implemented. The HTTP API is implemented, and the page is proposed. Source: [Project specification, §§5 and 7–12](PROJECT_SPEC.md#5-ingestion-and-extraction). Module names describe planned ownership. Update these paths once actual entry points and call order exist. Runtime never runs the assessment evaluation pipeline.
+Status: offline preparation and the question workflow are implemented. The HTTP API and the page are implemented. Source: [Project specification, §§5 and 7–12](PROJECT_SPEC.md#5-ingestion-and-extraction). Module names describe planned ownership. Update these paths once actual entry points and call order exist. Runtime never runs the assessment evaluation pipeline.
 
 ## Startup and read resources
 
@@ -12,7 +12,8 @@ Status: offline preparation and the question workflow are implemented. The HTTP 
 | `GET /dataset` | `open_data` → count reports, dates, coordinate coverage and statuses in SQL. | 503 `data_not_ready`. |
 | `GET /reports/{id}` | `open_data` → one row by ID → values paired with `field_evidence` → `ReportDetail`. | 404 for an unknown ID, 503 without data. |
 | `POST /ask` | Validate `Question` → `open_data` → `inference.provider()` → `ask` → `Answer`. | `known_failure` maps `ArtifactError`, `ProviderError`, `PlanError`, `EvidenceError` and anything else to a safe envelope. |
-| `GET /reports` (not implemented) | Validate implemented filters/page options → query prepared data → return rows and pagination metadata. | Optional contract under D-07. Baseline report inspection works via ID. |
+| `GET /reports` | `open_data` → one row per report → empty fields checked against `field_status` → `ReportRow` list. | 503 without data. |
+| Page load | `App` → `GET /dataset` and `GET /reports` → header, table and map of all reports. | The table area shows the error with a retry. Questions stay possible, and a later answer loads the rows again. |
 
 ## Offline preparation
 
@@ -79,8 +80,19 @@ flowchart TD
 
 Request state tracks `question`, `plan`, `eligible_ids`, query trace, typed computation, retrieved reports, evidence, answerability, validation errors, and the final response. State belongs to the current request. The app question workflow does not change prepared data.
 
+## Page
+
+`frontend/src/main.tsx` renders `App`, which holds the turns, the waiting question and the open report.
+
+1. `ask` sends the question with the last five turns, as the API returned them. A failed question stays visible with a retry, and is no turn.
+2. The answer becomes a turn, and `Exchange` shows it. If the app asks back, the question field keeps the focus.
+3. If the latest answer has a `match_scope`, the table and map show its matching reports, with those that the answer uses first and filled. Otherwise they show all reports.
+4. `New conversation` cancels a waiting request and clears the turns.
+
+`GridMap` is loaded apart. If it cannot load or start, `MapBoundary` shows a message and the rest works.
+
 ## Report inspection and evaluation entry points
 
-An answer citation, table row, or map pin selects one source ID. The page calls `GET /reports/{id}` and opens the same evidence viewer. The table is still available if the map cannot render.
+An answer citation, table row, or map pin selects one source ID. The page calls `GET /reports/{id}` and opens the same evidence viewer, which marks the cited quotes in the text and the cited metadata in the record. A report that the answer does not cite shows the quotes behind its extracted values. The table is still available if the map cannot render.
 
 Offline evaluation runs model B reference generation → deterministic checks → independent model C audit before predictions → freeze or quarantine → run application model A → deterministic comparison and qualitative model C judging → report metrics and failed cases. If the full eligible cohort for an extracted-field metric lacks audited labels, restrict the reference question or mark it unverified. See the [technical design](technical-design-document.md#evaluation-and-verification).

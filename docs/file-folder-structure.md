@@ -1,6 +1,6 @@
 # Storm Desk file and folder structure
 
-The working tree contains the Python and React scaffolds described in the README. The source CSV is supplied locally. `backend/schemas/{storm,extraction}.py`, `backend/ingestion/{load,extract,normalize,prepare}.py`, `backend/store.py`, `backend/retrieval/lexical.py`, `backend/llm/{provider,ollama,openrouter}.py`, `backend/main.py`, `backend/schemas/{plan,answer,api}.py`, `backend/analytics/engine.py`, `backend/workflow/{followup,planner,checks,ask,render}.py` and the extraction, follow-up, planner and synthesis prompts are implemented. The tree shows the target logical ownership for the remaining implementation. [Project specification, §13.2](PROJECT_SPEC.md#132-proposed-repository-layout)
+The working tree contains the Python and React scaffolds described in the README. The source CSV is supplied locally. `backend/schemas/{storm,extraction}.py`, `backend/ingestion/{load,extract,normalize,prepare}.py`, `backend/store.py`, `backend/retrieval/lexical.py`, `backend/llm/{provider,ollama,openrouter}.py`, `backend/main.py`, `backend/schemas/{plan,answer,api}.py`, `backend/analytics/engine.py`, `backend/workflow/{followup,planner,checks,ask,render}.py` the extraction, follow-up, planner and synthesis prompts, and the page in `frontend/src/` are implemented. The tree shows the target logical ownership for the remaining implementation. [Project specification, §13.2](PROJECT_SPEC.md#132-proposed-repository-layout)
 
 ```text
 storm-desk/
@@ -21,7 +21,17 @@ storm-desk/
 │   ├── analytics/               Metric registry, SQL compiler and execution
 │   ├── workflow/                Planner, evidence validation and answer flow
 │   └── llm/                     Provider choice, Ollama and OpenRouter adapters
-├── frontend/                    React dashboard, map and report viewer
+├── frontend/
+│   ├── vite.config.js           Development server, which passes requests to the API
+│   └── src/
+│       ├── App.tsx              Page, conversation state, and what the table and map show
+│       ├── Exchange.tsx         One question with its answer, limits and sources
+│       ├── ReportTable.tsx      Sorting and pages
+│       ├── GridMap.tsx          Leaflet pins on a latitude and longitude grid
+│       ├── ReportViewer.tsx     Original text, marked quotes and extracted values
+│       ├── api.ts               Response types and requests
+│       ├── text.ts              Labels, number formats and quote positions, with text.test.ts
+│       └── styles.css           All styles
 ├── evaluation/                  Generation, audit, reference cases and results
 ├── prompts/                     Prompt templates and actual coding-agent log
 ├── tests/                       Deterministic, integration and regression tests
