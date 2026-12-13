@@ -67,7 +67,7 @@ _VAGUE = re.compile(
     r"|December))\b",
     re.I,
 )
-_MORE_DAYS = re.compile(
+MORE_DAYS = re.compile(
     r"\s*(?:,|to|through|and|or|&|[-–—])\s*(?:and |or )?\d{1,2}(?:st|nd|rd|th)?\b"
 )
 _BEFORE_YEAR = re.compile(
@@ -75,7 +75,7 @@ _BEFORE_YEAR = re.compile(
     r"|than|the|all|which|many|throughout|later|earlier|any|year))\s*$",
     re.I,
 )
-_RELATIVE = re.compile(
+RELATIVE = re.compile(
     r"\b(?P<since>(?:on|in) or after|no earlier than|not before|since|from"
     r"|starting(?: in| on| from)?)\s+$"
     r"|\b(?P<through>(?:on|in) or before|no later than|not after|through)\s+$"
@@ -126,7 +126,7 @@ def _asked(question: str, matches: list[re.Match], year: int) -> list[Span]:
     plain, low, high = [], [], []
     for match in matches:
         start, end = _bounds(match, int(match["year"] or year))
-        before = _RELATIVE.search(question[: match.start()])
+        before = RELATIVE.search(question[: match.start()])
         word = before.lastgroup if before else ""
         if re.match(r"\s+(?:or later|onwards?|and later)\b", question[match.end() :]):
             word = "since"
@@ -203,7 +203,7 @@ def _check_period(
     planned = _planned(used)
     covered = inside(planned)
     loose = _VAGUE.search(text) or any(
-        _MORE_DAYS.match(text, match.end())
+        MORE_DAYS.match(text, match.end())
         if match["day"]
         else match["only"] and not _BEFORE_YEAR.search(text[: match.start()])
         for match in matches
@@ -257,7 +257,7 @@ def _check_states(items: list[Condition], question: str) -> list[str]:
     for state in STATES:
         # "Texas County", "Kansas City" and "Ohio River" are not the state.
         name = (
-            rf"(?<!West )(?<!County of )\b{state}\b"
+            rf"(?<!West )(?<!the County of )\b{state}\b"
             r"(?!,? (?:and [\w ]+ )?(?:County|Counties|Parish|City|River|D\.?C))"
         )
         if not re.search(name, question, re.I):
@@ -307,7 +307,8 @@ def check_conditions(query: Query, question: str, first: dt.date, last: dt.date)
     plan = query.plan
     if plan.route not in ("analytical", "hybrid", "retrieval"):
         return
-    if re.search(r"\bsame [\w ]+ as (?:\w+ ){0,3}SD-\d", question, re.I):
+    reference = re.search(r"\bsame [\w ]+ as (?:\w+ ){0,3}SD-\d", question, re.I)
+    if reference and len(set(re.findall(r"\bSD-\d+\b", question.upper()))) == 1:
         raise ValueError(
             "no filter can compare with another report; use unsupported with "
             "unmodeled_calculation"

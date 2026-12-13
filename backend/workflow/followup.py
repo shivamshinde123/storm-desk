@@ -5,12 +5,14 @@ wrong reading. The checks stop the mistakes that plain forms can show: a conditi
 that got lost, and a detail that nobody mentioned.
 """
 
+import datetime as dt
 import json
 import re
 from collections.abc import Sequence
 from difflib import get_close_matches
 from pathlib import Path
 from textwrap import wrap
+from typing import NamedTuple
 
 import duckdb
 
@@ -18,7 +20,7 @@ from backend.ingestion.extract import Provider
 from backend.ingestion.normalize import Stated, stated
 from backend.schemas.api import MAX_QUESTION, Turn
 from backend.schemas.storm import Contract
-from backend.workflow.checks import MONTHS, PERIOD, STATES, name_months
+from backend.workflow.checks import MONTHS, MORE_DAYS, PERIOD, RELATIVE, STATES, name_months
 from backend.workflow.planner import PlanError, describe_problem
 
 PROMPT = (Path(__file__).resolve().parents[2] / "prompts" / "followup.md").read_text("utf-8")
@@ -39,19 +41,36 @@ _CODES = dict(
 )
 # These codes are also words, units or directions. In capitals they may still mean the state.
 _UNSURE_CODES = set("AL CO DE HI ID IN LA MA ME MI MT NE OH OK OR PA".split())
+# "What about OH?" and "in co?" are places, also with such a code.
+_PLACE_CODE = re.compile(
+    r"\b(?:about|in|from|for|and|only)\s+([a-z]{2})(?:\s+(?:only|too|instead))?\s*[?.!]*$", re.I
+)
 _NOT_MISSPELLED = {"MAIN", "INDIAN"}
+_DAY_FIRST = re.compile(
+    r"\b(?:(3[01]|[12]?\d)\s*(?:to|-|–|and)\s*)?(3[01]|[12]?\d)\s+"
+    rf"({'|'.join(f'{m}|{m[:3]}' for m in MONTHS)})\b"
+)
 _MONTH = re.compile(rf"\b(?:{'|'.join(f'{m}|{m[:3]}' for m in MONTHS)}|Sept)\b", re.I)
-# "Not Kansas, Texas" replaces a detail, so the complete question may leave it out.
+_COMPARED = r"over|under|above|below|more|less|fewer|than|at least|at most"
+# "Not Kansas, Texas" replaces a detail, so the complete question may leave it out. "Except
+# Kansas" is a condition, which it must keep.
 _REPLACED = re.compile(
-    r"\b(?:not|except(?: for)?|excluding|instead of|rather than|other than|outside(?: of)?"
-    r"|without|besides|forget|drop|remove|ignore|replace|no longer)\s+"
-    r"(?:(?:just|only|in|on|from|for|the|about|with|reports?)\s+)*"
+    r"\b(?:not|instead of|rather than|forget|drop|remove|ignore|replace|no longer)\s+"
+    rf"(?:(?:just|only|in|on|from|for|the|about|with|reports?|{_COMPARED})\s+)*"
     rf"(?:{_STATE.pattern}|{_ID.pattern}|{PERIOD.pattern}|(?-i:[A-Z]{{2}})\b"
     r"|\$?\d[\d.,]*(?:\s+[a-z]+)?)",
     re.I,
 )
-# The complete question gives the month of such a report and not its ID.
-_REFERENCE = re.compile(rf"\bas (?:\w+ ){{0,3}}{_ID.pattern}", re.I)
+# The complete question gives the month of such a report and not its ID, and the month that
+# follows March and not March.
+_REFERENCE = re.compile(
+    rf"\bas (?:\w+ ){{0,3}}{_ID.pattern}"
+    rf"|\b(?:day|week|month|year)s? (?:after|before|following|prior to) (?:{PERIOD.pattern})",
+    re.I,
+)
+_RANK = re.compile(r"\b(?:top|bottom)\s+([\w-]+)", re.I)
+# "And those below that?" turns an earlier comparison around.
+_OTHER_SIDE = re.compile(rf"\b(?:{_COMPARED}|opposite|rest|others?)\b", re.I)
 # No filter can compare with another report, and the plan would search that report alone.
 _SAME_AS = re.compile(r"\bsame [\w ]+ as\b", re.I)
 # "The month after that" needs a period that nobody wrote.
@@ -59,7 +78,12 @@ _SHIFTS = re.compile(
     r"\b(?:next|following|previous|prior|preceding|before|after|later|earlier|last)\b", re.I
 )
 
-type Date = tuple[int | None, int | None, int | None]  # year, month and day, as far as stated
+
+class Date(NamedTuple):
+    year: int | None
+    month: int | None
+    day: int | None
+    side: str = ""  # "low" in "after March 15", "high" in "before March 15"
 
 
 class Rewrite(Contract):
@@ -89,29 +113,57 @@ def _states(text: str) -> tuple[set[str], set[str]]:
                 sure.add(state)
             elif word.isupper():
                 unsure.add(state)
+    if (place := _PLACE_CODE.search(text)) and (state := _CODES.get(place[1].upper())):
+        sure.add(state)
     for word in [*words, *map(" ".join, zip(words, words[1:], strict=False))]:
         if word.upper() not in _NOT_MISSPELLED:
             sure |= set(get_close_matches(word.upper(), _CODES.values(), 1, 0.85))
     return sure, sure | unsure
 
 
-def _dates(text: str) -> tuple[set[Date], str]:
-    """Return the dates in a text, and the text without them and without report IDs."""
-    text = name_months(_ID.sub(" ", text))
+def _dates(text: str, strict: bool = False) -> tuple[set[Date], str]:
+    """Return the dates in a text, and the text without them and without report IDs.
+
+    An impossible date is left out, or raises ValueError if `strict`.
+    """
+    text = _DAY_FIRST.sub(
+        lambda m: f"{m[3]} {m[1]} to {m[3]} {m[2]}" if m[1] else f"{m[3]} {m[2]}",
+        name_months(_ID.sub(" ", text)),
+    )
     found = set()
     for match in PERIOD.finditer(text):
         if match["iso"]:
-            found.add(tuple(map(int, match["iso"].split("-"))))
+            year, month, day = match["iso"].split("-")
         elif match["us"]:
-            month, day, year = map(int, match["us"].split("/"))
-            found.add((year, month, day))
-        elif match["only"]:
-            found.add((int(match["only"]), None, None))
+            month, day, year = match["us"].split("/")
         else:
-            month = next(n for n, m in enumerate(MONTHS, 1) if m.startswith(match["month"][:3]))
-            day, year = match["day"] or match["early"], match["year"]
-            found.add((int(year) if year else None, month, int(day) if day else None))
+            month = next(
+                (n for n, m in enumerate(MONTHS, 1) if m.startswith((match["month"] or "-")[:3])),
+                None,
+            )
+            year, day = match["only"] or match["year"], match["day"] or match["early"]
+        parts = [int(part) if part else None for part in (year, month, day)]
+        try:
+            dt.date(parts[0] or 2000, 1 if month is None else parts[1], 1 if not day else parts[2])
+        except ValueError:
+            if strict:
+                raise ValueError(f"{match[0]} is not a date") from None
+            continue
+        word = before.lastgroup if (before := RELATIVE.search(text[: match.start()])) else None
+        side = "low" if word in ("since", "after") else "high" if word else ""
+        found.add(Date(*parts, side))
     return found, PERIOD.sub(" ", text)
+
+
+def _range_ends(text: str) -> set[tuple[int | None, int]]:
+    """Return the month and second day of ranges such as "March 15 to 17"."""
+    text = name_months(text)
+    return {
+        (month.month, int(re.search(r"\d+", more[0])[0]))
+        for match in PERIOD.finditer(text)
+        if match["day"] and (more := MORE_DAYS.match(text, match.end()))
+        for month in _dates(match[0])[0]
+    }
 
 
 def _figures(text: str) -> list[Stated]:
@@ -124,6 +176,11 @@ def _subject(figure: Stated) -> str | None:
     return figure.unit or figure.counts
 
 
+def _described(figure: Stated) -> str:
+    op = {"gt": "over", "gte": "at least", "lt": "under", "lte": "at most"}.get(figure.op)
+    return " ".join(filter(None, (op, f"{figure.value.normalize():f}", _subject(figure))))
+
+
 # --- Checks ------------------------------------------------------------------------------
 
 
@@ -131,32 +188,46 @@ def _lost(message: str, question: str) -> set[str]:
     """Return the details of the message that the complete question leaves out or changes."""
     message = _REFERENCE.sub(" ", message)
     replaced = _REPLACED.sub(" ", message)
-    if any([_ids(replaced), _states(replaced)[0], _dates(replaced)[0], _figures(replaced)]):
+    dates, rest = _dates(replaced)
+    if any([_ids(replaced), _states(replaced)[0], dates, _figures(rest)]):
         message = replaced
     lost = _ids(message) - _ids(question)
     lost |= _states(message)[0] - _states(question)[1]
-    dates, rest = _dates(message)
-    kept_dates, kept_rest = _dates(question)
-    for year, month, day in dates:
-        if year and year not in {date[0] for date in kept_dates}:
+    dates, rest = _dates(message, strict=True)
+    kept_dates, kept_rest = _dates(question, strict=True)
+    for year, month, day, side in dates:
+        if year and year not in {date.year for date in kept_dates}:
             lost.add(str(year))
-        if month and not any(month == m and day in (None, d) for _, m, d in kept_dates):
-            lost.add(f"{MONTHS[month - 1]} {day or ''}".strip())
+        if month and not any(
+            month == date.month
+            and day in (None, date.day)
+            and (not side or date.side in ("", side))
+            for date in kept_dates
+        ):
+            word = {"low": "after ", "high": "before "}.get(side, "")
+            lost.add(f"{word}{MONTHS[month - 1]} {day or ''}".strip())
+    ranks, kept_ranks = (
+        {figure.value for word in _RANK.findall(text) for figure in _figures(word)}
+        for text in (rest, kept_rest)
+    )
+    if kept_ranks:  # otherwise the question can name these reports
+        lost |= {f"top {value}" for value in ranks - kept_ranks}
     kept = _figures(kept_rest)
     for figure in _figures(rest):
         if not (_subject(figure) or figure.op):
             continue  # such as "those 3"
-        if figure.counts and figure.value <= 1:
-            continue  # "at least one death" can become "any deaths"
+        if figure.counts and figure.value <= 1 and figure.op != "gt":
+            # "At least one death" can become "any deaths", but not "more than one".
+            if any(other.value == figure.value == 1 and other.op == "gt" for other in kept):
+                lost.add(_described(figure))
+            continue
         if not any(
             figure.value == other.value
             and _subject(figure) in (None, _subject(other))
             and figure.op in (None, other.op)
             for other in kept
         ):
-            words = {"gt": "over", "gte": "at least", "lt": "under", "lte": "at most"}
-            parts = (words.get(figure.op), f"{figure.value.normalize():f}", _subject(figure))
-            lost.add(" ".join(part for part in parts if part))
+            lost.add(_described(figure))
     return lost
 
 
@@ -171,18 +242,18 @@ def _added(message: str, question: str, conversation: str, years: set[int]) -> s
     known_dates, known_rest = _dates(known)
     figures = _figures(known_rest)
     if not _SHIFTS.search(message):
-        months = {month for _, month, _ in known_dates}
+        months = {date.month for date in known_dates}
         months |= {
             n
             for n, name in enumerate(MONTHS, 1)
             for match in _MONTH.finditer(known)
             if match[0][:3].upper() == name[:3].upper()
         }
-        years = years | {year for year, _, _ in known_dates}
+        years = years | {date.year for date in known_dates}
         # "The 15th" can get its month from the conversation.
         days = {int(figure.value) for figure in _figures(_dates(message)[1])}
-        known_days = {(month, day) for _, month, day in known_dates}
-        for year, month, day in dates:
+        known_days = {(date.month, date.day) for date in known_dates} | _range_ends(known)
+        for year, month, day, _ in dates:
             if year and year not in years:
                 added.add(str(year))
             if month and month not in months:
@@ -192,15 +263,18 @@ def _added(message: str, question: str, conversation: str, years: set[int]) -> s
     for figure in _figures(rest):
         if figure.value in (0, 1) and not figure.unit:
             continue  # "any injuries" can become "at least one injury"
-        if not any(
-            figure.value == other.value
+        sources = [
+            other
+            for other in figures
+            if figure.value == other.value
             and (
                 _subject(figure) in (None, _subject(other))
                 or (_subject(other) is None and not other.label)
             )
-            for other in figures
-        ):
-            added.add(f"{figure.value.normalize():f} {_subject(figure) or ''}".strip())
+        ]
+        turned = figure.op and all(o.op and o.op[0] != figure.op[0] for o in sources)
+        if not sources or (turned and not _OTHER_SIDE.search(message)):
+            added.add(_described(figure))
     return added
 
 
@@ -210,7 +284,7 @@ def _check(
     """Raise ValueError if the question loses a detail of the message or invents one."""
     if not question or len(question) > MAX_QUESTION:
         raise ValueError(f"the question must have 1 to {MAX_QUESTION} characters")
-    if _SAME_AS.search(question):
+    if _SAME_AS.search(question) and len(_ids(question)) < 2:
         raise ValueError("write the place or date itself, not the same one as a report")
     if lost := _lost(message, question):
         raise ValueError(f"the new message states {', '.join(sorted(lost))}; keep it")
