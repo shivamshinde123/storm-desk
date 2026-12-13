@@ -49,6 +49,10 @@ Each report has one checkpoint file in `data/generated/extractions/`. Its name a
 | `event_type` | Choose the closest supported primary reported event. Preserve relevant facts about additional events as residual spans. Flag ambiguities where appropriate. |
 | `damaged` | Use supported asset categories with evidence. Deduplicate categories as appropriate and use the supported `other` grouping when warranted. An empty array is proposed when no asset category is supported. Preserve explicit no damage, unknown, and failure internally. |
 
+For D-14, an implied `one` from the model can be accepted when the exact quote independently establishes a single death. If a unique source passage differs from the model quote only in letter case, the extractor retains the model reply and exports the exact source passage with a review flag and repair note.
+
+For D-17, parse object comparisons joined by `or` as separate hail size candidates when the exact quote contains those alternatives.
+
 ### Implemented field outcomes
 
 `backend/ingestion/normalize.py` returns one `FieldResult` per field, with the exact value, the quote, every candidate, and notes.

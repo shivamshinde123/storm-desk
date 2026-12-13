@@ -266,6 +266,18 @@ def test_invents_no_hail_conversion(text, item):
             ("softball size", "softball", None, None),
             None,
         ),
+        (
+            "Quarter size hail fell. Softball size stones were the largest.",
+            ("Quarter size", "Quarter", None, None),
+            ("Softball size", "Softball", None, None),
+            None,
+        ),
+        (
+            "Quarter size hail fell. Larger softball size hail fell later.",
+            ("Quarter size", "Quarter", None, None),
+            ("softball size", "softball", None, None),
+            None,
+        ),
     ],
 )
 def test_unsupported_hail_blocks_a_known_size_only_when_the_text_shows_it_is_larger(
@@ -284,6 +296,17 @@ def test_an_unresolved_upper_limit_still_blocks_a_smaller_hail_size():
     text = "Hail was 1 inch wide. Other hail was under 2 inches."
     items = [("1 inch", "1", None, "inch"), ("under 2 inches", "2", None, "inches")]
     assert hail(text, *items).status == "ambiguous"
+
+
+@pytest.mark.parametrize(
+    ("raw_value", "raw_high"), [("tennis ball or baseball", None), ("tennis ball", "baseball")]
+)
+def test_treats_hail_comparisons_joined_with_or_as_alternatives(raw_value, raw_high):
+    quote = "Tennis ball or baseball sized hailstones fell"
+    result = hail(quote + ".", (quote, raw_value, raw_high, None))
+    assert (result.status, result.value, result.quote, result.review) == (
+        "known", Decimal("2.75"), quote, True
+    )
 
 
 def test_an_explicit_largest_size_settles_unsupported_hail():
@@ -404,6 +427,9 @@ def test_rejects_counts_of_something_else(text, field, raw):
         ("Several people were injured.", "injuries", "Several"),
         ("Some were found dead.", "deaths", "Some"),
         ("The victims died.", "deaths", "The victims"),
+        ("The teenagers died.", "deaths", "The teenagers"),
+        ("No young driver was killed.", "deaths", "driver"),
+        ("The driver and passenger died.", "deaths", "The driver"),
         ("The driver was not injured.", "injuries", "The driver"),
         ("The driver was uninjured.", "injuries", "The driver"),
         ("He nearly drowned.", "deaths", "He"),
@@ -436,6 +462,7 @@ def test_described_person_count_checks_a_denial_outside_the_quote():
         ("The storm killed the driver.", "The", True),
         ("The other, an 18 year old male, was pronounced dead.", "The other", True),
         ("A kayaker drowned.", "A", True),
+        ("The teenager died.", "The teenager", True),
     ],
 )
 def test_counts_one_described_person(text, raw, review):
@@ -447,6 +474,59 @@ def test_retains_existing_single_injury_with_an_indefinite_article():
     text = "A driver was injured."
     result = count(text, "injuries", (text, "A"))
     assert (result.status, result.value, result.review) == ("known", 1, False)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The victim was pronounced dead at the hospital.",
+        "He was taken to a clinic where he was pronounced dead.",
+        "The storm killed the guide.",
+    ],
+)
+def test_checks_described_death_even_when_model_writes_an_implied_count(text):
+    result = count(text, "deaths", (text, "One"))
+    assert (result.status, result.value, result.review) == ("known", 1, True)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The victim was not pronounced dead.",
+        "No young driver was killed.",
+        "The guide nearly drowned.",
+        "The driver and passenger died.",
+        "Several people died.",
+    ],
+)
+def test_never_uses_an_implied_count_without_clear_singular_evidence(text):
+    result = count(text, "deaths", (text, "1"))
+    assert result.value is None
+
+
+def test_an_unstated_number_does_not_reinterpret_other_model_counts():
+    text = "The victim was pronounced dead."
+    result = count(text, "deaths", (text, "two"))
+    assert result.value is None
+
+
+def test_restores_exact_quote_when_one_source_passage_differs_only_in_case():
+    text = "He was taken to a clinic where he was pronounced dead."
+    result = count(text, "deaths", ("He was pronounced dead", "One"))
+    assert (result.value, result.quote, result.review) == (1, "he was pronounced dead", True)
+    assert "restored source capitalization" in result.notes[0]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "At the clinic he was declared dead.",
+        "Here he was pronounced dead. Later it was repeated that he was pronounced dead.",
+    ],
+)
+def test_case_recovery_needs_one_match_with_the_same_words(text):
+    result = count(text, "deaths", ("He was pronounced dead", "One"))
+    assert result.value is None
 
 
 def test_a_described_person_is_not_added_to_a_stated_count():
