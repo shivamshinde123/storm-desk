@@ -114,7 +114,7 @@ These rules settle details that the assignment leaves open. They are provisional
 | Report the model's state from its last use, and never wait for it in `/health`. | A provider check can take minutes, and a test question would use the free quota. The state can be outdated, so it is a hint and does not block questions. | The page needs a live state. |
 | Answer 500 or 503 when processing fails, and 200 for an abstention. | A client must not read a failed model call as "the reports do not say". | Never. |
 | Send fixed error messages. | Provider replies and file paths belong in the server log. The trace ID connects both. | Never. |
-| Leave out `GET /reports`. | Issue #6 does not need it. The page may want rows for many IDs at once. | The report table is built in issue #7. |
+| Leave out `GET /reports`. | Issue #6 does not need it. The page may want rows for many IDs at once. | Superseded by issue #7, which added it. |
 
 ## 2026-12-13 follow-up questions (issue #21)
 
@@ -134,6 +134,19 @@ These rules settle details that the assignment leaves open. They are provisional
 | Let code find a dropped event type, state or period. | A model that loses a limit does not know it. Code compares with the filters that the last answer shows. It cannot find a lost measure or damage category. | Those losses show up in the evaluation. |
 | Do not ask if the model left the message unchanged. | Then it was a complete question, and asking would annoy. "How many deaths were there?" is therefore answered for all reports. | Users expect limits to stay. |
 | Return the user's own message as `question` when asking back. | The next reply is read with the whole conversation, so nothing is settled before the user decides. | Never. |
+
+## 2026-12-13 web page (issue #7)
+
+| Decision | Rationale and trade-off | Revisit when |
+| --- | --- | --- |
+| Add `GET /reports` with a short row for every report. | The table needs up to 300 rows. One reply of 80 kB replaces 300 requests, and needs no filters or pages. | The data grows beyond a few thousand reports. |
+| Show all reports before the first question, and after an answer without matches of its own. | The user sees what the data covers and can read reports without a model. The heading says which set is shown. | Users take them for the answer. |
+| Put the reports that the answer uses first, with a filled dot in the table and on the map. | "Highest wind speed" matches 300 reports and uses one, which would be lost on page 9. | Never. |
+| Show `Unclear` next to `Not reported`. | "Not reported" would be wrong where the text may give a value that extraction could not settle. | Extraction settles every field. |
+| Put the question field below the conversation, not above. | Follow-ups read from top to bottom. On a wide screen the conversation scrolls in its own area, so that the field, map and table stay in place. | Users miss the field. |
+| Open the report beside the page on a wide screen, and over it on a narrow one. | The answer stays visible next to its evidence. | Never. |
+| Mark every occurrence of a quote. | The API sends no positions. The words are the same each time. | A short quote marks too much. |
+| Use one CSS file and Leaflet, and no other library. | One page does not need a component or styling library. | More pages are added. |
 
 ## Open questions for discussion
 

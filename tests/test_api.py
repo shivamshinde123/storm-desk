@@ -211,6 +211,20 @@ def test_returns_a_report_with_values_quotes_and_unresolved_fields(api):
     assert_failure(api.get("/reports/T-9"), 404, "not_found")
 
 
+def test_lists_every_report_for_the_table(api):
+    rows = {row["id"]: row for row in api.get("/reports").json()}
+    assert list(rows) == ["T-1", "T-2", "T-3", "T-4", "T-5"]
+    assert rows["T-1"] == {
+        "id": "T-1", "state": "Kansas", "county": "Clay", "date": "2025-03-31",
+        "lat": 39.0, "lon": -97.0, "event_type": "Tornado", "tornado_rating": None,
+        "wind_speed_mph": 69.0, "hail_size_in": None, "property_damage_usd": None,
+        "injuries": None, "deaths": 0, "unsettled": [],
+    }
+    assert (rows["T-3"]["lat"], rows["T-3"]["lon"]) == (None, None)  # latitude 95
+    assert rows["T-4"]["unsettled"] == ["injuries"]
+    assert rows["T-5"]["unsettled"] == ["event_type"]
+
+
 def test_summarizes_the_dataset(api):
     assert api.get("/dataset").json() == {
         "report_count": 5,
@@ -242,5 +256,5 @@ def test_health_reports_data_and_model_separately(api, monkeypatch):
 def test_unusable_data_stops_every_other_endpoint(api, monkeypatch):
     api.model(COUNT)
     monkeypatch.setattr(main.store, "open_prepared", stale)
-    for response in (post(api), api.get("/dataset"), api.get("/reports/T-1")):
+    for response in (post(api), api.get("/dataset"), api.get("/reports"), api.get("/reports/T-1")):
         assert_failure(response, 503, "data_not_ready")

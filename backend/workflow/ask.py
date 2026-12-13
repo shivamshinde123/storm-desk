@@ -34,6 +34,7 @@ from backend.workflow.planner import PlanError, describe_problem, make_query
 PROMPT = (Path(__file__).resolve().parents[2] / "prompts" / "synthesis.md").read_text("utf-8")
 SCHEMA = Claims.model_json_schema()
 TOP_K = 10
+PLOTTABLE = "lat BETWEEN -90 AND 90 AND lon BETWEEN -180 AND 180"
 # About 2,000 tokens, so that the reports, one repair and both replies fit the model context.
 # The longest supplied narrative has 4,495 characters.
 MAX_CHARACTERS = 8000
@@ -123,7 +124,7 @@ def _evidence(
 def _map_points(connection: duckdb.DuckDBPyConnection, ids: Sequence[str]) -> list[MapPoint]:
     rows = connection.execute(
         "SELECT id, lat, lon FROM storm_reports WHERE id IN (SELECT unnest(?::VARCHAR[]))"
-        " AND lat BETWEEN -90 AND 90 AND lon BETWEEN -180 AND 180 ORDER BY id",
+        f" AND {PLOTTABLE} ORDER BY id",
         [list(ids)],
     ).fetchall()
     return [MapPoint(report_id=i, lat=lat, lon=lon) for i, lat, lon in rows]

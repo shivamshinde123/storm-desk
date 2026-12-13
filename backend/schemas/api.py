@@ -43,6 +43,25 @@ class ReportDetail(StormRecord):
     field_status: dict[str, str]  # tells "not stated" from "could not be settled"
 
 
+class ReportRow(Contract):
+    """One line of the report table, without text or quotes."""
+
+    id: str
+    state: str
+    county: str
+    date: dt.date
+    lat: float | None  # null unless both coordinates can be plotted
+    lon: float | None
+    event_type: str | None
+    tornado_rating: str | None
+    wind_speed_mph: float | None
+    hail_size_in: float | None
+    property_damage_usd: float | None
+    injuries: int | None
+    deaths: int | None
+    unsettled: list[str]  # empty fields about which the text may say something
+
+
 class Dataset(Contract):
     report_count: int
     first_date: dt.date

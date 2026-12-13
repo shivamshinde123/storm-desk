@@ -1,0 +1,64 @@
+// Labels, number formats and quote positions, shared by the table, sources and viewer.
+
+const LABELS: Record<string, string> = {
+  id: "Report ID",
+  event_type: "Event",
+  tornado_rating: "Tornado rating",
+  wind_speed_mph: "Wind",
+  hail_size_in: "Hail",
+  property_damage_usd: "Property damage",
+};
+
+export function label(field: string): string {
+  const words = field.replaceAll("_", " ");
+  return LABELS[field] ?? words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+const day = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
+
+export function show(field: string, value: string | number): string {
+  if (field === "date") return day.format(new Date(value));
+  if (typeof value === "string") return value;
+  const text = number.format(value);
+  if (field === "property_damage_usd") return `$${text}`;
+  if (field === "wind_speed_mph") return `${text} mph`;
+  if (field === "hail_size_in") return `${text} in`;
+  return text;
+}
+
+/** Why a value is empty. A value that could not be settled is not one that the text lacks. */
+export const missing = (settled: boolean) => (settled ? "Not reported" : "Unclear");
+
+/** Split a text into plain and quoted parts. Quotes can overlap, repeat or be missing. */
+export function highlight(text: string, quotes: string[]): { text: string; quoted: boolean }[] {
+  const quoted = new Uint8Array(text.length);
+  for (const quote of quotes.filter(Boolean)) {
+    for (let at = text.indexOf(quote); at >= 0; at = text.indexOf(quote, at + 1)) {
+      quoted.fill(1, at, at + quote.length);
+    }
+  }
+  const parts: { text: string; quoted: boolean }[] = [];
+  for (let start = 0, end = 1; end <= text.length; end++) {
+    if (end === text.length || quoted[end] !== quoted[start]) {
+      parts.push({ text: text.slice(start, end), quoted: quoted[start] === 1 });
+      start = end;
+    }
+  }
+  return parts;
+}
+
+export type Block = { kind: "line"; text: string } | { kind: "list"; items: string[] };
+
+/** Split an answer into lines and "- " lists. */
+export function blocks(answer: string): Block[] {
+  const result: Block[] = [];
+  for (const line of answer.split("\n")) {
+    const last = result.at(-1);
+    if (!line.trim()) continue;
+    if (!line.startsWith("- ")) result.push({ kind: "line", text: line });
+    else if (last?.kind === "list") last.items.push(line.slice(2));
+    else result.push({ kind: "list", items: [line.slice(2)] });
+  }
+  return result;
+}

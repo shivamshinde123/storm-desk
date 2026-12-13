@@ -22,7 +22,7 @@ Status: the extraction settings below are implemented. Other settings are propos
 | Route capabilities | Analytical, retrieval, hybrid, unsupported and clarification are enabled. | Fixed in the plan schema, without a setting. Dynamic analytics is not implemented. |
 | Rounding and precision | Exact assignment conversion first, display rounding later | The answer text shows up to two decimal places, rounded half up, with trailing zeros trimmed. `computed` is not rounded. Grader tolerance `TBD`. |
 | Logs and traces | Local Python logs and JSONL traces for diagnosis or evaluation | Paths and local retention `TBD`. Redact credentials and sensitive diagnostics. |
-| API and frontend startup | One command with model and dependency prerequisites documented | The API runs with `uv run --env-file .env uvicorn backend.main:app` on `127.0.0.1:8000`. The single command for both parts is `TBD`. Intended for local use. |
+| API and frontend startup | One command with model and dependency prerequisites documented | The API runs with `uv run --env-file .env uvicorn backend.main:app` on `127.0.0.1:8000`. The page runs with `npm run dev` in `frontend/` on `localhost:5173`, and `vite.config.js` passes its requests to port 8000. The single command for both parts is `TBD`. Intended for local use. |
 
 Keep credentials and local secret values out of Git. `.env.example` documents names and safe placeholders. Record selected model identifiers and versions, source hash, prompt/schema versions, and relevant parameters with generated artifacts or evaluation outputs. Validate build compatibility on startup. See [stack choices](tech-stack.md) and [open configuration decisions](decision.md#open-questions-for-discussion).
 

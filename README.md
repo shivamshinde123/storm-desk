@@ -2,11 +2,10 @@
 
 Source-grounded storm report search and deterministic analytics.
 
-**Status: extraction, prepared local data, question answering and the HTTP API.**
+**Status: extraction, prepared local data, question answering, the HTTP API and the web page.**
 Reports can be extracted with a hosted or local model, exported, and loaded into DuckDB and a search
 index. Questions, including follow-ups, are answered over that data. All 300 reports have been extracted once with the hosted model.
-The frontend is still a static page. The dashboard and one-command startup are not
-implemented yet. See
+One-command startup and the evaluation are not implemented yet. See
 [PLAN.md](PLAN.md) and [docs/](docs/) for the planned design.
 
 ## Prerequisites
@@ -54,6 +53,7 @@ It serves <http://127.0.0.1:8000>, with API docs at `/docs`. It needs the
 | --- | --- |
 | `GET /health` | Whether the data is ready, and whether the model worked when last used |
 | `GET /dataset` | Report count, date range, coordinate coverage and extraction status |
+| `GET /reports` | One short row for every report |
 | `GET /reports/SD-0001` | One report with its original text, values and quotes |
 | `POST /ask` with `{"question": "..."}` | The answer, its sources, every matching report ID and map points |
 
@@ -65,7 +65,14 @@ npm ci
 npm run dev
 ```
 
-It serves <http://localhost:5173>. The two are not connected yet.
+Open <http://localhost:5173>. The page sends its requests to the API on port 8000.
+
+- Ask a question, or pick one of the examples. Then ask follow-ups, such as "What about Texas?".
+- The table and map show every report that matches the latest question. Before the first
+  question they show all 300.
+- A source, a report ID, a table row and a pin all open the same report, with the words that
+  support the answer marked in its original text.
+- The map is a plain latitude and longitude grid. Nothing is loaded from a map service.
 
 ## Extract a few reports
 
@@ -150,6 +157,7 @@ reports lack the fact.
 ```sh
 uv run pytest
 uv run python -c "import backend.main"
+npm --prefix frontend test
 npm --prefix frontend run build
 ```
 
