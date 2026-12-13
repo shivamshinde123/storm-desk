@@ -97,7 +97,7 @@ limits the reports, for example to lightning reports, and one question was answe
 | --- | --- | --- |
 | Which tornado had the highest rating, and what got damaged? | Names one of two EF5 tornadoes | The record of SD-0214 has no rating |
 | Exactly how many people were injured in total in June 2025? | 3 instead of 23, marked as partial | The record of SD-0249 misses 20 injuries |
-| Average property damage for tornado reports that damaged businesses? (follow-up) | Says that no amount is stated | The record of SD-0221 lacks the amount or the category |
+| Average property damage for tornado reports that damaged businesses? (follow-up) | Says that no amount is stated | The record of SD-0221 does not list businesses |
 | Which state has the most flood reports? | Sometimes counts flash floods and coastal floods too, which gives Texas and not Kentucky | The word is open, and the model does not always read it in the same way. The answer shows the filter that it used |
 | Which of those was the biggest? (follow-up) | Picks the month with the most wildfire reports | Should have asked back. The answer shows how it was understood |
 | Did anyone die at a beach or in the ocean, and what were the circumstances? | Lists all 19 reports with deaths, and describes only some | Read as a calculation with a description, not as a search |

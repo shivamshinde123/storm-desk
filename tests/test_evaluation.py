@@ -382,7 +382,7 @@ class Canned(Model):
     identity = _model = "maker/canned"
 
     def __init__(self, *replies):
-        self.replies = list(replies)
+        self.replies, self.spent, self.settled = list(replies), 0.0, True
 
     def chat(self, messages, schema):
         reply = self.replies.pop(0)
@@ -439,3 +439,33 @@ def test_remembers_a_limit_that_a_partial_answer_hides():
     with pytest.raises(LimitReached):
         noted.chat([], {})
     assert isinstance(noted.limit, LimitReached) and noted.identity
+
+
+def test_a_list_needs_the_same_values_from_both_models():
+    sizes = [{"R1": row("R1", hail_size_in=Decimal(size))} for size in ("1.75", "2")]
+    asked = meaning(asked=intent("list", "hail_size_in"))
+    with pytest.raises(ValueError, match="models dispute"):
+        benchmark._agreed_result(asked, asked, tuple(sizes))
+
+
+def test_a_request_with_an_unknown_cost_counts_in_full(tmp_path, monkeypatch):
+    monkeypatch.setattr(models, "WORK", tmp_path)
+    monkeypatch.setattr(models, "PAUSE", 0)
+    model = Canned(ProviderError("timeout"), '{"reports": []}')
+    model.settled = False
+    model.ask("s", "u", LabelBatch)
+    assert (round(model.spent, 3), model.settled) == (0.197, True)
+
+
+def test_only_paid_answers_count_as_the_paid_model():
+    model = Canned("{}")
+
+    def embed(texts):
+        model.spent += 0.01
+        return [[1.0]]
+
+    model.embed = embed
+    noted = evaluate.Noted(model)
+    noted.embed(["a"])
+    noted.chat([], {})
+    assert (model.spent, noted.paid_chat) == (0.01, 0)

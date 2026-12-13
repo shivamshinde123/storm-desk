@@ -75,6 +75,7 @@ class Noted:
     def __init__(self, provider: Provider) -> None:
         self._provider = provider
         self.limit: ProviderError | None = None
+        self.paid_chat = 0.0  # apart from the search by meaning, which has its own paid model
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._provider, name)
@@ -87,7 +88,11 @@ class Noted:
             raise
 
     def chat(self, messages: list[Message], schema: dict[str, Any]) -> str:
-        return self._call("chat", messages, schema)
+        before = getattr(self._provider, "spent", 0.0)
+        try:
+            return self._call("chat", messages, schema)
+        finally:
+            self.paid_chat += getattr(self._provider, "spent", 0.0) - before
 
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
         return self._call("embed", texts)
@@ -115,7 +120,8 @@ def _ask(case: Case, done: dict[str, Case], prepared: store.Prepared, provider: 
         result["error"] = f"{type(error).__name__}: {error}"[:500]
     return result | {
         "seconds": round(time.perf_counter() - start, 2),
-        "paid": getattr(provider, "spent", 0.0) - before,  # dollars, 0 for the free model
+        "paid": getattr(provider, "spent", 0.0) - before,  # dollars, also for the search
+        "paid_chat": noted.paid_chat,
     }
 
 
@@ -678,8 +684,9 @@ def main(argv: list[str] | None = None) -> int:
         [
             f"App: {provider.identity}\n\n"
             f"Paid model at the free limit: {setup['paid'] or 'none'}, used for "
-            f"{ratio(sum(d.get('paid', 0) > 0 for d in done.values()), len(done))} of the "
-            f"questions, ${sum(d.get('paid', 0) for d in done.values()):.4f}\n\n"
+            f"{ratio(sum(d.get('paid_chat', 0) > 0 for d in done.values()), len(done))} of the "
+            f"questions. Paid with the search: "
+            f"${sum(d.get('paid', 0) for d in done.values()):.4f}\n\n"
             f"B: {frozen['benchmark_model']}\n\n"
             f"C: {frozen['evaluator_model']}\n\nJudge: {judge.identity}\n\n"
             f"Frozen at {frozen['frozen_at']}, questions {frozen['files'][benchmark.QUESTIONS]}",

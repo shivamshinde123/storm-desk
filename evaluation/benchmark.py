@@ -221,8 +221,8 @@ def outcome_json(outcome: Outcome) -> dict[str, Any]:
 
 
 def _insists(meaning: Meaning) -> bool:
-    """Only a total or an average can be incomplete. The highest known value is just that."""
-    adds = meaning.intent and meaning.intent.operation in ("sum", "average")
+    """A total, average or share can be incomplete. The highest known value is just that."""
+    adds = meaning.intent and meaning.intent.operation in ("sum", "average", "percentage")
     return bool(adds and meaning.insists_on_complete)
 
 
@@ -238,7 +238,7 @@ def _agreed_result(one: Meaning, two: Meaning, views: Views) -> tuple[Intent, Ou
     of_one, of_two = (
         [reference.calculate(meaning.intent, rows) for rows in views] for meaning in (one, two)
     )
-    if not (reference.same(*of_one) and reference.same(*of_two)):
+    if any(not reference.same(x, y) or x.listed != y.listed for x, y in (of_one, of_two)):
         raise ValueError("the result depends on a label that the models dispute")
     results = [of_one[0], of_two[0]]
     if not reference.same(*results):

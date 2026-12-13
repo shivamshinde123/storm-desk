@@ -8,6 +8,7 @@ import hashlib
 import json
 import logging
 import os
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -168,6 +169,12 @@ class Model(OpenRouterProvider):
     free_only = False  # but without --credits, a paid request is refused
     options = {"max_tokens": 16384, "reasoning": {"effort": "low"}}  # Sonnet always thinks
     max_price = {"prompt": 2.5, "completion": 12, "request": 0}
+    # Each thread runs one request at a time, and must not read the state of another one.
+    _local = threading.local()
+    settled = property(
+        lambda self: getattr(self._local, "settled", True),
+        lambda self, value: setattr(self._local, "settled", value),
+    )
 
     @classmethod
     def named(cls, variable: str) -> "Model":
@@ -236,6 +243,9 @@ class Model(OpenRouterProvider):
             except ProviderError as error:
                 # OpenRouter reserves credit for what is running. That clears in about 2 minutes.
                 busy = "in_flight_budget" in str(error)
+                if not self.settled:  # it may have run, so count the most that it can cost
+                    self.spent += self.options["max_tokens"] * self.max_price["completion"] / 1e6
+                    self.settled = True
                 if attempt == ATTEMPTS or (isinstance(error, NoCredit) and not busy):
                     raise
                 log.warning("%s: %s", self._model, error)
@@ -253,7 +263,11 @@ def _bare(text: str) -> str:
 
 
 def allow(dollars: float, *models: OpenRouterProvider) -> None:
-    """Let the models spend this much together. Requests that already run can add a little."""
+    """Let the models spend this much together.
+
+    ponytail: requests that already run still finish, so WORKERS of them can go over the limit by
+    some cents. Reserve the highest cost of each one if the limit must be exact.
+    """
     for model in models:
         model.may_pay = lambda: spent(*models) < dollars
 
