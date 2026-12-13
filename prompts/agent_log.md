@@ -87,3 +87,5 @@ GPT-6.2 Sol High reported nine findings. Six were fixed with tests or docs: a mo
 Claude Code Opus 5.5 High implemented this issue directly in the project thread.
 
 > i want the functionality to ask follow up questions. that is important. update project requirements. and implement this feature.
+
+GPT-6.2 Sol High reported ten findings. The checks of the complete question missed changed states, dates and comparisons, and refused correct ones such as "3/15/2025" read as March 15, 2025. They were rewritten to compare whole dates, and figures with their unit and direction, and each reported case became a test. Also fixed: long histories took half a minute to check, returning to an older question failed, "the county of Washington" was read as the state, a long single question on the command line exited with 1, and the API could refuse its own answer as history. One suggestion was declined: the server log on the user's machine keeps the reason of a failed question, as for every other failure.

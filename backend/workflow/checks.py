@@ -47,7 +47,7 @@ _GROUP = re.compile(
 MONTHS = [dt.date(2000, n, 1).strftime("%B") for n in range(1, 13)]
 _BEFORE_PERIOD = "in|during|since|after|before|until|through|of|from|to|by|and|between"
 _NAMES = "|".join(f"{m}|{m[:3]}" for m in MONTHS if m not in ("March", "May")) + "|March|Mar|Sept"
-_PERIOD = re.compile(
+PERIOD = re.compile(
     r"\b(?P<iso>20\d\d-\d\d-\d\d)\b"
     r"|\b(?P<us>\d{1,2}/\d{1,2}/20\d\d)\b"
     r"|(?:\b(?P<early>\d{1,2})(?:st|nd|rd|th) (?:of )?)?"
@@ -85,6 +85,17 @@ _RELATIVE = re.compile(
 )
 
 type Span = tuple[dt.date | None, dt.date | None]  # both ends included, None is open
+
+
+def name_months(text: str) -> str:
+    """Capitalize the months, where the word is surely a month."""
+    text = re.sub(
+        rf"\b({_BEFORE_PERIOD}) (march|may)\b", lambda m: f"{m[1]} {m[2].title()}", text
+    )
+    for name in MONTHS:
+        if name not in ("March", "May"):
+            text = re.sub(rf"\b{name}\b", name, text, flags=re.I)
+    return text
 
 
 def _bounds(match: re.Match, year: int) -> tuple[dt.date, dt.date]:
@@ -162,14 +173,9 @@ def _check_period(
     question: str, used: list[Condition], first: dt.date, last: dt.date
 ) -> None:
     """Refuse date filters that cannot be what the question asks. `used` holds only those."""
-    text = re.sub(
-        rf"\b({_BEFORE_PERIOD}) (march|may)\b", lambda m: f"{m[1]} {m[2].title()}", question
-    )
-    for name in MONTHS:
-        if name not in ("March", "May"):
-            text = re.sub(rf"\b{name}\b", name, text, flags=re.I)
+    text = name_months(question)
     text = re.sub(r"\bSD-\d+\b", " ", text, flags=re.I)
-    matches = list(_PERIOD.finditer(text))
+    matches = list(PERIOD.finditer(text))
     if not matches:
         return
     kept = [
@@ -251,7 +257,7 @@ def _check_states(items: list[Condition], question: str) -> list[str]:
     for state in STATES:
         # "Texas County", "Kansas City" and "Ohio River" are not the state.
         name = (
-            rf"(?<!West )\b{state}\b"
+            rf"(?<!West )(?<!County of )\b{state}\b"
             r"(?!,? (?:and [\w ]+ )?(?:County|Counties|Parish|City|River|D\.?C))"
         )
         if not re.search(name, question, re.I):
@@ -279,7 +285,7 @@ def _check_percentage(query: Query, question: str) -> None:
 
     def describes_group(item: Condition) -> bool:
         if item.field == "date":
-            return bool(_PERIOD.search(group)) and not _PERIOD.search(rest)
+            return bool(PERIOD.search(group)) and not PERIOD.search(rest)
         if item.field in NUMERIC:
             words = _COUNT_WORDS.get(item.field)
             if words and re.search(words, group, re.I) and not re.search(words, rest, re.I):
@@ -301,6 +307,11 @@ def check_conditions(query: Query, question: str, first: dt.date, last: dt.date)
     plan = query.plan
     if plan.route not in ("analytical", "hybrid", "retrieval"):
         return
+    if re.search(r"\bsame [\w ]+ as (?:\w+ ){0,3}SD-\d", question, re.I):
+        raise ValueError(
+            "no filter can compare with another report; use unsupported with "
+            "unmodeled_calculation"
+        )
     items = [*query.filters, *query.percentage_of]
     by_id = any(item.field == "id" for item in query.filters)
     if plan.route == "retrieval" and not by_id and _COMPARISON.search(question):

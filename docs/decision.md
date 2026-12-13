@@ -123,7 +123,7 @@ These rules settle details that the assignment leaves open. They are provisional
 | Require follow-up questions. | The project owner asked for them on 2026-12-13. A clarification could not be answered with a few words before. | Never. |
 | Rewrite a follow-up as one complete question, instead of giving the planner the conversation. | Every later check compares the plan with the question text. A complete question keeps them valid and can be shown to the user. It costs one more model call, only for follow-ups. | Follow-ups need results that no question can express. |
 | Let the client send the earlier turns, and store nothing. | No sessions, expiry or cleanup, and a restart loses nothing. | Conversations must survive closing the page. |
-| Refuse a rewrite that loses or invents a state, report, month or number. | An exact answer to another question is the worst outcome. Other losses, such as the event type, cannot be detected, so the answer returns the complete question. | Evaluation shows refused correct follow-ups. |
+| Refuse a rewrite that loses or invents a state, report, date or figure, or turns a comparison around. | An exact answer to another question is the worst outcome. Other losses, such as the event type, cannot be detected, so the answer returns the complete question. | Evaluation shows refused correct follow-ups. |
 | Use at most five turns and 1,500 characters of each answer. | This fits the context of the local 7B model. A longer list is cut, so "the 40th one" is not understood. | A larger model is the default. |
 
 ## Open questions for discussion

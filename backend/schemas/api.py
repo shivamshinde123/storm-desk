@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints
 
-from backend.schemas.storm import Contract, StormRecord
+from backend.schemas.storm import Contract, NonBlank, StormRecord
 
 MAX_QUESTION = 1000  # characters
 MAX_TURNS = 5  # earlier questions that a follow-up can refer to
@@ -20,7 +20,7 @@ class Turn(Contract):
     """An earlier question and its answer, as the API returned them."""
 
     question: QuestionText
-    answer: Annotated[str, StringConstraints(min_length=1, max_length=50_000)]
+    answer: NonBlank  # without a limit, since an answer can list every report
 
 
 class Question(Contract):
