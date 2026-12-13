@@ -52,8 +52,11 @@ uv run --env-file .env python -m backend
 ```
 
 Open <http://127.0.0.1:8000>. The command installs what is missing, prepares the data if needed and builds the
-page. The first start takes up to a minute, and later ones a few seconds. It never starts an extraction. Without a
-`.env` file, leave out `--env-file .env`: the reports can be read, but questions need a model.
+page. The first start takes up to a minute, and later ones a few seconds. It never starts an extraction. If
+`EMBED_MODEL` names an OpenRouter model, preparing the data sends all report texts there. Without a `.env` file,
+leave out `--env-file .env`: the reports can be read, but questions need a model.
+
+To use only free tools, set `PAID_MODEL=none` in `.env`, or use Ollama.
 
 - Ask a question, or pick one of the examples. Then ask follow-ups, such as "What about Texas?".
 - The table and map show every report that matches the latest question. Before the first
@@ -75,11 +78,17 @@ The same address serves the API, with its docs at `/docs`:
 | `GET /reports/SD-0001` | One report with its original text, values and quotes |
 | `POST /ask` with `{"question": "..."}` | The answer, its sources, every matching report ID and map points |
 
-To change the page, run the API and a development server in two terminals, and open <http://localhost:5173>:
+To change the page, run the API in one terminal:
 
 ```sh
 uv run --env-file .env uvicorn backend.main:app
-npm --prefix frontend install && npm --prefix frontend run dev
+```
+
+Run a development server in another, and open <http://localhost:5173>. If PowerShell blocks `npm`, write `npm.cmd`:
+
+```sh
+npm --prefix frontend install
+npm --prefix frontend run dev
 ```
 
 ## Extract a few reports

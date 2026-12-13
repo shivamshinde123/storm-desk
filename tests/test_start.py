@@ -1,7 +1,11 @@
 """The one-command start, without npm, a model or an open port."""
 
+import socket
 import subprocess
 from types import SimpleNamespace
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 from backend import __main__ as start
 from backend import store
@@ -33,3 +37,26 @@ def test_stops_if_the_page_cannot_be_built(monkeypatch, capsys):
     monkeypatch.setattr(subprocess, "run", run)
     assert not start.build_page()
     assert ran == ["install", "run"] and "npm run build failed" in capsys.readouterr().err
+
+
+def test_the_page_changes_no_other_path(tmp_path):
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "assets" / "page.js").write_text("js")
+    (tmp_path / "index.html").write_text("page")
+    api = FastAPI()
+    api.get("/reports")(lambda: [])
+    api.post("/ask")(lambda: {})
+    start.add_page(api, tmp_path)
+    client = TestClient(api, follow_redirects=False)
+    assert client.get("/").text == "page" and client.get("/assets/page.js").text == "js"
+    assert client.get("/reports/").status_code == 307
+    assert client.get("/ask").status_code == 405
+    assert client.post("/unknown").status_code == 404
+
+
+def test_a_busy_port_stops_before_the_build(monkeypatch, capsys):
+    with socket.create_server(("127.0.0.1", 0)) as other:
+        monkeypatch.setattr(start, "PORT", other.getsockname()[1])
+        monkeypatch.setattr(start, "prepare_data", lambda: 1 / 0)  # must not be reached
+        assert start.main() == 1
+    assert "is not free" in capsys.readouterr().err

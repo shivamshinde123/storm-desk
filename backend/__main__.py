@@ -5,13 +5,16 @@ It prepares the data from the export if needed, builds the page, and serves both
 
 import os
 import shutil
+import socket
 import subprocess
 import sys
-from contextlib import redirect_stdout
+from contextlib import redirect_stdout, suppress
 from io import StringIO
 from pathlib import Path
 
 import uvicorn
+from fastapi import FastAPI
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend import store
@@ -38,8 +41,10 @@ def prepare_data() -> bool:
         if prepare.main(["--from-export"]) == 0:
             return True
     if os.environ.get("EMBED_MODEL", "").strip():
-        hint = "To start without the search by meaning, remove EMBED_MODEL from .env."
-        print(hint, file=sys.stderr)
+        print(
+            "If the embedding model caused this, remove EMBED_MODEL from .env to start without it.",
+            file=sys.stderr,
+        )
     return False
 
 
@@ -50,7 +55,9 @@ def build_page() -> bool:
         print("error: npm is missing. Install Node.js 22.12 or later.", file=sys.stderr)
         return False
     print("Building the page ...", flush=True)
-    for command in (["install", "--no-audit", "--no-fund"], ["run", "build"]):
+    # The build tools are dev dependencies, which npm leaves out if NODE_ENV is production.
+    install = ["install", "--include=dev", "--no-audit", "--no-fund"]
+    for command in (install, ["run", "build"]):
         done = subprocess.run([npm, *command], cwd=FRONTEND, capture_output=True)
         if done.returncode:
             print((done.stdout + done.stderr).decode(errors="replace"), file=sys.stderr)
@@ -59,13 +66,25 @@ def build_page() -> bool:
     return True
 
 
+def add_page(api: FastAPI, built: Path) -> None:
+    """Serve only the page and its files, so that every other path still gets the API's answer."""
+    api.mount("/assets", StaticFiles(directory=built / "assets"))
+    api.get("/", include_in_schema=False)(lambda: FileResponse(built / "index.html"))
+
+
 def main() -> int:
-    if not prepare_data() or not build_page():
+    try:  # first, because a build would replace the page of an app that is already running
+        listener = socket.create_server(("127.0.0.1", PORT))
+    except OSError as error:
+        print(f"error: port {PORT} is not free. Is the app running? {error}", file=sys.stderr)
         return 1
-    # Last, so that every path of the API comes first.
-    app.mount("/", StaticFiles(directory=FRONTEND / "dist", html=True))
-    print(f"Storm Desk: http://127.0.0.1:{PORT}  (Ctrl+C to stop)", flush=True)
-    uvicorn.run(app, port=PORT, log_level="warning")
+    with listener:
+        if not prepare_data() or not build_page():
+            return 1
+        add_page(app, FRONTEND / "dist")
+        print(f"Storm Desk: http://127.0.0.1:{PORT}  (Ctrl+C to stop)", flush=True)
+        with suppress(KeyboardInterrupt):
+            uvicorn.Server(uvicorn.Config(app, log_level="warning")).run(sockets=[listener])
     return 0
 
 

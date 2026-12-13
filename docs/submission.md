@@ -33,13 +33,16 @@ a model can word an answer differently.
 ## Known limits
 
 - **The records miss facts.** This causes most wrong results. In the evaluation, the records found 59% of the damage
-  types that both labelling models found, and 15 reports have no event type.
+  types that both labelling models found. For 21 of the 300 reports, no event type could be read.
 - **Labels come from models.** No person checked the benchmark, so its scores show agreement between models.
 - **Words with two meanings.** "Flood reports" is read sometimes as the type Flood only, and sometimes with flash and
   coastal floods. The answer shows the filter that was used.
 - **Follow-ups.** A complete new question after another one is sometimes asked back without need.
-- **Free models.** The free service allows 1,000 requests a day. After that the app uses a paid model, or stops with
-  `PAID_MODEL=none`. Ollama works without a limit and without sending anything out, but slower.
+- **Free models.** OpenRouter allows 50 free requests a day, or 1,000 after buying $10 of credit once. After that the
+  app uses paid Claude Haiku, about $0.0005 a question. Set `PAID_MODEL=none` to use only free tools. Ollama has no
+  limit and sends nothing out, but is slower.
+- **Paid evaluation.** The specification asks for free tools. The records come from a free model, but the benchmark used
+  about $3.80 of paid Claude models, because the free requests of the day were used up.
 - **Local use only.** There are no accounts, and nothing protects a hosted copy.
 
 ## Next steps

@@ -208,6 +208,7 @@ These replace the decisions of issue #28 about the question, the notice and the 
 | Let Uvicorn serve the built page. | One process and one address. The development server stays for work on the page. | The page is hosted elsewhere. |
 | Run `npm install` and the build on every start. | Both take a few seconds if nothing changed, and an old page is never shown. | The start gets slow. |
 | Stop if the search by meaning cannot be prepared, and name the setting. | Starting without it would hide a weaker search until somebody rebuilds the data. | Never. |
+| Let the start compute embeddings if `EMBED_MODEL` is set. | The setting is off by default, and the README says that report texts are sent. A separate command would break the single start. | The reports may not be shared. |
 | Keep the CSV and `records.jsonl` out of the public repository. | The right to publish the supplied text is not confirmed, and the records quote it. They are delivered with the submission. | The assessor allows or asks for it. |
 
 ## Open questions for discussion
