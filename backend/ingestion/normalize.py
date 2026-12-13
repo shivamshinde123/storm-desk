@@ -967,3 +967,59 @@ def normalize_summary(text: str, summary: str) -> FieldResult:
     fallback = next((s for s in _sentences(text) if not _summary_problem(text, s)), None)
     notes = [problem] + (["exported a verbatim source sentence instead"] if fallback else [])
     return FieldResult(status="failed", value=fallback, notes=notes, repairs=[problem])
+
+
+# --- Values in a question ----------------------------------------------------------------
+
+
+def figures(text: str) -> set[Decimal]:
+    """Return every number in digits or words. "One" is left out, as it is often a pronoun."""
+    raw = re.findall(rf"{_DIGITS}|[a-z]+", text.lower())
+    numbers = {parse_number(item) for item in raw if item not in ("one", "half", "quarter")}
+    return {number for number in numbers if number is not None}
+
+
+def question_problem(field: str, raw: str, question: str) -> str | None:
+    """Return why a value is not the one that the question states, or None.
+
+    It catches a conversion by the model, which could be invented, and a lost unit.
+    """
+    # "With deaths" has no figure and becomes "above 0" or "at least 1".
+    if figures(raw) - figures(question) - {Decimal(0), Decimal(1)}:
+        return f"{raw!r} is not in the question; copy the value as the user wrote it"
+    knots = re.compile(rf"(?:\b|\d)(?:{_KNOTS})\b", re.I)
+    units = re.compile(rf"(?:\b|\d)(?:{_MPH}|{_KNOTS})\b", re.I)
+    if field == "wind_speed_mph" and knots.search(question) and not units.search(raw):
+        return f"{raw!r} has lost its unit; copy the unit that the user wrote"
+    return None
+
+
+def question_value(field: str, raw: str) -> Decimal | None:
+    """Convert a value as a user writes it, such as '60 knots' or 'golf ball size'.
+
+    The rules are the ones that produced the stored values. A bare number is in the unit of
+    the field. Return None if the assignment gives no conversion, and raise ValueError if
+    the text states no single value.
+    """
+    raw = raw.strip()
+    if field == "wind_speed_mph":
+        amount = re.fullmatch(rf"(.+?)[\s-]*({_MPH}|{_KNOTS})?", raw, re.I)
+        value = amount and _wind_value(amount[1], amount[2] or "mph")
+    elif field == "hail_size_in":
+        amount = re.fullmatch(rf"(.+?)[\s-]*({_INCHES})?", raw, re.I)
+        digits = re.search(r"\d", raw)
+        value = amount and _hail_value(amount[1], amount[2] or ("in" if digits else ""))
+        if value is None:
+            return None
+    elif field == "property_damage_usd":
+        amount = _AMOUNT.fullmatch(raw)
+        number = amount and parse_number(amount["number"])
+        scale = _MAGNITUDE[(amount["magnitude"] or "").lower()] if amount else 1
+        value = None if number is None else number * scale
+    else:
+        value = parse_number(raw)
+        if value is not None and value != value.to_integral_value():
+            raise ValueError(f"{raw!r} is not a whole number")
+    if value is None:
+        raise ValueError(f"{raw!r} is not a value for {field}")
+    return value
