@@ -44,7 +44,7 @@ The CSV, validated export and current artifacts must agree on report IDs and rel
 | --- | --- |
 | Invalid CSV or unusable export | Fail preparation acceptance and surface the reason. Resume from matching checkpoints after correction. |
 | Stale DuckDB or narrative index | Expose degraded data readiness. Rebuild missing inexpensive indexes from validated data when possible and avoid serving mismatched IDs or artifacts. |
-| Embedding backend or model unavailable | Use the configured BM25-only implementation when selected for the baseline. Disclose an execution failure if an enabled retrieval path cannot run or be safely serviced. |
+| Embedding backend or model unavailable | Rank with BM25 alone and say so in the answer. Preparation fails with an error instead, and the published set stays. |
 | Application inference unavailable | Distinguish provider availability from prepared-data readiness. A failed required planner produces an operational error. Report detail can remain available when prepared data is valid. |
 | Invalid or unsupported plan | Use bounded repair for invalid output. Ask a focused clarification for ambiguity, or abstain for a supported determination of unavailable facts. |
 | Invalid evidence | Use a validated deterministic fallback where available. Otherwise surface a limitation or operational error as appropriate. |
@@ -54,7 +54,7 @@ The small fixed corpus allows an embedded single-table analytical store and loca
 
 ## Release compliance planning review
 
-Evidence comes from the source design and the files present at planning. The application will process supplied narratives and questions, produce records and local traces, and may use OpenRouter as a free inference provider. It then receives the prompts: one narrative per extraction call, the question, and the narratives read for an explanation. No accounts, purchases, advertising, tracking, marketing email, notification permissions, or installer are in the assessment scope. The app is for an underwriter and assessment reviewer. Public distribution, regions, and publisher and support contact are `TBD` under [D-10](decision.md#open-questions-for-discussion).
+Evidence comes from the source design and the files present at planning. The application will process supplied narratives and questions, produce records and local traces, and may use OpenRouter as a free inference provider. It then receives the prompts: one narrative per extraction call, all narratives if embeddings are enabled, the question, and the narratives read for an explanation. No accounts, purchases, advertising, tracking, marketing email, notification permissions, or installer are in the assessment scope. The app is for an underwriter and assessment reviewer. Public distribution, regions, and publisher and support contact are `TBD` under [D-10](decision.md#open-questions-for-discussion).
 
 With the default setting, inference connects to an installed local Ollama model over loopback, and cloud models and redirects are refused. With `LLM_PROVIDER=openrouter`, prompts go over HTTPS to OpenRouter and the model's provider, which may keep them or train on them. The key is sent only to OpenRouter and is never logged. The public repository excludes the supplied CSV, raw replies, and generated checkpoints under `data/`. Use Ollama for any report that may not be shared.
 

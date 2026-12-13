@@ -96,6 +96,16 @@ These rules settle details that the assignment leaves open. They are provisional
 | Refuse paid models, set a maximum token price of zero and turn off web search on every request. | The owner's key can spend credit. A wrong model ID or an account default must not cost money, and web search would break the source-only rule. | The owner approves paid models. |
 | Wait out short rate limits, but stop at the daily limit. | The per-minute limit clears within a minute. The daily one can take hours, and a rerun resumes from the checkpoints. | Requests run in parallel. |
 
+## 2026-12-13 search by meaning (issue #17)
+
+| Decision | Rationale and trade-off | Revisit when |
+| --- | --- | --- |
+| Fuse an embedding ranking with BM25 by reciprocal rank. | On four reworded queries over all 300 narratives, labelled by text patterns, BM25 placed 12 of 37 relevant reports in the top 10, the embeddings 26 and the fusion 23. Such queries favor embeddings, and exact terms such as a county or `EF2` favor BM25, so both are kept. | The independent evaluation shows that one ranking alone is better. |
+| Store the vectors in DuckDB and rank with its cosine function. | 300 vectors need no vector index, NumPy or extra file. The existing database hash also protects them. | The corpus grows by orders of magnitude. |
+| Make embeddings optional, and fall back to BM25 with a note. | The app must start from the CSV and the export without a key or a model. | Embeddings become required. |
+| Refuse to compare vectors of different models. | Their numbers are unrelated, so the ranking would be random. A changed `EMBED_MODEL` falls back to words until the next preparation. | Never. |
+| Use `nvidia/nemotron-3.5-embed-1b:free`, not the 8B version. | Both ranked alike on eight queries, and the 8B endpoint was unavailable part of the day. | OpenRouter withdraws it. |
+
 ## Open questions for discussion
 
 | ID | Ambiguity or tension | Working interpretation and confirmation needed |

@@ -1,4 +1,4 @@
-"""Chat with a free model hosted by OpenRouter. Prompts leave this machine."""
+"""Chat and embed with free models hosted by OpenRouter. Prompts leave this machine."""
 
 import http.client
 import json
@@ -7,16 +7,18 @@ import os
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Sequence
 from email.utils import parsedate_to_datetime
 from typing import Any
 
-from backend.llm.ollama import Message, NoRedirects, ProviderError
+from backend.llm.ollama import Message, NoRedirects, ProviderError, checked_vectors
 
 URL = "https://openrouter.ai/api/v1"
 # Part of the model identity, like the Ollama options. A reply that reasons first is slower,
 # and its reasoning would use up the token limit.
 OPTIONS = {"temperature": 0, "seed": 0, "max_tokens": 8192, "reasoning": {"enabled": False}}
 ATTEMPTS = 5
+EMBEDDING_BATCH = 50  # texts in one request
 LONGEST_WAIT = 90.0  # seconds; the per-minute limit clears within this, the daily one does not
 _TEMPORARY = (408, 429, 500, 502, 503, 504, 529)
 _DROPPED = (ConnectionError, http.client.IncompleteRead)
@@ -29,9 +31,12 @@ class OpenRouterProvider:
     turns off web search, which an account can enable by default and which costs extra.
     """
 
-    def __init__(self, model: str, key: str, timeout: float, url: str = URL) -> None:
-        if not model.endswith(":free"):
-            raise ProviderError(f"model {model!r} is not free; use an ID that ends in :free")
+    def __init__(
+        self, model: str, key: str, timeout: float, url: str = URL, embedding_model: str = ""
+    ) -> None:
+        for name in filter(None, (model, embedding_model)):
+            if not name.endswith(":free"):
+                raise ProviderError(f"model {name!r} is not free; use an ID that ends in :free")
         self._url = url
         self._key = key
         self._timeout = timeout
@@ -51,6 +56,8 @@ class OpenRouterProvider:
         if "structured_outputs" not in entry.get("supported_parameters", []):
             raise ProviderError(f"model {model!r} does not support structured outputs")
         self._model = model
+        self._embedding_model = embedding_model
+        self.embedding = f"openrouter/{embedding_model}" if embedding_model else None
         # The dated name shows when OpenRouter starts serving another version.
         version = entry.get("canonical_slug") or model
         self.identity = f"openrouter/{version} {json.dumps(OPTIONS, sort_keys=True)}"
@@ -61,7 +68,12 @@ class OpenRouterProvider:
         key = os.environ.get("OPENROUTER_API_KEY", "").strip()
         if not model or len(key.split()) != 1:  # a broken header error would show the key
             raise ProviderError("set OPENROUTER_API_KEY, and APP_MODEL to a free OpenRouter model")
-        return cls(model, key, float(os.environ.get("OPENROUTER_TIMEOUT_SECONDS", "120")))
+        return cls(
+            model,
+            key,
+            float(os.environ.get("OPENROUTER_TIMEOUT_SECONDS", "120")),
+            embedding_model=os.environ.get("EMBED_MODEL", "").strip(),
+        )
 
     def chat(self, messages: list[Message], schema: dict[str, Any]) -> str:
         """Return the reply text, constrained to a JSON schema but not yet trusted."""
@@ -91,6 +103,26 @@ class OpenRouterProvider:
         if not isinstance(content, str) or not content or not done:
             raise ProviderError("OpenRouter returned no completed message")
         return content
+
+    def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        """Return one vector per text, in order."""
+        if not self.embedding:
+            raise ProviderError("set EMBED_MODEL to a free OpenRouter embedding model")
+        vectors = []
+        for start in range(0, len(texts), EMBEDDING_BATCH):
+            batch = [*texts[start : start + EMBEDDING_BATCH]]
+            body = {
+                "model": self._embedding_model,
+                "input": batch,
+                "provider": {"max_price": {"prompt": 0}},
+            }
+            items = self._request("/embeddings", body).get("data")
+            try:
+                found = {item["index"]: item["embedding"] for item in items}
+                vectors += [found[number] for number in range(len(batch))]
+            except (KeyError, TypeError) as error:
+                raise ProviderError("OpenRouter returned incomplete embeddings") from error
+        return checked_vectors(vectors, len(texts))
 
     def _request(self, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         """Send one request, waiting out short rate limits and provider outages."""

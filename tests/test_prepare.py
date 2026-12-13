@@ -34,6 +34,7 @@ class FakeProvider:
     """Answer from the report ID. Fail or reply badly for chosen reports."""
 
     identity = "fake/model@1"
+    embedding = None
 
     def __init__(self, offline=(), unusable=()):
         self.offline, self.unusable, self.calls = offline, unusable, 0
@@ -510,3 +511,22 @@ def test_cleanup_removes_only_files_that_a_build_wrote(work):
     left = files(work).keys()
     assert not left & set(ours)
     assert left >= set(others)
+
+
+def test_adds_vectors_only_when_an_embedding_model_is_configured(original, work, monkeypatch):
+    class Embedder(FakeProvider):
+        embedding = "fake/embed"
+
+        def embed(self, texts):
+            return [[float(len(text)), 1.0] for text in texts]
+
+    monkeypatch.setenv("EMBED_MODEL", "embed")
+    assert work.run("--from-export", provider=Embedder()) == 0
+    with work.open() as prepared:
+        assert prepared.manifest.embedding_model == "fake/embed"
+        [count] = prepared.connection.execute("SELECT count(*) FROM report_embeddings").fetchone()
+        assert count == len(IDS)
+    monkeypatch.delenv("EMBED_MODEL")
+    assert work.run("--from-export") == 0
+    with work.open() as prepared:
+        assert prepared.manifest.embedding_model is None

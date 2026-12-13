@@ -24,7 +24,7 @@ Preparation command: `uv run python -m backend.ingestion.prepare [--from-export 
 1. Without options, `_extract` → `load_corpus` (300 unique reports) → `run_reports` for all of them, with one status line each. If any report is failed or pending, it prints a summary with `"published": false` and the command exits with 1.
 2. `prepare(results)` takes `write_lock(directory)` and holds it through step 6. It hashes and loads the CSV, and serializes the records and the audit. `prepare()` for `--from-export` reads both files instead.
 3. `read_export` validates the bytes against the CSV. `_read_audit` rejects a failed or pending entry and keeps those that match a record and its narrative.
-4. `store.build` writes a new DuckDB file and BM25 index under an unused name.
+4. With `EMBED_MODEL`, `provider.embed` returns one vector per narrative. `store.build` writes a new DuckDB file, with those vectors if there are any, and a BM25 index under an unused name.
 5. After extraction, the audit and then `records.jsonl` are replaced atomically. The manifest is always replaced last.
 6. `store.open_prepared` checks the published set, `summarize` counts its statuses, and `remove_other_builds` deletes older builds. `main` prints the summary after the lock is released.
 

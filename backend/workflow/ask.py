@@ -23,7 +23,7 @@ from backend.ingestion.extract import Provider
 from backend.ingestion.normalize import quote_problem
 from backend.llm.ollama import ProviderError
 from backend.llm.provider import from_env
-from backend.retrieval.lexical import LexicalIndex
+from backend.retrieval import semantic
 from backend.schemas.answer import Answer, Evidence, MapPoint
 from backend.schemas.plan import EXTRACTED, Claim, Claims
 from backend.workflow import render
@@ -242,16 +242,31 @@ def _dropped_note(reading: Reading) -> list[str]:
     return [f"{reading.dropped} quotes were left out because the reports do not contain them."]
 
 
-def _rank(index: LexicalIndex, query: str, eligible: Sequence[str]) -> tuple[list[str], list[str]]:
-    """Return the search hits, and the reports to read.
+def _rank(
+    prepared: store.Prepared,
+    connection: duckdb.DuckDBPyConnection,
+    provider: Provider,
+    query: str,
+    eligible: Sequence[str],
+) -> tuple[list[str], list[str], list[str]]:
+    """Return the search hits, the reports to read, and notes for the user.
 
-    A word search can miss a relevant report. So a small cohort is read whole, and a search
+    A search can miss a relevant report. So a small cohort is read whole, and a search
     without any hit still reads some reports.
     """
-    hits = [hit.report_id for hit in index.search(query, eligible, TOP_K)]
+    notes = []
+    hits = [hit.report_id for hit in prepared.index.search(query, eligible, TOP_K)]
+    if model := prepared.manifest.embedding_model:
+        try:
+            near = semantic.search(connection, provider, model, query, eligible, TOP_K)
+        except ProviderError as error:
+            log.warning("the search by meaning failed: %s", error)
+            notes = ["The search by meaning was unavailable, so reports were matched by words."]
+        else:
+            hits = semantic.fuse(hits, near)[:TOP_K]
     if hits and len(eligible) > TOP_K:
-        return hits, hits
-    return hits, [*hits, *(i for i in eligible if i not in set(hits))][:TOP_K]
+        return hits, hits, notes
+    return hits, [*hits, *(i for i in eligible if i not in set(hits))][:TOP_K], notes
 
 
 # --- Routes ------------------------------------------------------------------------------
@@ -261,7 +276,7 @@ def _retrieve(
     question: str,
     query: Query,
     connection: duckdb.DuckDBPyConnection,
-    index: LexicalIndex,
+    prepared: store.Prepared,
     provider: Provider,
 ) -> dict[str, Any]:
     cohort = engine.select_cohort(connection, query.filters)
@@ -275,16 +290,18 @@ def _retrieve(
             "match_scope": "ranked",
             "limitations": notes,
         }
-    hits, candidates = _rank(index, query.plan.retrieval_query or question, eligible)
+    text = query.plan.retrieval_query or question
+    hits, candidates, search_notes = _rank(prepared, connection, provider, text, eligible)
     reading = _read(question, candidates, connection, provider)
     if reading.failure:
         raise reading.failure  # a ranked list alone does not answer the question
     contributing = list(dict.fromkeys(claim.report_id for claim in reading.claims))
     read_all = len(reading.read) == len(eligible)
     if not read_all:
+        notes += search_notes
         notes.append(
             f"This uses {len(reading.read)} of {render.reports(len(eligible))}, chosen by a "
-            "ranked word search. Other relevant reports may exist."
+            "ranked search. Other relevant reports may exist."
         )
     if reading.claims:
         status, answer = "answerable", f"The reports say:\n{_passages(reading.claims)}"
@@ -326,7 +343,7 @@ def _analyze(
     question: str,
     query: Query,
     connection: duckdb.DuckDBPyConnection,
-    index: LexicalIndex,
+    prepared: store.Prepared,
     provider: Provider,
 ) -> dict[str, Any]:
     result = engine.execute(connection, query)
@@ -342,7 +359,8 @@ def _analyze(
         # Read only the reports that the result is about, never the whole dataset. For a
         # winning state, these include its reports without a value for the metric.
         described = result.described
-        _, candidates = _rank(index, query.plan.retrieval_query or question, described)
+        text = query.plan.retrieval_query or question
+        _, candidates, search_notes = _rank(prepared, connection, provider, text, described)
         if query.plan.operation in ("minimum", "maximum"):
             # The report that holds the result comes first, whatever the search ranks higher.
             candidates = list(dict.fromkeys([*result.contributing, *candidates]))[:TOP_K]
@@ -353,6 +371,7 @@ def _analyze(
         )
         reading = _read(task, candidates, connection, provider)
         if len(reading.read) < len(described):
+            notes += search_notes
             notes.append(
                 f"The description uses {len(reading.read)} of the "
                 f"{render.reports(len(described))} that the result is about."
@@ -385,7 +404,7 @@ def _analyze(
 def _run(
     question: str,
     connection: duckdb.DuckDBPyConnection,
-    index: LexicalIndex,
+    prepared: store.Prepared,
     provider: Provider,
 ) -> dict[str, Any]:
     try:
@@ -402,7 +421,7 @@ def _run(
         }
     else:
         run = _retrieve if plan.route == "retrieval" else _analyze
-        outcome = run(question, query, connection, index, provider)
+        outcome = run(question, query, connection, prepared, provider)
         outcome["limitations"] = [*query.notes, *outcome["limitations"]]
     return {"route": plan.route} | outcome
 
@@ -420,7 +439,7 @@ def ask(
     trace_id = trace_id or uuid.uuid4().hex
     start = time.perf_counter()
     with prepared.connection.cursor() as connection:  # a connection is not thread-safe
-        outcome = _run(question, connection, prepared.index, provider)
+        outcome = _run(question, connection, prepared, provider)
         empty = {
             "computed": None,
             "sources": [],

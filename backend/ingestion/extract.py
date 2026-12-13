@@ -9,7 +9,7 @@ import json
 import os
 import sys
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any, NamedTuple, Protocol
@@ -58,8 +58,11 @@ PILOT_IDS = (
 
 class Provider(Protocol):
     identity: str
+    embedding: str | None  # identity of the embedding model, if one is configured
 
     def chat(self, messages: list[Message], schema: dict[str, Any]) -> str: ...
+
+    def embed(self, texts: Sequence[str]) -> list[list[float]]: ...
 
 
 # --- Assessing one reply -----------------------------------------------------------------

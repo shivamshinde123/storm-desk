@@ -65,3 +65,7 @@ Claude Code Opus 5.5 High implemented this issue directly in the project thread.
 > could we use the openrouter - free models for embedding, generation and any other purposes cause local ollama models is taking too long to process because of my laptop's low configurations. but let's keep ollama feature still in the project.
 
 GPT-6.2 Sol High reported nine findings. Seven were fixed with tests: an account default could have enabled paid web search, an echoed key could have reached the log, dropped connections and failures inside a choice were not retried, retry headers were read loosely, malformed replies escaped the error type, the daily limit did not stop later reports, and the example settings chose the hosted model. Two were declined. System proxies stay in use, since some networks need them. Two IDs with one dated model name share checkpoints, since they are the same model.
+
+## GitHub issue #17 · Search by meaning
+
+Claude Code Opus 5.5 High implemented this in the same thread, for the embedding part of the request quoted under issue #16.

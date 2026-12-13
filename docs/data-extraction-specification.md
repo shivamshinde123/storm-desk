@@ -122,7 +122,7 @@ Write one serialized JSON object per line with exactly `id`, `event_type`, `deat
 | Command | Effect |
 | --- | --- |
 | `python -m backend.ingestion.prepare` | Extract every report, reusing compatible checkpoints. Publish the export, the audit and the artifacts only if every report has a usable record. |
-| `... --from-export` | Validate the existing CSV and `records.jsonl`, then rebuild the artifacts. No model is needed and the export is not changed. |
+| `... --from-export` | Validate the existing CSV and `records.jsonl`, then rebuild the artifacts. The export is not changed. A model is needed only if `EMBED_MODEL` is set. |
 | `... --check` | Open the published set and print its contents. Nothing changes. |
 
 `read_export` checks the exact bytes to be published in both write modes. It rejects invalid JSON, repeated or extra keys, `NaN`, blank lines, duplicate, unknown or missing IDs, and any quote that is not an exact substring of that report's own narrative. It cannot show that a hand-edited value agrees with its quote.

@@ -68,6 +68,10 @@ CREATE TABLE storm_reports (
 )
 """
 
+EMBEDDINGS = """
+CREATE TABLE report_embeddings (id VARCHAR PRIMARY KEY, embedding FLOAT[] NOT NULL)
+"""
+
 # Content hash of the code that shapes the files, so that an edit cannot keep an old build by
 # mistake. Rebuilding takes seconds and no inference.
 BUILD_VERSION = hashlib.sha256(
@@ -87,6 +91,7 @@ class Manifest(Contract):
     export_sha256: str
     database_sha256: str
     index_sha256: str
+    embedding_model: str | None  # null when text search uses words alone
 
 
 def file_hash(path: Path) -> str:
@@ -150,10 +155,13 @@ def build(
     audits: Mapping[str, ExtractionResult],
     source_sha256: str,
     export_sha256: str,
+    embedding_model: str | None = None,
+    vectors: Sequence[list[float]] = (),
 ) -> Manifest:
     """Write new files for already validated records. They stay unused until published.
 
     A report without an entry in `audits` gets null status and provenance, meaning unknown.
+    `vectors` holds one embedding per report, in order, if `embedding_model` is set.
     """
     directory.mkdir(parents=True, exist_ok=True)
     name = uuid.uuid4().hex
@@ -165,6 +173,12 @@ def build(
         connection.executemany(
             f"INSERT INTO storm_reports VALUES ({', '.join('?' * len(rows[0]))})", rows
         )
+        if embedding_model:
+            connection.execute(EMBEDDINGS)
+            connection.executemany(
+                "INSERT INTO report_embeddings VALUES (?, ?::FLOAT[])",
+                [[report.id, vector] for report, vector in zip(reports, vectors, strict=True)],
+            )
         connection.commit()
     index.write_bytes(LexicalIndex.build({r.id: r.text for r in reports}).to_json())
     return Manifest(
@@ -175,6 +189,7 @@ def build(
         export_sha256=export_sha256,
         database_sha256=file_hash(database),
         index_sha256=file_hash(index),
+        embedding_model=embedding_model,
     )
 
 
