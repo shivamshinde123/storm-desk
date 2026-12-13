@@ -4,6 +4,7 @@ version = "0.0.0"
 description = "Source-grounded storm report search and deterministic analytics"
 requires-python = ">=3.12"
 dependencies = [
+    "duckdb>=2.0.1",
     "fastapi",
     "pydantic>=2.14.4",
     "uvicorn",
