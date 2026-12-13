@@ -3,6 +3,8 @@
 import datetime as dt
 import json
 import logging
+import math
+import time
 import uuid
 from collections.abc import AsyncIterator, Iterator, Mapping
 from contextlib import asynccontextmanager
@@ -72,15 +74,19 @@ class Inference:
         self.status: InferenceStatus = "unknown"
         self._provider: Watched | None = None
         self._lock = Lock()
+        self._limit: LimitReached | None = None  # met while creating the provider
         self._check: Thread | None = None
 
     def provider(self) -> Watched:
         """Return the provider, or raise ProviderError. A failure is tried again next time."""
         with self._lock:
             if self._provider is None:
+                if self._limit and time.time() < (self._limit.until or 0):
+                    raise LimitReached(str(self._limit), self._limit.until)
                 try:
                     self._provider = Watched(from_env(), self)
-                except ProviderError:
+                except ProviderError as error:
+                    self._limit = error if isinstance(error, LimitReached) else None
                     self.status = "unavailable"
                     raise
                 self.status = "available"
@@ -292,10 +298,15 @@ for kind in FAILURES:
 @app.exception_handler(LimitReached)
 def limit_reached(request: Request, error: LimitReached) -> JSONResponse:
     log.error("%s: %s", trace_id(request), error)
-    end = dt.datetime.fromtimestamp(error.until)  # local time, like the user of this local app
+    when = "in a few minutes"
+    if error.until:
+        # Local time, like the user of this local app. Rounded up to a full minute, except for
+        # the second that the calculation of the time can add.
+        end = dt.datetime.fromtimestamp(math.ceil((error.until - 1) / 60) * 60).astimezone()
+        when = f"after {end:%I:%M %p} ({end:%Z}) on {end:%B} {end.day}"
     message = (
-        "The free request limit of the model is used up. Questions work again after"
-        f" {end:%I:%M %p} on {end:%B} {end.day}. You can still read the reports."
+        "The free request limit of the model is reached. Try questions again"
+        f" {when}. You can still read the reports."
     )
     return failure(request, 503, "inference_limit_reached", message)
 

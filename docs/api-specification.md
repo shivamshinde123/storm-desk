@@ -145,7 +145,7 @@ Example `/health` data response when report access is ready and inference is una
 | 200 | A completed answerability response, report/dataset resource, or health data ready result. Zero matches and genuine abstention are completed outcomes. |
 | 404 | Unknown report ID with data ready. |
 | 422 | Invalid request body or field value. |
-| 503 | `data_not_ready`: prepared data is missing or stale. `inference_unavailable`: the model cannot be reached or refused the request. `inference_limit_reached`: the request limit of the provider is used up, and the message says when it ends, in the local time of the server. `no_credit`: with `use_credits`, the OpenRouter account has no credit left. |
+| 503 | `data_not_ready`: prepared data is missing or stale. `inference_unavailable`: the model cannot be reached or refused the request. `inference_limit_reached`: the provider still refuses requests after the retries because of a rate limit. The message says when to try again, in the local time of the server, or `in a few minutes` if the provider names no time. `no_credit`: with `use_credits`, the OpenRouter account has no credit left. |
 | 500 | `question_not_understood`: no valid plan after one repair. `evidence_not_verified`: no quote passed the checks, also if the model then withdrew its quotes. `internal_error`: anything else. |
 
 404 uses the code `not_found`, 405 `method_not_allowed` and 422 `invalid_request`. Every error except the health response has the same envelope. Paths and provider replies go only to the server log, under the same trace ID. For example, an unavailable planner returns:

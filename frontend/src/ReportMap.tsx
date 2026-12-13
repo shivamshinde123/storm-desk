@@ -13,7 +13,8 @@ const USA = "United States of America";
 const STATE_ZOOM = 3.5; // below it, the pins would cover the names of the states
 
 type Shapes = Topology<{ [name: string]: GeometryCollection<{ name: string }> }>;
-type Name = { text: string; at: L.LatLng; degrees: number; state: boolean };
+// `state` tells whether the name is shown with the names of the states or instead of them.
+type Name = { text: string; at: L.LatLng; degrees: number; state?: boolean };
 
 // Outlines from Natural Earth and the US Census Bureau, installed with the page. They are only
 // drawn. The states stand in for the outline of the country, which is less exact.
@@ -30,27 +31,54 @@ function join(ring: Position[]) {
     ring[i][0] -= 360 * Math.round((ring[i][0] - ring[i - 1][0]) / 360);
   }
 }
-for (const { geometry } of [...countries.features, ...states.features]) {
-  if (geometry.type === "Polygon") geometry.coordinates.forEach(join);
-  if (geometry.type === "MultiPolygon") geometry.coordinates.flat().forEach(join);
+/** Repeat a part that crosses the date line on the other edge of the map. */
+function repeat(part: Position[][]) {
+  const lons = part[0].map(([lon]) => lon);
+  const shift = Math.max(...lons) > 180 ? -360 : Math.min(...lons) < -180 ? 360 : 0;
+  return shift ? [part.map((ring) => ring.map(([lon, lat]) => [lon + shift, lat]))] : [];
+}
+for (const shape of [...countries.features, ...states.features]) {
+  const { geometry } = shape;
+  if (geometry.type !== "Polygon" && geometry.type !== "MultiPolygon") continue;
+  const all = geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates;
+  // The first ring of Antarctica is only a line along the pole.
+  const parts = all.map((part) => part.filter((ring) => ring.some(([, lat]) => lat > -89)));
+  parts.flat().forEach(join);
+  shape.geometry = { type: "MultiPolygon", coordinates: [...parts, ...parts.flatMap(repeat)] };
+}
+
+/** The middle of the widest stretch inside a ring, halfway between its north and south. */
+function inside(ring: L.LatLng[]) {
+  const { lat } = L.latLngBounds(ring).getCenter();
+  const edges = ring
+    .flatMap((a, i) => {
+      const b = ring.at(i - 1)!;
+      if (a.lat > lat === b.lat > lat) return [];
+      return [a.lng + ((b.lng - a.lng) * (lat - a.lat)) / (b.lat - a.lat)];
+    })
+    .sort((a, b) => a - b);
+  let best = 0;
+  for (let i = 2; i < edges.length; i += 2) {
+    if (edges[i + 1] - edges[i] > edges[best + 1] - edges[best]) best = i;
+  }
+  return L.latLng(lat, (edges[best] + edges[best + 1]) / 2);
 }
 
 /** Where to write the name of each shape: in its largest part, with the width of that part. */
-function namesOf(shapes: L.GeoJSON, state: boolean): Name[] {
+function namesOf(shapes: L.GeoJSON, state?: boolean): Name[] {
   return shapes.getLayers().map((layer) => {
     const shape = layer as L.Polygon & { feature: { properties: { name: string } } };
-    const parts = (shape.getLatLngs() as L.LatLng[][][]).map((part) =>
-      Array.isArray(part[0]) ? part[0] : (part as unknown as L.LatLng[]),
-    );
-    const width = (part: L.LatLng[]) => {
-      const bounds = L.latLngBounds(part);
-      return bounds.getEast() - bounds.getWest();
-    };
-    const largest = parts.reduce((a, b) => (width(b) > width(a) ? b : a));
+    const parts = (shape.getLatLngs() as L.LatLng[][][]).map((part) => part[0]);
+    const sizes = parts.map((part) => {
+      const box = L.latLngBounds(part);
+      const degrees = box.getEast() - box.getWest();
+      return { part, degrees, area: degrees * (box.getNorth() - box.getSouth()) };
+    });
+    const largest = sizes.reduce((a, b) => (b.area > a.area ? b : a));
     return {
       text: shape.feature.properties.name,
-      at: L.PolyUtil.polygonCenter(largest, L.CRS.EPSG3857),
-      degrees: width(largest),
+      at: inside(largest.part),
+      degrees: largest.degrees,
       state,
     };
   });
@@ -63,7 +91,7 @@ function writeNames(map: L.Map, names: Name[], layer: L.LayerGroup) {
   const pixels = (256 * 2 ** zoom) / 360; // in one degree of longitude
   const view = map.getBounds();
   for (const { text, at, degrees, state } of names) {
-    if (state && zoom < STATE_ZOOM) continue;
+    if (state !== undefined && state !== zoom >= STATE_ZOOM) continue;
     if (degrees * pixels < text.length * 6.5 || !view.contains(at)) continue;
     const label = document.createElement("span");
     label.textContent = text;
@@ -92,7 +120,6 @@ export default function ReportMap({ points, used, selected, describe, onOpen }: 
       attributionControl: false,
       zoomControl: false,
       zoomSnap: 0.25,
-      minZoom: 0.5, // the whole Earth, also on a phone
       maxZoom: 10,
       maxBounds: [[-85, -180], [85, 180]],
     });
@@ -101,12 +128,19 @@ export default function ReportMap({ points, used, selected, describe, onOpen }: 
     const draw = (shapes: typeof states, className: string) =>
       L.geoJSON(shapes, { pane: "places", interactive: false, style: { className } }).addTo(map);
     const names = [
-      ...namesOf(draw(countries, "land"), false),
+      { text: "United States", at: L.latLng(43.5, -108.5), degrees: 57, state: false },
+      ...namesOf(draw(countries, "land")),
       ...namesOf(draw(states, "land state"), true),
     ];
     L.control.zoom({ position: "topright" }).addTo(map);
     const written = L.layerGroup().addTo(map);
     map.on("moveend resize", () => writeNames(map, names, written));
+    const fitEarth = () => {
+      const { x, y } = map.getSize();
+      map.setMinZoom(Math.floor(4 * Math.log2(Math.max(64, Math.min(x, y)) / 256)) / 4);
+    };
+    fitEarth();
+    map.on("resize", fitEarth);
     state.current = { map, pins: L.layerGroup().addTo(map) };
     const resized = new ResizeObserver(() => map.invalidateSize());
     resized.observe(box.current!);

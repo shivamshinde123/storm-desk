@@ -153,8 +153,8 @@ These rules settle details that the assignment leaves open. They are provisional
 | Decision | Rationale and trade-off | Revisit when |
 | --- | --- | --- |
 | Draw countries and US states instead of the grid. | The project owner could not tell where the reports are. The assignment restricts event facts and weather data, and "no outlines" was a stricter reading of our own. No answer, filter or export uses the outlines. | The assessor objects to the outlines. |
-| Install the outlines with the page, and load nothing from a map service. | The map works offline, needs no key, and sends no position away. It adds 0.8 MB to the page and shows no roads or towns. | Users need more detail than states. |
-| Say when a used-up request limit ends. | "Try again when the model is available" hid that waiting a few hours is the fix. The time comes from OpenRouter and is at most a day away. | Never. |
+| Install the outlines with the page, and load nothing from a map service. | The map works offline, needs no key, and sends no position away. It adds 0.8 MB to the page and shows no roads or towns. Parts that cross the date line are drawn on both edges. | Users need more detail than states. |
+| Say when a used-up request limit ends. | "Try again when the model is available" hid that waiting a few hours is the fix. The time comes from OpenRouter and is rounded up to a full minute. A time more than a week away is ignored as malformed. | Never. |
 
 ## 2026-12-13 paid credits (issue #28)
 

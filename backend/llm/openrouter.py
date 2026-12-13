@@ -32,7 +32,7 @@ ATTEMPTS = 5
 MAX_PRICE = {"prompt": 0.2, "completion": 0.6}  # dollars per million tokens, if paid
 EMBEDDING_BATCH = 50  # texts in one request
 LONGEST_WAIT = 90.0  # seconds; the per-minute limit clears within this, the daily one does not
-A_DAY = 86400.0  # no limit lasts longer, whatever a header says
+A_WEEK = 7 * 86400.0  # a hint beyond this is taken as malformed
 _TEMPORARY = (408, 429, 500, 502, 503, 504, 529)
 _DROPPED = (ConnectionError, http.client.IncompleteRead)
 
@@ -173,14 +173,17 @@ class OpenRouterProvider:
             status, headers, reply = self._send(path, body)
             if status == 200:
                 return reply
-            wait = _wait(headers, attempt)
+            hint = _hint(headers)
+            wait = hint or 2.0**attempt
             if status not in _TEMPORARY or attempt == ATTEMPTS or wait > LONGEST_WAIT:
                 break
             time.sleep(wait)
         detail = str(reply.get("error", reply)).replace(self._key, "[key]")[:500]
         message = f"OpenRouter returned HTTP {status}: {detail}"
-        if status == 429 and wait > LONGEST_WAIT:
-            until = self._blocked_until[target] = time.time() + min(wait, A_DAY)
+        if status == 429:
+            until = hint and time.time() + hint
+            if until and wait > LONGEST_WAIT:
+                self._blocked_until[target] = until
             raise LimitReached(message, until)
         raise (NoCredit if status == 402 else ProviderError)(message)
 
@@ -216,8 +219,8 @@ class OpenRouterProvider:
         return status, headers, reply
 
 
-def _wait(headers: Any, attempt: int) -> float:
-    """Return the seconds to wait before a retry: the server's hint, or a doubling delay."""
+def _hint(headers: Any) -> float | None:
+    """Return the seconds to wait before a retry, if the server names a usable time."""
     now = time.time()
     for name, read in (
         ("Retry-After", float),
@@ -228,6 +231,6 @@ def _wait(headers: Any, attempt: int) -> float:
             wait = read(headers.get(name))
         except (TypeError, ValueError, OSError):  # absent or malformed
             continue
-        if math.isfinite(wait):
+        if math.isfinite(wait) and wait < A_WEEK:
             return max(wait, 1.0)
-    return 2.0**attempt
+    return None

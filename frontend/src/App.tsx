@@ -200,7 +200,7 @@ export function App() {
             {waiting && (
               <article>
                 <h3>{waiting.question}</h3>
-                {waiting.error?.code === "inference_limit_reached" ? (
+                {waiting.error?.code === "inference_limit_reached" && !credits ? (
                   <CreditsQuestion
                     message={waiting.error.message}
                     onYes={() => {
@@ -285,7 +285,7 @@ export function App() {
             </div>
             {credits && (
               <p className="note">
-                Paid credits are on. They are used only when the free requests are used up.{" "}
+                Paid credits are on. They are used only while the free limit is reached.{" "}
                 <button
                   type="button"
                   className="link"
