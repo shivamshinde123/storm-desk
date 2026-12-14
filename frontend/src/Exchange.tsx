@@ -12,11 +12,12 @@ const STATUS = {
 type Props = {
   asked: string;
   answer: Answer;
+  leftOut: boolean; // the page lists the reports that this answer leaves out
   onOpen: (id: string, cited: Evidence[]) => void;
 };
 
 /** One question with its answer, limits and sources. */
-export function Exchange({ asked, answer, onOpen }: Props) {
+export function Exchange({ asked, answer, leftOut, onOpen }: Props) {
   const { sources, limitations } = answer;
   const status = STATUS[answer.status];
 
@@ -70,6 +71,7 @@ export function Exchange({ asked, answer, onOpen }: Props) {
               <li key={i}>{text}</li>
             ))}
           </ul>
+          {leftOut && <a href="#left-out">Show the reports left out</a>}
         </div>
       )}
       {sources.length > 0 && (

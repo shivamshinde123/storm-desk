@@ -402,6 +402,17 @@ article h3 {
   margin-top: 0.25rem;
 }
 
+.limits a {
+  display: inline-block;
+  margin-top: 0.5rem;
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.limits a:hover {
+  color: var(--teal);
+}
+
 summary {
   display: flex;
   align-items: center;
@@ -851,6 +862,11 @@ tbody th {
   justify-content: space-between;
   gap: 0.75rem 2rem;
   margin-top: 0.75rem;
+}
+
+/* The first table already explains the words for empty values. */
+.reports:has(table) + .reports .below p {
+  display: none;
 }
 
 .below p {

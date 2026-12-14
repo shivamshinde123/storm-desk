@@ -229,6 +229,13 @@ These replace the decisions of issue #28 about the question, the notice and the 
 | Keep damage that the second reading leaves out, if its quote shows it. | A second reading should find more. Without this, a record that only lost entries could replace a better one. | Never. |
 | Let the project owner check all 300 records by hand, instead of 30 at first. | No person has checked the labels so far. The owner wants every record checked, because everything depends on them. | Never. |
 
+## 2026-12-13 reports left out (issue #41)
+
+| Decision | Reasoning | Revisit if |
+| --- | --- | --- |
+| List the reports that an answer leaves out in a second table, not among the matches. | The project owner wants to see and check them. Mixed into the matches, they would look like part of the result. | Never. |
+| Keep matching reports without a value for the requested number in the first table. | They match every filter, so they are already shown there. A second copy would count them twice. | Users look for them below. |
+
 ## Open questions for discussion
 
 | ID | Ambiguity or tension | Working interpretation and confirmation needed |

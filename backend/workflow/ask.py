@@ -414,6 +414,7 @@ def _analyze(
         "eligible_report_ids": matching,
         "matching_report_ids": matching,
         "contributing_report_ids": contributing,
+        "undetermined_report_ids": result.cohort.undetermined,
         "match_scope": "exact",
         "limitations": notes,
     }
@@ -477,6 +478,7 @@ def ask(
             "eligible_report_ids": [],
             "matching_report_ids": [],
             "contributing_report_ids": [],
+            "undetermined_report_ids": [],
             "match_scope": None,
             "limitations": [],
         }

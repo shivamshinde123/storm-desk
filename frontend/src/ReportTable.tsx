@@ -12,13 +12,14 @@ const isNumber = (column: Column) => (NUMBERS as readonly Column[]).includes(col
 const PAGE = 25;
 
 type Props = {
+  name: string; // the ID of the heading
   rows: ReportRow[]; // in the order of the answer
   used: Set<string>;
   selected: string | undefined;
   onOpen: (id: string) => void;
 };
 
-export function ReportTable({ rows, used, selected, onOpen }: Props) {
+export function ReportTable({ name, rows, used, selected, onOpen }: Props) {
   const [sort, setSort] = useState<{ by: Column; down: boolean }>();
   const [page, setPage] = useState(0);
 
@@ -54,7 +55,7 @@ export function ReportTable({ rows, used, selected, onOpen }: Props) {
 
   return (
     <>
-      <div className="scroll" role="region" aria-label="Report table" tabIndex={0}>
+      <div className="scroll" role="region" aria-labelledby={name} tabIndex={0}>
         <table>
           <thead>
             <tr>

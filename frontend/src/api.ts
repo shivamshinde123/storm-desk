@@ -17,6 +17,7 @@ export type Answer = {
   sources: Evidence[];
   matching_report_ids: string[];
   contributing_report_ids: string[];
+  undetermined_report_ids: string[];
   match_scope: "exact" | "ranked" | null;
   map_points: MapPoint[];
   limitations: string[];
