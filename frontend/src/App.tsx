@@ -328,8 +328,8 @@ export function App() {
               </h2>
             </div>
             <p className="note">
-              These may match too, but a value that the question needs is missing. Those whose text may
-              still mention it come first. Open a report to check it.
+              These may match too, but a value that the question needs is missing. Unless you sort the
+              table, those whose text may still mention it come first. Open a report to check it.
             </p>
             <ReportTable
               key={matched!.trace_id}

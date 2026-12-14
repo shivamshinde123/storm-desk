@@ -204,3 +204,5 @@ The page for the check had 30 random reports. It now shows all 300, one at a tim
 Claude Code Opus 5.5 High implemented this issue directly in the project thread.
 
 > While I'm taking a look at storm records manually, can we work on include the records that are left out and that are mentioned in the limits of this answer? For example for each question you mention the limit of the answer and there you say 7 records or 7 reports were left out because of some reason. I would like to include those records as well, just below the matching reports table
+
+GPT-6.2 Sol High reported three findings, all fixed: a report could count as unclear because of a field that the question had already decided, the note about the order was wrong after sorting, and both tables gave their page buttons the same name.
