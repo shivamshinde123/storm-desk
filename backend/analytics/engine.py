@@ -294,22 +294,39 @@ def _aggregate(
 
 
 def _unresolved(
-    connection: duckdb.DuckDBPyConnection, ids: Collection[str], fields: Collection[str | None]
+    connection: duckdb.DuckDBPyConnection,
+    ids: Collection[str],
+    conditions: Sequence[Condition],
+    metric: str | None = None,
 ) -> list[str]:
-    """Return the reports whose text may still hold a value that extraction did not settle."""
-    tests = " OR ".join(
-        f"coalesce(json_extract_string(field_status, '$.{name}'), '')"
-        " NOT IN ('known', 'not_stated', 'explicit_none')"
-        for name in sorted(EXTRACTED.intersection(fields))
-    )
+    """Return the reports whose text may still hold a value that extraction did not settle.
+
+    Only a value that is missed here counts: that of the metric, or of a condition that cannot
+    be decided.
+    """
+    tests, bound = [], []
+    for item in conditions:
+        if item.field in EXTRACTED:
+            sql, values = _predicate(item)
+            tests.append(f"(({sql}) IS NULL AND {_unsettled(item.field)})")
+            bound += values
+    if metric in EXTRACTED:
+        tests.append(_unsettled(metric))
     if not ids or not tests:
         return []
     rows = connection.execute(
         "SELECT id FROM storm_reports"
-        f" WHERE id IN (SELECT unnest(?::VARCHAR[])) AND ({tests}) ORDER BY id",
-        [list(ids)],
+        f" WHERE ({' OR '.join(tests)}) AND id IN (SELECT unnest(?::VARCHAR[])) ORDER BY id",
+        [*bound, list(ids)],
     ).fetchall()
     return [report_id for report_id, in rows]
+
+
+def _unsettled(field: str) -> str:
+    return (
+        f"coalesce(json_extract_string(field_status, '$.{field}'), '')"
+        " NOT IN ('known', 'not_stated', 'explicit_none')"
+    )
 
 
 def select_cohort(
@@ -322,7 +339,7 @@ def select_cohort(
         bound,
     ).fetchall()
     undetermined = [report_id for report_id, matched in rows if matched is None]
-    unresolved = _unresolved(connection, undetermined, {item.field for item in conditions})
+    unresolved = _unresolved(connection, undetermined, conditions)
     return Cohort(
         matching=[report_id for report_id, matched in rows if matched],
         undetermined=[*unresolved, *(i for i in undetermined if i not in unresolved)],
@@ -452,11 +469,7 @@ def execute(connection: duckdb.DuckDBPyConnection, query: Query) -> Result:
             groups=groups,
             reports=reports,
         ),
-        unresolved=len(
-            _unresolved(
-                connection, missing, {plan.metric, *(item.field for item in query.percentage_of)}
-            )
-        ),
+        unresolved=len(_unresolved(connection, missing, query.percentage_of, plan.metric)),
         ungrouped=ungrouped,
         tied=tied,
     )

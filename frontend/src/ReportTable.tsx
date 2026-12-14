@@ -112,7 +112,7 @@ export function ReportTable({ name, rows, used, selected, onOpen }: Props) {
           that the text may give one, but it could not be confirmed.
         </p>
         {pages > 1 && (
-          <nav aria-label="Table pages">
+          <nav id={`${name}-pages`} aria-label="Pages of" aria-labelledby={`${name}-pages ${name}`}>
             <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>
               Previous
             </button>

@@ -297,6 +297,16 @@ def test_reports_whose_text_may_still_tell_come_first_among_those_left_out(prepa
     assert answer.undetermined_report_ids == ["T-4", "T-1", "T-2", "T-3", "T-5"]
 
 
+def test_a_decided_filter_does_not_make_a_report_look_unresolved(prepared):
+    # The text of T-4 leaves its injuries open, but the question only misses the deaths.
+    answer = run(
+        prepared, question="Which reports without known injuries had any deaths?",
+        operation="count_reports", filters=[where("injuries", "unknown"), where("deaths", "gt", 0)],
+    )
+    assert "T-4" in answer.undetermined_report_ids
+    assert "may still mention" not in answer.limitations[0]
+
+
 def test_damaged_asset_filter_separates_no_from_unknown(prepared):
     homes = run(prepared, operation="count_reports", filters=[where("damaged", "eq", "Homes")])
     # T-2 names another asset and T-5 denies damage, so both are a no.
