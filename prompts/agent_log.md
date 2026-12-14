@@ -194,3 +194,7 @@ Claude Code Opus 5.5 High implemented this issue directly in the project thread.
 GPT-6.2 Sol High reported six findings, all fixed: a paid extraction could also pay for the embeddings, a second reading could drop right damage entries, the road check took the damage words of another asset, people struck by lightning or other people in a sentence could be counted as injured, a saved second reading could be asked for again after a rule change, and the evaluation claimed too much for the second reading. The 300 records did not change.
 
 A second check found that three of these fixes were still too narrow: overlapping quotes could drop a damage entry, the damage word could still belong to another thing than the road, and some sentences about unharmed or other people were counted. They were fixed with the examples as tests. The records again stayed the same.
+
+> I want to check all 300 records for extraction, not just 3 and I meant this manually
+
+The page for the check had 30 random reports. It now shows all 300, one at a time. GPT-6.2 Sol High reported four findings. Three were fixed: a second open tab or an old CSV could overwrite newer marks, and the CSV could hold marks of earlier records. The fourth needs a report ID with a `|`, which the supplied reports do not have.

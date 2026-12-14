@@ -2,12 +2,13 @@
 
 import datetime as dt
 import json
+from dataclasses import replace
 from decimal import Decimal
 
 import pytest
 
 from backend.llm.ollama import LimitReached, NoCredit, ProviderError
-from backend.schemas.storm import SourceReport
+from backend.schemas.storm import SourceReport, StormRecord
 from evaluation import benchmark, evaluate, hand_check, models, reference
 from evaluation.models import Intent, LabelBatch, Labels, Meaning, Model, Proposal, Reply, _bare
 from evaluation.reference import UNSETTLED, Unsettled, agree, calculate, same, values
@@ -477,3 +478,14 @@ def test_the_hand_check_page_escapes_and_marks_the_quotes():
     assert marked == (
         "Hail &lt;b&gt;<mark>hit&lt;/b&gt; a</mark><mark> barn &amp;</mark> a barn."
     )
+
+
+def test_the_hand_check_page_holds_every_report():
+    reports = [replace(REPORT, id=report_id) for report_id in ("SD-0001", "SD-0002")]
+    none = {"value": None, "quote": None}
+    fields = dict.fromkeys(hand_check.NAMES, none) | {"damaged": [], "summary": "Two died."}
+    fields["event_type"] = {"value": "Hail", "quote": "Two died."}
+    records = {r.id: StormRecord.model_validate({"id": r.id} | fields) for r in reports}
+    page = hand_check.page(reports, records)
+    assert all(f'<section id="{report.id}">' in page for report in reports)
+    assert 'name="SD-0002|Deaths|Not stated" value="right"' in page

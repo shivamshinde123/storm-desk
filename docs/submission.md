@@ -49,5 +49,5 @@ a model can word an answer differently.
 
 ## Next steps
 
-1. Let a person check 30 random records on the prepared page, see [the README](../README.md#evaluation).
+1. Let a person check the records on the prepared page, see [the README](../README.md#evaluation).
 2. If a record has no value, search the report text before leaving the report out.
