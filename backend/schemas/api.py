@@ -44,12 +44,13 @@ class ReportDetail(StormRecord):
 
 
 class ReportRow(Contract):
-    """One line of the report table, without text or quotes."""
+    """One line of the report table, without the original text and quotes."""
 
     id: str
     state: str
     county: str
     date: dt.date
+    time: dt.time
     lat: float | None  # null unless both coordinates can be plotted
     lon: float | None
     event_type: str | None
@@ -59,6 +60,8 @@ class ReportRow(Contract):
     property_damage_usd: float | None
     injuries: int | None
     deaths: int | None
+    damaged: list[str] | None  # empty if the text denies damage, null if it does not say
+    summary: str
     unsettled: list[str]  # empty fields about which the text may say something
 
 

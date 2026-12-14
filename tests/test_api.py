@@ -291,13 +291,15 @@ def test_lists_every_report_for_the_table(api):
     assert list(rows) == ["T-1", "T-2", "T-3", "T-4", "T-5"]
     assert rows["T-1"] == {
         "id": "T-1", "state": "Kansas", "county": "Clay", "date": "2025-03-31",
-        "lat": 39.0, "lon": -97.0, "event_type": "Tornado", "tornado_rating": None,
+        "time": "03:04:00", "lat": 39.0, "lon": -97.0, "event_type": "Tornado", "tornado_rating": None,
         "wind_speed_mph": 69.0, "hail_size_in": None, "property_damage_usd": None,
-        "injuries": None, "deaths": 0, "unsettled": [],
+        "injuries": None, "deaths": 0, "damaged": ["homes", "farm buildings"],
+        "summary": "A storm was reported.", "unsettled": [],
     }
     assert (rows["T-3"]["lat"], rows["T-3"]["lon"]) == (None, None)  # latitude 95
     assert rows["T-4"]["unsettled"] == ["injuries"]
     assert rows["T-5"]["unsettled"] == ["event_type"]
+    assert (rows["T-4"]["damaged"], rows["T-5"]["damaged"]) == (None, [])  # silent, and denied
 
 
 def test_summarizes_the_dataset(api):

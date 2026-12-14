@@ -180,7 +180,7 @@ MEASUREMENTS = ("property_damage_usd", "hail_size_in", "wind_speed_mph")
 @app.get("/reports")
 def reports(data: Data) -> list[ReportRow]:
     """Return every report for the table. 300 short rows need no pages or filters."""
-    place = ("id", "state", "county", "date")
+    place = ("id", "state", "county", "date", "time", "summary", "damaged")
     rows = data.connection.execute(
         f"SELECT {', '.join((*place, *SCALARS))}, field_status,"
         f" CASE WHEN {PLOTTABLE} THEN lat END AS lat, CASE WHEN {PLOTTABLE} THEN lon END AS lon"
@@ -193,9 +193,11 @@ def reports(data: Data) -> list[ReportRow]:
         status = json.loads(fields.pop("field_status") or "{}")
         for name in MEASUREMENTS:
             fields[name] = None if fields[name] is None else float(fields[name])
+        if not fields["damaged"] and status.get("damaged") != "explicit_none":
+            fields["damaged"] = None
         unsettled = [
             name
-            for name in SCALARS
+            for name in (*SCALARS, "damaged")
             if fields[name] is None and status.get(name, "not_stated") != "not_stated"
         ]
         table.append(ReportRow(**fields, unsettled=unsettled))

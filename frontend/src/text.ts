@@ -7,6 +7,8 @@ const LABELS: Record<string, string> = {
   wind_speed_mph: "Wind",
   hail_size_in: "Hail",
   property_damage_usd: "Property damage",
+  lat: "Latitude",
+  lon: "Longitude",
 };
 
 export function label(field: string): string {
@@ -19,6 +21,8 @@ const day = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "U
 
 export function show(field: string, value: string | number): string {
   if (field === "date") return day.format(new Date(value));
+  if (field === "time") return String(value).slice(0, 5);
+  if (field === "lat" || field === "lon") return String(value);
   if (typeof value === "string") return value;
   const text = number.format(value);
   if (field === "property_damage_usd") return `$${text}`;
@@ -61,4 +65,16 @@ export function blocks(answer: string): Block[] {
     else result.push({ kind: "list", items: [line.slice(2)] });
   }
   return result;
+}
+
+/** Take the line that tells the filter out of an answer. */
+export function parts(answer: string): { body: Block[]; filter?: string } {
+  const all = blocks(answer);
+  const at = all.findIndex(
+    (block) => block.kind === "line" && /^(Filters: |Covers all )/.test(block.text),
+  );
+  const line = all[at];
+  if (line?.kind !== "line") return { body: all };
+  const filter = line.text.replace(/^Filters: /, "").replace(/^Covers/, "None. This covers");
+  return { body: all.toSpliced(at, 1), filter: filter.charAt(0).toUpperCase() + filter.slice(1) };
 }

@@ -354,11 +354,6 @@ article h3 {
   columns: 9rem;
 }
 
-.answer .scope {
-  color: var(--ash);
-  font-size: 0.875rem;
-}
-
 /* A report ID in an answer is a citation. */
 .answer .link {
   padding: 0.125rem 0.5rem;
@@ -389,13 +384,24 @@ article h3 {
   display: none;
 }
 
-.limits {
+/* The parts of an answer, each under its own title. */
+article section {
+  display: grid;
+  gap: 0.375rem;
+}
+
+article section + section {
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--pebble);
+}
+
+article h4 {
   color: var(--ash);
   font-size: 0.875rem;
 }
 
-.limits h4 {
-  color: var(--ink);
+.limits {
+  font-size: 0.875rem;
 }
 
 .limits li + li {
@@ -403,8 +409,7 @@ article h3 {
 }
 
 .limits a {
-  display: inline-block;
-  margin-top: 0.5rem;
+  justify-self: start;
   color: var(--ink);
   font-weight: 500;
 }
@@ -738,8 +743,9 @@ button[type="submit"]:disabled {
 }
 
 .scroll {
+  max-height: min(40rem, 80vh); /* keeps the bar for scrolling sideways on the screen */
   margin-top: 0.5rem;
-  overflow-x: auto;
+  overflow: auto;
   border: 1px solid var(--pebble);
   border-radius: 16px;
   background: var(--card);
@@ -756,7 +762,47 @@ th,
 td {
   padding: 0.5rem 0.75rem;
   text-align: start;
+  vertical-align: top;
   white-space: nowrap;
+}
+
+td.damaged {
+  min-width: 14rem;
+  white-space: normal;
+}
+
+td.summary {
+  min-width: 28rem;
+  white-space: normal;
+}
+
+/* The titles and the report IDs stay in view while the rest scrolls. */
+thead th,
+tbody th {
+  position: sticky;
+  z-index: 1;
+  background: inherit;
+}
+
+thead {
+  background: var(--card);
+}
+
+thead tr {
+  background: inherit;
+}
+
+thead th {
+  top: 0;
+}
+
+tbody th,
+thead th:first-child {
+  left: 0;
+}
+
+thead th:first-child {
+  z-index: 2;
 }
 
 tbody th,
@@ -831,6 +877,7 @@ thead button:hover svg {
 }
 
 tbody tr {
+  background: var(--card);
   border-top: 1px solid var(--subtle);
   cursor: pointer;
 }

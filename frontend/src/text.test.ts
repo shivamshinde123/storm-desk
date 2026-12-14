@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { blocks, highlight, label, show } from "./text.ts";
+import { blocks, highlight, label, parts, show } from "./text.ts";
 
 const marked = (text: string, quotes: string[]) =>
   highlight(text, quotes).map((part) => (part.quoted ? `[${part.text}]` : part.text)).join("");
@@ -24,11 +24,28 @@ test("splits an answer into lines and lists", () => {
   ]);
 });
 
+test("takes the filter out of an answer", () => {
+  assert.deepEqual(parts("56 reports match.\nFilters: event type is Tornado.\n\nThe reports say:"), {
+    body: [
+      { kind: "line", text: "56 reports match." },
+      { kind: "line", text: "The reports say:" },
+    ],
+    filter: "Event type is Tornado.",
+  });
+  assert.equal(
+    parts("300 reports match.\nCovers all supplied reports.").filter,
+    "None. This covers all supplied reports.",
+  );
+  assert.equal(parts("Which state do you mean?").filter, undefined);
+});
+
 test("shows values with units, and dates without a time zone shift", () => {
   assert.equal(show("property_damage_usd", 25000000), "$25,000,000");
   assert.equal(show("wind_speed_mph", 0), "0 mph");
   assert.equal(show("hail_size_in", 1.75), "1.75 in");
   assert.equal(show("date", "2025-03-01"), "Mar 1, 2025");
+  assert.equal(show("time", "21:00:00"), "21:00");
+  assert.equal(show("lat", -89.7649), "-89.7649");
   assert.equal(label("wind_speed_mph"), "Wind");
   assert.equal(label("county"), "County");
 });
