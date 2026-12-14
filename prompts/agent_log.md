@@ -157,3 +157,5 @@ The first plan used free models of other makers. After the instruction in issue 
 GPT-6.2 Sol High reviewed the code before any real run and reported 14 findings. They were fixed, or kept as a simpler documented choice. Among them: the scorer accepted some wrong answers and punished right ones where data was missing, labels could hold quotes that were not in the report, and failures were left out of the abstention scores.
 
 The evaluation itself found two mistakes in the app, described in [EVALUATION.md](../docs/EVALUATION.md).
+
+A second review by GPT-6.2 Sol High reported six findings, none of which changed the frozen questions. Five were fixed: a list could be frozen with a value that the models dispute, an incomplete percentage counted as complete, a paid search counted as a paid answer, the new follow-up rule could override a request for reports, and the document claimed more than the method shows. Of the sixth, a request with an unknown cost now counts with its highest price, and that running requests can pass the limit by a few cents is documented.
