@@ -180,3 +180,13 @@ Claude Code Opus 5.5 High implemented this issue directly in the project thread.
 GPT-6.2 Sol High reported seven findings, all fixed: the map kept its old framing when it moved beside the conversation, the question field left the screen at 200% zoom, a very long question hid its answer on a phone, the Tab key reached the map after the table, focus rings were cut off, the scrollbar was too faint, and the style of the map buttons was overridden.
 
 > Remove the text called: 300 supplied records, Jan 5, 2025... in the frontend.
+
+## GitHub issue #38 · More accurate extraction
+
+Claude Code Opus 5.5 High implemented this issue directly in the project thread.
+
+> The data extraction is the most important part of this whole project because everything depends on it. Can we make it more accurate? Can you think of anything that we can do to make the data extraction part more accurate?
+
+> Okay let's do one thing. I like all of these things. I want you to make changes using Claude Opus 5.5 and check those changes again using GPT 6.2 Sol High. Of course you can use paid Claude for extraction purposes also flooded or closed road shouldn't be counted as damaged
+
+> don't add credit limit

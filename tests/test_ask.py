@@ -226,7 +226,7 @@ def test_no_known_value_is_unanswerable_and_never_zero(prepared):
     )
     assert (answer.status, answer.computed.value) == ("unanswerable", None)
     assert answer.matching_report_ids == ["T-3", "T-4"]
-    assert "For 1 of them, extraction was incomplete" in answer.limitations[0]
+    assert "The text of 1 of them may still mention it" in answer.limitations[0]
 
 
 def test_average_divides_by_known_values(prepared):
@@ -285,7 +285,7 @@ def test_stated_absence_of_damage_is_cited_and_is_not_unknown(prepared):
 def test_filter_on_an_extracted_field_discloses_what_it_could_not_check(prepared):
     answer = run(prepared, operation="count_reports", filters=[where("deaths", "gte", 1)])
     assert (answer.matching_report_ids, answer.computed.undetermined_reports) == (["T-3"], 3)
-    assert answer.limitations[0].startswith("3 reports could not be checked")
+    assert answer.limitations[0] == "3 reports left out, because there is no value for deaths."
     assert answer.sources[0].quote == "One person died"
 
 

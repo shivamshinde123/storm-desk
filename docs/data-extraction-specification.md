@@ -35,7 +35,9 @@ Implemented in `backend/ingestion/load.py`. The header must hold exactly the eig
 
 `backend/ingestion/extract.py` sends one report ID and narrative with `prompts/extraction.md`. The reply must match `RawExtraction` in `backend/schemas/extraction.py`, including the same report ID. A reply with problems gets a correction request that lists them, at most twice. The correction returns only the fields with open problems, which are merged into the earlier reply, so a field that passed cannot change. If no reply was usable yet, the whole object is requested again. The outcome with a usable record and the fewest problems is kept. An invalid candidate leaves its whole field unresolved, because it could have been the largest value. Invalid residual excerpts are dropped and flagged without a retry.
 
-Each report has one checkpoint file in `data/generated/extractions/`. Its name and contents carry the report ID, narrative SHA-256, model identity (name, digest and decoding options), prompt hash and response schema hash. Each raw reply is saved with an atomic file replacement, so an interrupted repair resumes. Only a matching identity and its raw replies are read back. The replies pass through every check again, so the stored result is for inspection and is never trusted. A changed normalization rule therefore applies without new inference, unless it finds a problem and attempts remain.
+Every report is then read a second time. The model gets the report, its record and `prompts/extraction_review.md`, and looks for missing facts, wrong categories and entries without evidence. `doubts` in `normalize.py` adds points from a plain word search: a category or number whose words are in the text while the record has none, and an event type that its quote does not show. These points only ask. They never change a value. The second record passes the same checks, with at most one correction, and is used only if it has no more open problems than the first one.
+
+Each report has one checkpoint file in `data/generated/extractions/`. Its name and contents carry the report ID, narrative SHA-256, model identity (name, digest and decoding options), prompt hash and response schema hash. Each raw reply is saved with an atomic file replacement, so an interrupted repair resumes. Only a matching identity and its raw replies are read back. The replies pass through every check again, so the stored result is for inspection and is never trusted. Each reply is stored with a hash of its request and answers only that request. A changed normalization rule therefore applies without new inference, except where it leads to another request.
 
 ## Normalization rules
 
@@ -43,11 +45,11 @@ Each report has one checkpoint file in `data/generated/extractions/`. Its name a
 | --- | --- |
 | `hail_size_in` | Parse explicit inch values, fractions and ranges. The only comparison mappings are quarter = `1.00`, golf ball = `1.75`, and baseball = `2.75` inches. Normalize aliases without adding mapping entries. An unsupported comparison remains textual unless that narrative gives a supported dimension or resolves the descriptor. Select the maximum supported value with its quote. If an unsupported size is also stated, export the largest convertible size for review. Export null if the text itself shows larger hail than that size ([D-17](decision.md)). Keep the exact residual language and every candidate internally. |
 | `wind_speed_mph` | Normalize mph variants and convert knot aliases using `mph = knots × 1.15` exactly. Use the upper endpoint of a supported range and compare eligible measurements after conversion. Distinguish actual observations from forecasts, thresholds, and unrelated quantities. Preserve estimated, measured, reported, or lower-bound wording. Do not derive wind speed from a rating. |
-| `deaths`, `injuries` | Parse explicit counts or unambiguous number words. Zero requires evidence specific to the field. One clearly described death, such as `the guide died`, counts as 1. Flag counts newly supported by this rule for review ([D-14](decision.md)). An unquantified description such as `several` has a null exact count. Preserve known qualitative context internally. |
+| `deaths`, `injuries` | Parse explicit counts or unambiguous number words. Zero requires evidence specific to the field. One clearly described person, such as `the guide died` or `the driver was injured`, counts as 1. Flag counts newly supported by this rule for review ([D-14](decision.md)). "None of the injuries were serious" does not question a count beside it. An unquantified description such as `several` has a null exact count. Preserve known qualitative context internally. |
 | `property_damage_usd` | Parse explicit monetary damage amounts, including source-supported magnitude words and separators. Prefer a stated total. Do not sum overlapping or repeated amounts or infer money from damage severity, asset counts, or insurance concepts. Ambiguous totals stay flagged. |
 | `tornado_rating` | Canonicalize forms such as `EF-2` or `EF 2` to `EF2` when supported by the report. Do not derive a rating from damage or wind. Flag unresolved multi-rating cases. |
 | `event_type` | Choose the closest supported primary reported event. Preserve relevant facts about additional events as residual spans. Flag ambiguities where appropriate. |
-| `damaged` | Use supported asset categories with evidence. Deduplicate categories as appropriate and use the supported `other` grouping when warranted. An empty array is proposed when no asset category is supported. Preserve explicit no damage, unknown, and failure internally. |
+| `damaged` | Use supported asset categories with evidence. Deduplicate categories as appropriate and use the supported `other` grouping when warranted. The prompt defines every category. A road or bridge counts only if it broke, for example washed out or cracked, and not if it was flooded, blocked or closed. Nothing counts as damaged because it was closed or stranded ([decision](decision.md#2026-12-13-more-accurate-extraction-issue-38)). An empty array is proposed when no asset category is supported. Preserve explicit no damage, unknown, and failure internally. |
 
 For D-14, an implied `one` from the model can be accepted when the exact quote independently establishes a single death. If a unique source passage differs from the model quote only in letter case, the extractor retains the model reply and exports the exact source passage with a review flag and repair note.
 
@@ -109,7 +111,23 @@ The faster compact models left supported target fields unresolved. The four-requ
 
 `nvidia/nemotron-3.5-super-vl:free` on OpenRouter extracted the same 15 reports in 65 seconds, one at a time, with five validated, five review required and five partial. Every wind, hail, casualty and dollar value matched the local 7B result. It filled six event types that the 7B model left empty, and found the damaged house in `SD-0001` and the RVs in `SD-0038`. This compares two models on 15 reports and does not measure accuracy.
 
-### Full run on 2026-12-13
+### Full run with Claude Haiku 5.5 on 2026-12-13
+
+`EXTRACTION_MODEL=anthropic/claude-haiku-5.5` with the second prompt version extracted the current 300 records for $0.57. None failed. 216 records are validated, 57 need review and 27 are partial.
+
+| Field | Reports with a value | Unresolved |
+| --- | ---: | ---: |
+| Event type | 298 | 2 |
+| Deaths | 30 | 3 |
+| Injuries | 29 | 6 |
+| Property damage | 11 | 1 |
+| Hail size | 22 | 3 |
+| Wind speed | 106 | 1 |
+| Tornado rating | 37 | 4 |
+
+[EVALUATION.md](EVALUATION.md#records) compares them with the labels and with the earlier records.
+
+### First full run on 2026-12-13
 
 `nvidia/nemotron-3.5-super-vl:free` extracted all 300 reports in 19.4 minutes with 406 requests. None failed or stayed pending. The export passed the schema, ID and exact-quote checks: 198 records are validated, 44 need review and 58 are partial.
 

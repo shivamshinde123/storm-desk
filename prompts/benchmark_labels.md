@@ -20,10 +20,10 @@ Every quote is copied character for character from that report and shows the val
   unit. A range gives its upper end. Leave out forecasts, warning thresholds and speeds of movement.
   Do not derive a speed from a tornado rating.
 - tornado_rating: the stated EF rating. With several tornadoes, the highest. Do not derive one.
-- damaged: each category of things that the text says were damaged, destroyed, downed, flooded or
-  blocked by this event, once per category.
+- damaged: each category of things that the text says were damaged, destroyed, downed or flooded
+  by this event, once per category.
   homes: houses, apartments. mobile homes: also manufactured homes. businesses: shops, offices,
   hotels, factories. farm buildings: barns, sheds, silos, farm outbuildings. vehicles: cars, trucks,
   trailers, campers. trees: also large limbs. power lines: also poles and lines of utilities. roads:
-  flooded, washed out or blocked roads. other: damaged things that fit no category, or that the text
+  washed out, cracked or otherwise broken, not only flooded, blocked or closed. other: damaged things that fit no category, or that the text
   names only in general, such as "structures".

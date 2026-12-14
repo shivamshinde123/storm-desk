@@ -12,7 +12,7 @@ import pytest
 from backend.llm import openrouter
 from backend.llm.ollama import LimitReached, NoCredit, ProviderError
 from backend.llm.openrouter import MAX_PRICE, PAID_MODEL, OpenRouterProvider
-from backend.llm.provider import from_env
+from backend.llm.provider import for_extraction, from_env
 
 MODEL = "maker/model:free"
 MODELS = [
@@ -414,3 +414,60 @@ def test_never_shows_a_malformed_key(monkeypatch):
     with pytest.raises(ProviderError) as caught:
         from_env()
     assert "secret" not in str(caught.value)
+
+
+# --- The extraction model
+
+
+CLAUDE = {"id": PAID_MODEL, "supported_parameters": ["structured_outputs"]}
+
+
+@pytest.fixture
+def extraction(server, monkeypatch):
+    """Configure a paid extraction model, and connect to the stub server."""
+    server.listing = (200, {}, {"data": [*MODELS, CLAUDE]})
+    for name, value in {
+        "LLM_PROVIDER": "openrouter",
+        "OPENROUTER_API_KEY": "secret",
+        "APP_MODEL": MODEL,
+        "EXTRACTION_MODEL": PAID_MODEL,
+    }.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(OpenRouterProvider.__init__, "__defaults__", (server.url, "", PAID_MODEL))
+    return server
+
+
+def test_a_paid_extraction_uses_the_paid_model_at_once(extraction):
+    extraction.replies = [(200, {}, DONE | {"usage": {"cost": 0.3}})]
+    provider = for_extraction()
+    assert provider.chat([], {}) == "{}"
+    assert extraction.body["model"] == PAID_MODEL
+    assert extraction.body["provider"]["max_price"] == MAX_PRICE["haiku"]
+    assert not {"temperature", "seed"} & extraction.body.keys()
+    assert provider.spent == pytest.approx(0.3)
+
+
+def test_a_free_extraction_model_never_pays(extraction, monkeypatch):
+    monkeypatch.setenv("EXTRACTION_MODEL", MODEL)
+    provider = for_extraction()
+    extraction.replies = [(429, {"Retry-After": "3600"}, USED_UP)]
+    with pytest.raises(LimitReached, match="free-models"):
+        provider.chat([], {})
+    assert provider.spent == 0
+    monkeypatch.delenv("EXTRACTION_MODEL")
+    assert type(for_extraction()) is OpenRouterProvider  # like the questions, which never pay here
+
+
+@pytest.mark.parametrize(
+    "model", ["anthropic/claude-opus-5.5", "anthropic/claude-fable-5.2", "maker/model"]
+)
+def test_refuses_other_paid_extraction_models(extraction, monkeypatch, model):
+    monkeypatch.setenv("EXTRACTION_MODEL", model)
+    with pytest.raises(ProviderError, match="Claude Haiku or Sonnet"):
+        for_extraction()
+
+
+def test_an_extraction_model_needs_openrouter(extraction, monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "ollama")
+    with pytest.raises(ProviderError, match="LLM_PROVIDER=openrouter"):
+        for_extraction()

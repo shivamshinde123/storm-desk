@@ -8,7 +8,7 @@ import pytest
 
 from backend.llm.ollama import LimitReached, NoCredit, ProviderError
 from backend.schemas.storm import SourceReport
-from evaluation import benchmark, evaluate, models, reference
+from evaluation import benchmark, evaluate, hand_check, models, reference
 from evaluation.models import Intent, LabelBatch, Labels, Meaning, Model, Proposal, Reply, _bare
 from evaluation.reference import UNSETTLED, Unsettled, agree, calculate, same, values
 
@@ -469,3 +469,11 @@ def test_only_paid_answers_count_as_the_paid_model():
     noted.embed(["a"])
     noted.chat([], {})
     assert (model.spent, noted.paid_chat) == (0.01, 0)
+
+
+def test_the_hand_check_page_escapes_and_marks_the_quotes():
+    text = "Hail <b>hit</b> a barn & a barn."
+    marked = hand_check._marked(text, ["hit</b> a", "a barn &", "not there"])
+    assert marked == (
+        "Hail &lt;b&gt;<mark>hit&lt;/b&gt; a</mark><mark> barn &amp;</mark> a barn."
+    )

@@ -4,7 +4,7 @@ Source-grounded storm report search and deterministic analytics.
 
 **Status: extraction, prepared local data, question answering, the HTTP API, the web page and the evaluation.**
 Reports can be extracted with a hosted or local model, exported, and loaded into DuckDB and a search
-index. Questions, including follow-ups, are answered over that data. All 300 reports have been extracted once with the hosted model.
+index. Questions, including follow-ups, are answered over that data. All 300 reports have been extracted with Claude Haiku 5.5.
 See [PLAN.md](PLAN.md) for the plan, [docs/](docs/) for the design, and
 [docs/submission.md](docs/submission.md) for the demo and the known limits.
 
@@ -36,7 +36,8 @@ outputs. Free models need the free-model training option in your
 spends the credit of your OpenRouter account, and the page does not show it. A test question cost
 about $0.0005, and the server log or the command line shows the cost of each one. Set `PAID_MODEL=none` in `.env` to
 never pay, or name another Claude Haiku or Sonnet model. Other models are refused. You can also set
-a spending limit for the key at OpenRouter. Extracting reports never uses credits.
+a spending limit for the key at OpenRouter. Extracting reports uses credits only if
+you set `EXTRACTION_MODEL`, see [below](#export-all-reports-and-prepare-the-app-data).
 
 Web search is turned off for every request, which costs extra if an account enables it by default.
 Do not use an account that enforces the web plugin with "Prevent overrides", since that setting wins
@@ -117,9 +118,20 @@ for observed coverage and timing.
 uv run --env-file .env python -m backend.ingestion.prepare
 ```
 
-This extracts all 300 reports: about 20 minutes with OpenRouter, or many
-hours with Ollama on a CPU. The full run needed 406 requests, so it
-takes several days within the free limit of 50 a day without credit. It reuses finished
+This extracts all 300 reports with `APP_MODEL`. Each report is read twice, which takes about 700
+requests: under an hour with OpenRouter, many hours with Ollama on a CPU, and two weeks
+within the free limit of 50 a day without credit.
+
+The records of this project come from a better model. To use it, set this in `.env`:
+
+```sh
+EXTRACTION_MODEL=anthropic/claude-haiku-5.5
+```
+
+**This spends your OpenRouter credit**, about $0.55 for all reports, without a limit in the app. The last lines show the
+cost. Only Claude Haiku and Sonnet models are accepted, or a free model. Sonnet costs about 20 times as much.
+
+The command reuses finished
 checkpoints, so stop it at any time and run it again. It publishes `data/records.jsonl` and
 `data/generated/prepared/` only when every report has a valid record. Otherwise it lists the
 failed and pending IDs and exits with 1. The last line also counts partial records and
@@ -183,9 +195,13 @@ uv run --env-file .env python -m evaluation.evaluate --run mine --credits 0.75
 ```
 
 The first command makes and freezes the test set, which cost about $3.20. The second one cost about $0.50 for the
-first run and less than $0.10 for later ones. Requests that already run
+first run or after new records, and less than $0.10 for later ones. Requests that already run
 finish, so the limit can be passed by a few cents. Without `--credits` nothing is paid, and only models that end
 in `:free` work. Everything stays in `data/evaluation/`, and a stopped run continues.
+
+To check records yourself, run `uv run python -m evaluation.hand_check`. It writes
+`data/evaluation/hand-check.html`, a page with 30 random reports next to their records. It keeps your marks in the
+browser and saves them as a CSV file.
 
 ## Check the setup
 

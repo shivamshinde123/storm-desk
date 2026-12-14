@@ -85,6 +85,7 @@ The validator checks the typed result, displayed numbers, contributor cohort, ev
 | Prompt | Model role | Outputs and guardrails |
 | --- | --- | --- |
 | `prompts/extraction.md` (implemented) | A | Raw candidates, exact evidence, one short summary and internal residual spans. No conversions or arithmetic. |
+| `prompts/extraction_review.md` (implemented) | A | The second reading of a report next to its record. Returns the whole record. |
 | `prompts/followup.md` | A | One complete question from a follow-up and the earlier turns. |
 | `prompts/planner.md` | A | Structured route, field/operator selections, metric, filters and any interpretation limitation. No arbitrary SQL. |
 | `prompts/synthesis.md` | A | Claims and exact quotes from the supplied context. Deterministic values may be referenced without recomputation. |

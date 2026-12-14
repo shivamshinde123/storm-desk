@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from backend.ingestion import normalize
 from backend.ingestion.load import load_reports
 from backend.llm.ollama import Message, ProviderError
-from backend.llm.provider import from_env
+from backend.llm.provider import for_extraction
 from backend.schemas.extraction import (
     AssetCandidate,
     ExtractionResult,
@@ -34,12 +34,14 @@ ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "data" / "storm_reports.csv"
 CHECKPOINTS = ROOT / "data" / "generated" / "extractions"
 MAX_ATTEMPTS = 3  # the first call and at most two corrections
+MAX_REVIEWS = 2  # the second reading and at most one correction of it
 MAX_PROBLEMS = 10  # per correction, so that it fits the model context
 
 PROMPT = (ROOT / "prompts" / "extraction.md").read_text(encoding="utf-8")
+REVIEW = (ROOT / "prompts" / "extraction_review.md").read_text(encoding="utf-8")
 SCHEMA = RawExtraction.model_json_schema()
 # Content hashes, so that an edit cannot keep an old version by mistake.
-PROMPT_VERSION = hashlib.sha256(PROMPT.encode()).hexdigest()[:16]
+PROMPT_VERSION = hashlib.sha256((PROMPT + REVIEW).encode()).hexdigest()[:16]
 SCHEMA_VERSION = hashlib.sha256(json.dumps(SCHEMA, sort_keys=True).encode()).hexdigest()[:16]
 
 # The representative cases in PROJECT_SPEC.md §2.3, plus a multi-rating tornado and a report
@@ -70,6 +72,7 @@ class Provider(Protocol):
 
 
 class _Assessment(NamedTuple):
+    raw: RawExtraction | None
     repairs: list[str]
     fields: dict[str, FieldResult]
     record: StormRecord | None
@@ -142,9 +145,8 @@ def _assess(report: SourceReport, raw: RawExtraction) -> _Assessment:
     ]
     if damaged.quote:
         residual.append(damaged.quote)
-    return _Assessment(
-        repairs, fields, _record(report, fields, assets), "\n".join(dict.fromkeys(residual)) or None
-    )
+    record = _record(report, fields, assets)
+    return _Assessment(raw, repairs, fields, record, "\n".join(dict.fromkeys(residual)) or None)
 
 
 def _record(
@@ -189,13 +191,14 @@ def _status(assessment: _Assessment) -> str:
 class _Checkpoint(BaseModel):
     """Only `identity` and `replies` are read back. `result` is for people to inspect.
 
+    Each reply is kept with a hash of its request, so it only ever answers the same request again.
     Replies are assessed again on every run, so an edited, partial or outdated result cannot
-    be reused, and a changed normalization rule applies without new inference.
+    be reused. A changed normalization rule asks the model again only where a request differs.
     """
 
     model_config = ConfigDict(extra="ignore")
     identity: Identity
-    replies: list[str]
+    replies: list[tuple[str, str]]
 
 
 def _path(directory: Path, identity: Identity) -> Path:
@@ -203,12 +206,14 @@ def _path(directory: Path, identity: Identity) -> Path:
     return directory / f"{quote(identity.report_id, safe='')}.{key}.json"
 
 
-def _load_replies(path: Path, identity: Identity) -> list[str]:
+def _load_replies(path: Path, identity: Identity) -> list[tuple[str, str]]:
     try:
         checkpoint = _Checkpoint.model_validate_json(path.read_bytes())
     except (FileNotFoundError, ValidationError):  # absent, truncated or malformed
         return []
-    valid = checkpoint.identity == identity and len(checkpoint.replies) <= MAX_ATTEMPTS
+    valid = (
+        checkpoint.identity == identity and len(checkpoint.replies) <= MAX_ATTEMPTS + MAX_REVIEWS
+    )
     return checkpoint.replies if valid else []
 
 
@@ -226,7 +231,10 @@ def _replace_checkpoint(temporary: Path, path: Path) -> None:
 
 
 def _save(
-    path: Path, identity: Identity, replies: list[str], result: ExtractionResult | None
+    path: Path,
+    identity: Identity,
+    replies: list[tuple[str, str]],
+    result: ExtractionResult | None,
 ) -> None:
     content = {
         "identity": identity.model_dump(),
@@ -289,6 +297,17 @@ def _correction(
     return messages, schema
 
 
+def _second_reading(report: SourceReport, best: _Assessment) -> str:
+    """Ask for a check of the record. Doubts are pointed out, and never change a value."""
+    request = f"The record so far:\n{best.raw.model_dump_json()}\n\n{REVIEW}"
+    if hints := normalize.doubts(report.text, best.raw):
+        request += (
+            "\nA search for words found these points. Often the record is right, because the "
+            "narrative only mentions the thing. Check each one:\n"
+        ) + "".join(f"- {hint}\n" for hint in hints)
+    return request
+
+
 def extract_report(
     report: SourceReport, provider: Provider, checkpoints: Path = CHECKPOINTS
 ) -> ExtractionResult:
@@ -306,47 +325,62 @@ def extract_report(
         {"role": "system", "content": PROMPT},
         {"role": "user", "content": f'<report id="{report.id}">\n{report.text}\n</report>'},
     ]
-    messages = opening
-    schema = SCHEMA
-    raw: RawExtraction | None = None
-    open_fields: list[str] = []
-    best: _Assessment | None = None
-    problems: list[str] = []
-    attempts = 0
-    while attempts < MAX_ATTEMPTS:
-        if attempts == len(replies):
-            replies.append(provider.chat(messages, schema))
+    used = 0
+
+    def ask(messages: list[Message], schema: dict[str, Any]) -> str:
+        """Take the stored reply to this request, or ask the model and store its reply."""
+        nonlocal used
+        request = hashlib.sha256(json.dumps([messages, schema]).encode()).hexdigest()[:16]
+        if used == len(replies) or replies[used][0] != request:
+            replies[used:] = [(request, provider.chat(messages, schema))]
             _save(path, identity, replies, None)
-        reply = replies[attempts]
-        attempts += 1
-        try:
-            raw = _read(report, reply, raw, open_fields)
-        except ValueError as error:
-            problems = [str(error)]
-        else:
-            assessment = _assess(report, raw)
-            problems = assessment.repairs
-            open_fields = [
-                name
-                for field, names in _RAW_FIELDS.items()
-                if assessment.fields[field].repairs
-                for name in names
-            ]
-            # Prefer a usable record, then the fewest open problems, then the latest reply.
-            if best is None or _rank(assessment) <= _rank(best):
-                best = assessment
-        if not problems:
-            break
-        messages, schema = _correction(opening, reply, raw, open_fields, problems)
+        used += 1
+        return replies[used - 1][1]
+
+    def attempts(
+        messages: list[Message], limit: int, best: _Assessment | None
+    ) -> tuple[_Assessment | None, list[str]]:
+        """Ask at most `limit` times, until nothing is left to correct."""
+        start, schema = messages, SCHEMA
+        raw: RawExtraction | None = None
+        open_fields: list[str] = []
+        problems: list[str] = []
+        for _ in range(limit):
+            reply = ask(messages, schema)
+            try:
+                raw = _read(report, reply, raw, open_fields)
+            except ValueError as error:
+                problems = [str(error)]
+            else:
+                assessment = _assess(report, raw)
+                problems = assessment.repairs
+                open_fields = [
+                    name
+                    for field, names in _RAW_FIELDS.items()
+                    if assessment.fields[field].repairs
+                    for name in names
+                ]
+                # Prefer a usable record, then the fewest open problems, then the latest reply.
+                if best is None or _rank(assessment) <= _rank(best):
+                    best = assessment
+            if not problems:
+                break
+            messages, schema = _correction(start, reply, raw, open_fields, problems)
+        return best, problems
+
+    best, problems = attempts(opening, MAX_ATTEMPTS, None)
     if best is None:
-        best = _Assessment(problems, {}, None, None)
+        best = _Assessment(None, problems, {}, None, None)
+    else:
+        second = {"role": "user", "content": _second_reading(report, best)}
+        best, _ = attempts([*opening, second], MAX_REVIEWS, best)
     result = ExtractionResult(
         identity=identity,
         status=_status(best),
         record=best.record,
         fields=best.fields,
         remaining_information=best.remaining,
-        attempts=attempts,
+        attempts=used,
         errors=best.repairs,
     )
     _save(path, identity, replies, result)
@@ -397,7 +431,7 @@ def main(argv: list[str] | None = None) -> int:
     if unknown := [i for i in args.ids if i not in reports]:
         parser.error(f"unknown report IDs: {', '.join(unknown)}")
     try:
-        provider = from_env()
+        provider = for_extraction()
     except ProviderError as error:
         parser.error(str(error))
 
@@ -406,6 +440,7 @@ def main(argv: list[str] | None = None) -> int:
         line = describe(run)
         incomplete |= line["status"] in ("pending", "failed")
         print(json.dumps(line), flush=True)
+    print(json.dumps({"spent": round(getattr(provider, "spent", 0.0), 4)}))
     return int(incomplete)
 
 

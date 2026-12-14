@@ -21,6 +21,7 @@ The following are proposed choices for the fixed 300-report dataset and local as
 | Setting | Responsibility | Model used |
 | --- | --- | --- |
 | `APP_MODEL` | A. Extract candidates, plan routes, select passages. | `nvidia/nemotron-3.5-super-vl:free`, then `anthropic/claude-haiku-5.5` at the free limit, or Qwen2.5 7B in Ollama |
+| `EXTRACTION_MODEL` | A. Extract the records, if set. | `anthropic/claude-haiku-5.5` |
 | `BENCHMARK_MODEL` | B. Label all reports and write the benchmark questions. | `anthropic/claude-sonnet-5.5` |
 | `EVALUATOR_MODEL` | C. Label the reports and read the questions without seeing B's work, then judge what code cannot. | `anthropic/claude-haiku-4.5` |
 
