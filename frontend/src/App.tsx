@@ -1,12 +1,11 @@
 import { Component, lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
-  type Answer, type Dataset, type Evidence, getDataset, getReports, postQuestion, type ReportRow,
+  type Answer, type Evidence, getReports, postQuestion, type ReportRow,
 } from "./api";
 import { Exchange } from "./Exchange";
 import { Failure } from "./Failure";
 import { ReportTable } from "./ReportTable";
 import { ReportViewer } from "./ReportViewer";
-import { show } from "./text";
 
 // Loaded apart, so that a map that cannot load or start does not stop the page.
 const ReportMap = lazy(() => import("./ReportMap"));
@@ -34,7 +33,6 @@ class MapBoundary extends Component<{ children: ReactNode }> {
 }
 
 export function App() {
-  const [dataset, setDataset] = useState<Dataset>();
   const [reports, setReports] = useState<ReportRow[]>();
   const [loadError, setLoadError] = useState<string>();
   const [turns, setTurns] = useState<{ asked: string; answer: Answer }[]>([]);
@@ -53,7 +51,6 @@ export function App() {
   function load() {
     setLoadError(undefined);
     getReports().then(setReports, (error: Error) => setLoadError(error.message));
-    getDataset().then(setDataset, () => {}); // the page works without the dates in its header
   }
   useEffect(load, []);
 
@@ -89,7 +86,7 @@ export function App() {
       setTurns([...turns, { asked: question, answer }]);
       setWaiting(undefined);
       if (answer.status === "needs_clarification") input.current!.focus();
-      if (!reports || !dataset) load();
+      if (!reports) load();
     } catch (error) {
       if (!controller.signal.aborted) setWaiting({ question, error: (error as Error).message });
     }
@@ -166,12 +163,6 @@ export function App() {
           </svg>
           Storm Desk
         </h1>
-        {dataset && (
-          <p>
-            {dataset.report_count} supplied reports, {show("date", dataset.first_date)} to{" "}
-            {show("date", dataset.last_date)}
-          </p>
-        )}
       </header>
       <main>
         <section className="ask" aria-labelledby="ask-title">
@@ -240,7 +231,7 @@ export function App() {
           {!started && (
             <div className="examples">
               <p>
-                Answers come only from these reports and show the words that support them. For
+                Answers come only from the supplied reports and show the words that support them. For
                 example:
               </p>
               <ul>

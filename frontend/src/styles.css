@@ -163,11 +163,6 @@ button.link:hover {
   gap: 0.375rem;
 }
 
-.top p {
-  color: var(--ash);
-  font-size: 0.875rem;
-}
-
 main {
   display: grid;
   gap: 2rem;

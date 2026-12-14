@@ -13,7 +13,7 @@ Status: offline preparation and the question workflow are implemented. The HTTP 
 | `GET /reports/{id}` | `open_data` → one row by ID → values paired with `field_evidence` → `ReportDetail`. | 404 for an unknown ID, 503 without data. |
 | `POST /ask` | Validate `Question` → `open_data` → `inference.provider()` → `ask` → `Answer`. | `known_failure` maps `ArtifactError`, `ProviderError`, `PlanError`, `EvidenceError` and anything else to a safe envelope. `limit_reached` adds the time at which a `LimitReached` ends. `Watched.for_question` gives `ask` a copy of the provider that counts its own cost. `OpenRouterProvider._post` tries the free model. When OpenRouter says that the free requests of the account are used up (`_free_limit`), it asks `may_pay` and sends the request to the paid Claude model with `_pay`. `may_pay` is false once the client has closed the connection. The cost goes to the log. |
 | `GET /reports` | `open_data` → one row per report → empty fields checked against `field_status` → `ReportRow` list. | 503 without data. |
-| Page load | `App` → `GET /dataset` and `GET /reports` → header, table and map of all reports. | Without the dataset only the dates in the header are missing. Without the reports, the table area shows the error with a retry. Questions stay possible, and a later answer loads the rows again. |
+| Page load | `App` → `GET /reports` → table and map of all reports. | Without the reports, the table area shows the error with a retry. Questions stay possible, and a later answer loads the rows again. |
 
 ## Offline preparation
 

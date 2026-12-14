@@ -22,7 +22,6 @@ Before the first question, the question box is the center of the page:
 ```text
 +-----------------------------------------------------------------------+
 |                             Storm Desk                                |
-|                     300 supplied reports, dates                       |
 |              [ Ask a question about the storm reports  (^)]           |
 |                > example questions                                    |
 | Map                                                                   |
@@ -36,7 +35,7 @@ Then the conversation and the map stand side by side:
 
 ```text
 +-----------------------------------------------------------------------+
-| Storm Desk                                300 supplied reports, dates |
+| Storm Desk                                                            |
 | Questions       [New conversation] | Map       (o) used  ( ) match    |
 |                    ( the question )| +------------------------------+ |
 | "Understood as"                    | | Countries and US states      | |
@@ -85,7 +84,7 @@ flowchart TD
 
 | State | UI behavior | Proposed text |
 | --- | --- | --- |
-| Initial | Show the labeled question field, suggested questions and dataset coverage when ready. | `Ask a question about the storm reports` |
+| Initial | Show the labeled question field, suggested questions, and all reports on the map and in the table. | `Ask a question about the storm reports` |
 | Loading | Keep the question visible and announce that a question is being processed. | `Checking the supplied reports…` |
 | Answerable | Show scoped answer, sources, matching table and valid pins. Identify an exact result or a ranked hit list. | `Ranked matches. Other relevant reports may exist.` |
 | Partial | Show the supported portion and explain the missing portion with known/eligible coverage where available. | `2 of 4 matching reports state a damage amount.` |
