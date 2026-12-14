@@ -160,6 +160,16 @@ The evaluation itself found two mistakes in the app, described in [EVALUATION.md
 
 A second review by GPT-6.2 Sol High reported six findings, none of which changed the frozen questions. Five were fixed: a list could be frozen with a value that the models dispute, an incomplete percentage counted as complete, a paid search counted as a paid answer, the new follow-up rule could override a request for reports, and the document claimed more than the method shows. Of the sixth, a request with an unknown cost now counts with its highest price, and that running requests can pass the limit by a few cents is documented.
 
+## GitHub issue #9 · Startup and submission
+
+Claude Code Opus 5.5 High implemented this issue directly in the project thread.
+
+> start on issue 9 while we wait
+
+> finish issues 8 and 9 once the 7 PM run is done.
+
+GPT-6.2 Sol High reported eight findings. Six were fixed: the page changed the answers of the API for unknown paths, a second start replaced the page of a running app, a production setting left out the build tools, commands failed in PowerShell, two claims were stronger than the evidence, and a hint blamed the embedding model for every failure. Two were only documented: the paid fallback, which the project owner decided, and sending the report texts if a hosted embedding model is set.
+
 ## GitHub issue #34 · New page design
 
 Claude Code Opus 5.5 High implemented this issue directly in the project thread.
