@@ -198,3 +198,11 @@ A second check found that three of these fixes were still too narrow: overlappin
 > I want to check all 300 records for extraction, not just 3 and I meant this manually
 
 The page for the check had 30 random reports. It now shows all 300, one at a time. GPT-6.2 Sol High reported four findings. Three were fixed: a second open tab or an old CSV could overwrite newer marks, and the CSV could hold marks of earlier records. The fourth needs a report ID with a `|`, which the supplied reports do not have.
+
+## GitHub issue #41 · Reports left out
+
+Claude Code Opus 5.5 High implemented this issue directly in the project thread.
+
+> While I'm taking a look at storm records manually, can we work on include the records that are left out and that are mentioned in the limits of this answer? For example for each question you mention the limit of the answer and there you say 7 records or 7 reports were left out because of some reason. I would like to include those records as well, just below the matching reports table
+
+GPT-6.2 Sol High reported three findings, all fixed: a report could count as unclear because of a field that the question had already decided, the note about the order was wrong after sorting, and both tables gave their page buttons the same name.

@@ -49,6 +49,7 @@ For a follow-up, `history` holds up to five earlier turns, oldest first. Each ha
 | `eligible_report_ids` | Full exact-filter cohort examined for eligibility when applicable. For retrieval it also includes reports whose event type is unknown, since their text is searched too. Empty when execution stops before a cohort is determined. |
 | `matching_report_ids` | Exact structured filter cohort for analytical and hybrid results. Relevance-ranked report hits for retrieval. The UI uses this complete set for the table and map. |
 | `contributing_report_ids` | IDs used directly in the returned result or explanation. For exact report counts this is the matching set, for known-value aggregates it contains contributing values, and for extrema it includes every tied winner. For qualitative claims it contains the supporting source reports. Grouped results retain contributors by group in the typed result. |
+| `undetermined_report_ids` | Reports left out of an analytical or hybrid result because a filtered field has no usable value. Those whose text may still hold the value come first. Empty for retrieval, which searches these reports too. The UI lists them in a second table. |
 | `match_scope` | `exact`, `ranked`, or `null` when no result set was established. The UI labels ranked matches as non-exhaustive. |
 | `map_points` | Objects with `report_id`, `lat`, and `lon` for the subset of matching IDs with a valid coordinate pair from the same prepared data. |
 | `limitations` | Array of plain-language scope, coverage, unsupported capability, or uncertainty explanations. |
@@ -111,6 +112,7 @@ Illustrative contract example using the wind value and quote documented for SD-0
   "eligible_report_ids": ["SD-0001"],
   "matching_report_ids": ["SD-0001"],
   "contributing_report_ids": ["SD-0001"],
+  "undetermined_report_ids": [],
   "match_scope": "exact",
   "map_points": [{"report_id": "SD-0001", "lat": 37.0264, "lon": -89.7649}],
   "limitations": [],

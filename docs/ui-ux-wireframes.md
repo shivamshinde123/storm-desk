@@ -47,10 +47,14 @@ Then the conversation and the map stand side by side:
 | Matching reports (10)                             (o) used  ( ) match |
 | ID  State  County  Date  Event  Wind  Hail  Damage  Injuries  Deaths  |
 | ...                                              Previous 1-25  Next  |
+| Reports left out (7)                                                  |
+| [ the same columns                                                  ] |
 +-----------------------------------------------------------------------+
 ```
 
 A source, a report ID in an answer, a row or a pin opens the report viewer. From 1,200 pixels it stands at the right edge and the page makes room. On smaller screens it covers the page as a modal dialog. Pins take no keyboard focus, since up to 300 of them would stand in the way: the table opens the same reports. It shows the record, the original text with marked quotes, and the extracted values. `Escape` closes it and returns the focus. The table has sortable columns and 25 rows a page.
+
+If a filter could not be checked for some reports, the limits of the answer link to a second table with them. Matching reports without a value for the requested number stay in the first table, with an empty dot. The map shows only matching reports.
 
 On a narrow layout keep the question, answer, sources, and table usable in a single-column flow, with the map below the answer and above the table. Table columns may use horizontal scrolling with clear headers. The source viewer uses the same selected report ID whether the interaction starts from a citation, row or pin. Its placement can adapt to viewport size.
 

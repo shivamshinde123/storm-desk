@@ -103,19 +103,21 @@ export function App() {
 
   // The table and map show the matches of the latest answer, or every report without one.
   const matched = latest?.match_scope ? latest : undefined;
-  const { rows, points, used } = useMemo(() => {
+  const { rows, points, used, leftOut } = useMemo(() => {
     const all = reports ?? [];
     if (!matched) {
       const points = all.flatMap(({ id, lat, lon }) =>
         lat === null || lon === null ? [] : [{ report_id: id, lat, lon }],
       );
-      return { rows: all, points, used: new Set(all.map((row) => row.id)) };
+      return { rows: all, points, used: new Set(all.map((row) => row.id)), leftOut: [] };
     }
     const byId = new Map(all.map((row) => [row.id, row]));
     const ids = matched.matching_report_ids;
     const used = new Set(matched.contributing_report_ids);
     const order = [...ids.filter((id) => used.has(id)), ...ids.filter((id) => !used.has(id))];
-    return { rows: order.flatMap((id) => byId.get(id) ?? []), points: matched.map_points, used };
+    const rowsOf = (ids: string[]) => ids.flatMap((id) => byId.get(id) ?? []);
+    const leftOut = rowsOf(matched.undetermined_report_ids);
+    return { rows: rowsOf(order), points: matched.map_points, used, leftOut };
   }, [reports, matched]);
   const total = matched ? matched.matching_report_ids.length : rows.length;
 
@@ -176,7 +178,12 @@ export function App() {
           </div>
           <div className="log" ref={log} role="region" aria-label="Conversation" tabIndex={0}>
             {turns.map((turn) => (
-              <Exchange key={turn.answer.trace_id} {...turn} onOpen={openReport} />
+              <Exchange
+                key={turn.answer.trace_id}
+                {...turn}
+                leftOut={turn.answer === matched && leftOut.length > 0}
+                onOpen={openReport}
+              />
             ))}
             {waiting && (
               <article>
@@ -304,6 +311,7 @@ export function App() {
           ) : (
             <ReportTable
               key={matched?.trace_id ?? "all"}
+              name="table-title"
               rows={rows}
               used={used}
               selected={viewed?.id}
@@ -311,6 +319,28 @@ export function App() {
             />
           )}
         </section>
+
+        {leftOut.length > 0 && (
+          <section className="reports" aria-labelledby="left-out" aria-busy={loading}>
+            <div className="title">
+              <h2 id="left-out" tabIndex={-1}>
+                Reports left out ({leftOut.length})
+              </h2>
+            </div>
+            <p className="note">
+              These may match too, but a value that the question needs is missing. Unless you sort the
+              table, those whose text may still mention it come first. Open a report to check it.
+            </p>
+            <ReportTable
+              key={matched!.trace_id}
+              name="left-out"
+              rows={leftOut}
+              used={new Set(leftOut.map((row) => row.id))}
+              selected={viewed?.id}
+              onOpen={openReport}
+            />
+          </section>
+        )}
       </main>
       {viewed && <ReportViewer {...viewed} onClose={closeReport} />}
     </div>

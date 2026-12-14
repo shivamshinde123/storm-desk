@@ -285,8 +285,26 @@ def test_stated_absence_of_damage_is_cited_and_is_not_unknown(prepared):
 def test_filter_on_an_extracted_field_discloses_what_it_could_not_check(prepared):
     answer = run(prepared, operation="count_reports", filters=[where("deaths", "gte", 1)])
     assert (answer.matching_report_ids, answer.computed.undetermined_reports) == (["T-3"], 3)
+    assert len(answer.undetermined_report_ids) == 3
+    assert not {*answer.undetermined_report_ids} & {*answer.matching_report_ids}
     assert answer.limitations[0] == "3 reports left out, because there is no value for deaths."
     assert answer.sources[0].quote == "One person died"
+
+
+def test_reports_whose_text_may_still_tell_come_first_among_those_left_out(prepared):
+    answer = run(prepared, operation="count_reports", filters=[where("injuries", "gt", 0)])
+    assert "The text of 1 of them may still mention it" in answer.limitations[0]
+    assert answer.undetermined_report_ids == ["T-4", "T-1", "T-2", "T-3", "T-5"]
+
+
+def test_a_decided_filter_does_not_make_a_report_look_unresolved(prepared):
+    # The text of T-4 leaves its injuries open, but the question only misses the deaths.
+    answer = run(
+        prepared, question="Which reports without known injuries had any deaths?",
+        operation="count_reports", filters=[where("injuries", "unknown"), where("deaths", "gt", 0)],
+    )
+    assert "T-4" in answer.undetermined_report_ids
+    assert "may still mention" not in answer.limitations[0]
 
 
 def test_damaged_asset_filter_separates_no_from_unknown(prepared):

@@ -66,6 +66,7 @@ class Answer(Contract):
     eligible_report_ids: list[str]
     matching_report_ids: list[str]
     contributing_report_ids: list[str]
+    undetermined_report_ids: list[str]  # left out, because a filtered field is unknown
     match_scope: Literal["exact", "ranked"] | None
     map_points: list[MapPoint]
     limitations: list[str]
