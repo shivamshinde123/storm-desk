@@ -270,6 +270,13 @@ def test_a_possible_follow_up_goes_to_the_model(prepared, message):  # noqa: F81
         standalone(message, [TORNADO], prepared.connection, script)
 
 
+def test_a_report_id_names_no_state(prepared):  # noqa: F811
+    last = Turn(question="How much hail in SD-0001 or SD-0002?", answer="No hail is stated.")
+    question = "What was the highest wind speed?"
+    script = Script(reply(question))
+    assert standalone("And the highest wind?", [last], prepared.connection, script) == question
+
+
 def test_a_reply_to_the_app_is_not_a_new_question(prepared):  # noqa: F811
     asked = Turn(question="What about Texas?", answer="Do you mean tornado reports, or all?")
     script = Script(reply("x", "Which one?"))

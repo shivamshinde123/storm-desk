@@ -163,6 +163,7 @@ def _states(text: str) -> tuple[set[str], set[str]]:
 
     A state can be named, abbreviated or slightly misspelled.
     """
+    text = _ID.sub("#", text)  # the SD of an ID is not South Dakota
     sure, unsure = {match[0].upper() for match in _STATE.finditer(text)}, set()
     words = re.findall(r"\b[A-Za-z]+\b", _STATE.sub(" ", text))
     for word in words:

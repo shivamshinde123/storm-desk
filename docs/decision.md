@@ -244,6 +244,14 @@ These replace the decisions of issue #28 about the question, the notice and the 
 | The page takes the filter out of the answer text. | The text stays complete for the command line, follow-ups and the evaluation. | The wording of `render.scope` changes. A test covers both forms. |
 | Show every field in the table, which then scrolls sideways. | The project owner wants all of them. The damaged assets often explain why a report matches. | The table is hard to use on small screens. |
 
+## 2026-12-13 a new question in a conversation (issue #45)
+
+| Decision | Reasoning | Revisit if |
+| --- | --- | --- |
+| Take a whole question about the reports as typed, by a fixed rule and without a model call. | After a question about mobile homes, the model limited "What was the highest reported wind speed?" to those 14 reports. The number looks right and is wrong, and a rule gives the same result every time. | It takes real follow-ups for new questions. |
+| Keep the rule strict and leave the rest to the model. | "What was the highest wind speed?" can mean the last reports or all. | Users often need the button. |
+| Offer "Ask without the earlier questions" beside the reading of the app. | The user knows which meaning is right. Starting a new conversation would hide the earlier answers. | Never. |
+
 ## Open questions for discussion
 
 | ID | Ambiguity or tension | Working interpretation and confirmation needed |

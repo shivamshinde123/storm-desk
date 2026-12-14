@@ -35,7 +35,7 @@ class MapBoundary extends Component<{ children: ReactNode }> {
 export function App() {
   const [reports, setReports] = useState<ReportRow[]>();
   const [loadError, setLoadError] = useState<string>();
-  const [turns, setTurns] = useState<{ asked: string; answer: Answer }[]>([]);
+  const [turns, setTurns] = useState<{ asked: string; alone: boolean; answer: Answer }[]>([]);
   const [waiting, setWaiting] = useState<{ question: string; alone?: boolean; error?: string }>();
   const [draft, setDraft] = useState("");
   const [viewed, setViewed] = useState<{ id: string; cited: Evidence[] }>();
@@ -84,7 +84,7 @@ export function App() {
     try {
       const answer = await postQuestion(question, history, controller.signal);
       if (controller.signal.aborted) return;
-      setTurns([...turns, { asked: question, answer }]);
+      setTurns([...turns, { asked: question, alone, answer }]);
       setWaiting(undefined);
       if (answer.status === "needs_clarification") input.current!.focus();
       if (!reports) load();
@@ -184,7 +184,9 @@ export function App() {
                 {...turn}
                 leftOut={turn.answer === matched && leftOut.length > 0}
                 onAlone={
-                  turn.answer === latest && !waiting ? () => ask(turn.asked, true) : undefined
+                  turn.answer === latest && turns.length > 1 && !turn.alone && !waiting
+                    ? () => ask(turn.asked, true)
+                    : undefined
                 }
                 onOpen={openReport}
               />

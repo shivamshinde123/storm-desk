@@ -24,7 +24,7 @@ Request body contains `question`, a string of 1 to 1,000 characters after trimmi
 }
 ```
 
-For a follow-up, `history` holds up to five earlier turns, oldest first. Each has the `question` and `answer` of an earlier response, unchanged. A clarification counts as a turn, so that its reply can be short, and a failed request does not. The server keeps no conversation, so a client sends the turns each time and drops the oldest after five. Without `history`, the question is taken as complete.
+For a follow-up, `history` holds up to five earlier turns, oldest first. Each has the `question` and `answer` of an earlier response, unchanged. A clarification counts as a turn, so that its reply can be short, and a failed request does not. The server keeps no conversation, so a client sends the turns each time and drops the oldest after five. Without `history`, the question is taken as complete. With it, a whole question about the reports that refers to nothing before, such as `Which reports mention hail?`, is too.
 
 ```json
 {

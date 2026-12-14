@@ -47,17 +47,18 @@ export function Exchange({ asked, answer, leftOut, onAlone, onOpen }: Props) {
       ),
     );
 
+  const again = onAlone && (
+    <button type="button" className="link" onClick={onAlone}>
+      Ask without the earlier questions
+    </button>
+  );
+
   return (
     <article className={answer.status}>
       <h3>{asked}</h3>
       {answer.question !== asked && (
         <p className="understood">
-          Understood as: <q>{answer.question}</q>{" "}
-          {onAlone && (
-            <button type="button" className="link" onClick={onAlone}>
-              Ask without the earlier questions
-            </button>
-          )}
+          Understood as: <q>{answer.question}</q> {again}
         </p>
       )}
       <section>
@@ -76,6 +77,9 @@ export function Exchange({ asked, answer, leftOut, onAlone, onOpen }: Props) {
           )}
         </div>
         {status && <p className="status">{status}</p>}
+        {answer.status === "needs_clarification" && answer.question === asked && again && (
+          <p className="understood">{again}</p>
+        )}
       </section>
       {sources.length > 0 && (
         <section>

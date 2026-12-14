@@ -38,7 +38,8 @@ a model can word an answer differently.
 - **Labels come from models.** No person checked the benchmark, so its scores show agreement between models.
 - **Words with two meanings.** "Flood reports" is read sometimes as the type Flood only, and sometimes with flash and
   coastal floods. The answer shows the filter that was used.
-- **Follow-ups.** A complete new question after another one is sometimes asked back without need.
+- **Follow-ups.** A new question without the word "report" can still be read as a follow-up. The answer shows how it was
+  understood, and a button asks it again on its own.
 - **Free models.** OpenRouter allows 50 free requests a day, or 1,000 after buying $10 of credit once. After that the
   app uses paid Claude Haiku, about $0.0005 a question. Set `PAID_MODEL=none` to use only free tools. Ollama has no
   limit and sends nothing out, but is slower.
