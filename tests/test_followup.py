@@ -232,7 +232,8 @@ def test_a_reply_to_the_question_back_is_not_asked_again(prepared):  # noqa: F81
     [
         "How many reports are there",
         "How many reports are there in total?",
-        "What was the highest reported wind speed?",
+        "What was the highest  reported\nwind speed?",
+        "Which reports contain hail?",
         "Which reports mention damaged mobile homes?",
         "Which state has the most tornado reports?",
         "Were there any reports with more than 2 deaths and hail?",
@@ -253,6 +254,9 @@ def test_a_complete_question_is_not_read_as_a_follow_up(prepared, message):  # n
         "How many reports in May?",
         "How many were hail reports?",
         "Which of the states had hail reports?",
+        "How many reports in your list had deaths?",
+        "How many of the 14 reports had deaths?",
+        "Do the 14 reports mention hail?",
         "What about reports from Texas?",
         "How many of those reports had injuries?",
         "How many of the reports had injuries?",
@@ -277,8 +281,11 @@ def test_a_report_id_names_no_state(prepared):  # noqa: F811
     assert standalone("And the highest wind?", [last], prepared.connection, script) == question
 
 
-def test_a_reply_to_the_app_is_not_a_new_question(prepared):  # noqa: F811
-    asked = Turn(question="What about Texas?", answer="Do you mean tornado reports, or all?")
+@pytest.mark.parametrize(
+    "answer", ["Do you mean tornado reports, or all?", "Please choose damage or deaths."]
+)
+def test_a_reply_to_the_app_is_not_a_new_question(prepared, answer):  # noqa: F811
+    asked = Turn(question="What about Texas?", answer=answer)
     script = Script(reply("x", "Which one?"))
     with pytest.raises(NeedsClarification, match="Which one"):
         standalone("Are all reports possible?", [TORNADO, asked], prepared.connection, script)

@@ -118,7 +118,7 @@ ASKS_BACK = "Should the answer cover only {}, or also others?"
 # A whole sentence about the reports, such as "Which reports mention hail?", is a new question.
 # "Which reports?", "How many were hail reports?" and "How many deaths were reported?" can still
 # belong to the last one.
-_VERB = r"(?:is|are|was|were|has|have|had|do|does|did|mentions?|describes?|says?)"
+_VERB = r"(?:is|are|was|were|has|have|had|do|does|did|mentions?|describes?|contains?|says?)"
 _COMPLETE = re.compile(
     rf"(?=.*\b{_VERB}\b)"
     rf"(?:(?:which|how (?:many|much))\b(?! (?:of|{_VERB})\b)|what\b(?! about\b)"
@@ -129,11 +129,15 @@ _COMPLETE = re.compile(
 )
 _REFERS = re.compile(
     r"\b(?:it|its|that|this|those|these|them|they|their|ones?|same|others?|also|too|instead|else"
-    r"|again|now|then|only|just|next|previous|rest|remaining|above|such|the (?:reports?|reported"
+    r"|again|now|then|only|just|next|previous|rest|remaining|above|such|your?|listed|earlier"
+    r"|of the|the (?:\d+|first|last|reports?|reported"
     r"|states?|count(?:y|ies)|months?|days?|events?|storms?|tornado(?:e?s)?)"
     r"|(?<!are )(?<!is )(?<!were )(?<!was )there)\b",
     re.I,
 )
+
+# `render.scope` ends every answer from the reports with this line. A question of the app has none.
+_FILTER_LINE = re.compile(r"^(?:Filters: |Covers all )", re.M)
 
 
 class Date(NamedTuple):
@@ -412,8 +416,9 @@ def _dropped(message: str, question: str, history: Sequence[Turn]) -> str | None
 
 def _is_new(message: str, last: str) -> bool:
     """Whether a message is a question of its own, and not a reply to a question of the app."""
-    if last.rstrip().endswith("?") and last != NOT_UNDERSTOOD:
+    if not _FILTER_LINE.search(last) and last != NOT_UNDERSTOOD:
         return False
+    message = " ".join(message.split())
     return bool(_COMPLETE.match(message)) and not _REFERS.search(message)
 
 

@@ -77,7 +77,7 @@ export function App() {
     request.current = controller;
     input.current!.focus(); // a suggestion or retry button goes away
     setWaiting({ question, alone });
-    setDraft("");
+    if (text === draft) setDraft(""); // a button leaves a typed question in place
     const history = (alone ? [] : turns)
       .slice(-TURNS_SENT)
       .map(({ answer }) => ({ question: answer.question, answer: answer.answer }));
