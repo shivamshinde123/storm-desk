@@ -3,6 +3,7 @@
 The model only rewrites. The answer carries the question that was used, so the user can see a
 wrong reading. The checks stop the mistakes that plain forms can show: a condition of the user
 that got lost, and a detail that nobody mentioned. If the meaning stays open, the user is asked.
+A message that is surely a question of its own does not reach the model.
 """
 
 import datetime as dt
@@ -114,10 +115,22 @@ _COUNTY = re.compile(rf"(?:{_STATE.pattern})(?=,? (?:County|Parish|City|River)\b
 _EXCLUDES = re.compile(r"\b(?:not|except|excluding|outside|other than|without)\b", re.I)
 ASKS_BACK = "Should the answer cover only {}, or also others?"
 
-# "How many reports are there in total?" needs nothing from the conversation.
-_ALL_REPORTS = re.compile(r"\breports?\b.*\b(?:in total|altogether|overall|in all)\b", re.I)
+# A whole sentence about the reports, such as "Which reports mention hail?", is a new question.
+# "Which reports?", "How many were hail reports?" and "How many deaths were reported?" can still
+# belong to the last one.
+_VERB = r"(?:is|are|was|were|has|have|had|do|does|did|mentions?|describes?|says?)"
+_COMPLETE = re.compile(
+    rf"(?=.*\b{_VERB}\b)"
+    rf"(?:(?:which|how (?:many|much))\b(?! (?:of|{_VERB})\b)|what\b(?! about\b)"
+    r"|(?:is|are|was|were) there\b|(?:do|does|did)\b).*"
+    r"\b(?:reports?"
+    r"|(?:highest|lowest|largest|biggest|smallest|strongest|average|total) reported)\b",
+    re.I,
+)
 _REFERS = re.compile(
-    r"\b(?:it|its|that|this|those|these|them|they|their|ones?|same|others?|and|but"
+    r"\b(?:it|its|that|this|those|these|them|they|their|ones?|same|others?|also|too|instead|else"
+    r"|again|now|then|only|just|next|previous|rest|remaining|above|such|the (?:reports?|reported"
+    r"|states?|count(?:y|ies)|months?|days?|events?|storms?|tornado(?:e?s)?)"
     r"|(?<!are )(?<!is )(?<!were )(?<!was )there)\b",
     re.I,
 )
@@ -396,6 +409,13 @@ def _dropped(message: str, question: str, history: Sequence[Turn]) -> str | None
     return f"{event}reports{state}{period}"
 
 
+def _is_new(message: str, last: str) -> bool:
+    """Whether a message is a question of its own, and not a reply to a question of the app."""
+    if last.rstrip().endswith("?") and last != NOT_UNDERSTOOD:
+        return False
+    return bool(_COMPLETE.match(message)) and not _REFERS.search(message)
+
+
 def _places(answer: str, connection: duckdb.DuckDBPyConnection) -> str:
     """Return where and when the reports in an answer were. Its text often leaves that out."""
     ids = list(dict.fromkeys(re.findall(r"\b[A-Z]+-\d+\b", answer)))
@@ -418,6 +438,8 @@ def standalone(
     provider: Provider,
 ) -> str:
     """Return the complete question behind a message, or raise NeedsClarification."""
+    if _is_new(message, history[-1].answer):
+        return message  # a model could add conditions of the conversation
     conversation = "\n\n".join(
         f"User: {turn.question}\nAnswer: {answer}{_places(answer, connection)}"
         for turn in history
@@ -461,7 +483,5 @@ def standalone(
                 "Return the complete corrected JSON object.",
             },
         ]
-    if _ALL_REPORTS.search(message) and not _REFERS.search(message):
-        return message
     log.warning("no complete question for a follow-up: %s", problem)
     raise NeedsClarification(NOT_UNDERSTOOD)

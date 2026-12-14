@@ -14,11 +14,12 @@ type Props = {
   asked: string;
   answer: Answer;
   leftOut: boolean; // the page lists the reports that this answer leaves out
+  onAlone?: () => void; // asks the question again without the conversation
   onOpen: (id: string, cited: Evidence[]) => void;
 };
 
 /** One question with its answer, evidence, filter and limits, each under its own title. */
-export function Exchange({ asked, answer, leftOut, onOpen }: Props) {
+export function Exchange({ asked, answer, leftOut, onAlone, onOpen }: Props) {
   const { sources, limitations } = answer;
   const status = STATUS[answer.status];
   const { body, filter } = parts(answer.answer);
@@ -48,7 +49,12 @@ export function Exchange({ asked, answer, leftOut, onOpen }: Props) {
       <h3>{asked}</h3>
       {answer.question !== asked && (
         <p className="understood">
-          Understood as: <q>{answer.question}</q>
+          Understood as: <q>{answer.question}</q>{" "}
+          {onAlone && (
+            <button type="button" className="link" onClick={onAlone}>
+              Ask without the earlier questions
+            </button>
+          )}
         </p>
       )}
       <section>

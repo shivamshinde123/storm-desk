@@ -36,7 +36,7 @@ export function App() {
   const [reports, setReports] = useState<ReportRow[]>();
   const [loadError, setLoadError] = useState<string>();
   const [turns, setTurns] = useState<{ asked: string; answer: Answer }[]>([]);
-  const [waiting, setWaiting] = useState<{ question: string; error?: string }>();
+  const [waiting, setWaiting] = useState<{ question: string; alone?: boolean; error?: string }>();
   const [draft, setDraft] = useState("");
   const [viewed, setViewed] = useState<{ id: string; cited: Evidence[] }>();
   const request = useRef<AbortController>(null);
@@ -69,15 +69,16 @@ export function App() {
     else newest.scrollIntoView({ block: "nearest" });
   }, [started, latest, waiting]);
 
-  async function ask(text: string) {
+  /** Send a question, without the conversation if it stands `alone`. */
+  async function ask(text: string, alone = false) {
     const question = text.trim();
     if (!question || loading) return;
     const controller = new AbortController();
     request.current = controller;
     input.current!.focus(); // a suggestion or retry button goes away
-    setWaiting({ question });
+    setWaiting({ question, alone });
     setDraft("");
-    const history = turns
+    const history = (alone ? [] : turns)
       .slice(-TURNS_SENT)
       .map(({ answer }) => ({ question: answer.question, answer: answer.answer }));
     try {
@@ -88,7 +89,7 @@ export function App() {
       if (answer.status === "needs_clarification") input.current!.focus();
       if (!reports) load();
     } catch (error) {
-      if (!controller.signal.aborted) setWaiting({ question, error: (error as Error).message });
+      if (!controller.signal.aborted) setWaiting({ question, alone, error: (error as Error).message });
     }
   }
 
@@ -182,6 +183,9 @@ export function App() {
                 key={turn.answer.trace_id}
                 {...turn}
                 leftOut={turn.answer === matched && leftOut.length > 0}
+                onAlone={
+                  turn.answer === latest && !waiting ? () => ask(turn.asked, true) : undefined
+                }
                 onOpen={openReport}
               />
             ))}
@@ -189,7 +193,10 @@ export function App() {
               <article>
                 <h3>{waiting.question}</h3>
                 {waiting.error ? (
-                  <Failure message={waiting.error} onRetry={() => ask(waiting.question)} />
+                  <Failure
+                    message={waiting.error}
+                    onRetry={() => ask(waiting.question, waiting.alone)}
+                  />
                 ) : (
                   <div className="checking">
                     <p>Checking the supplied reports…</p>
