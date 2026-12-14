@@ -60,9 +60,11 @@ A road that is only flooded or closed is not damaged. Yellow words are the AI's 
 """
 TAIL = """<script>
 const key = "storm-desk-hand-check";
-const marks = JSON.parse(localStorage.getItem(key) || "{}");
+const read = () => JSON.parse(localStorage.getItem(key) || "{}");
+let marks = read();
 const get = id => document.getElementById(id);
 const inputs = [...document.querySelectorAll("section input, textarea")];
+const known = new Set(inputs.map(i => i.name));  // marks of earlier records stay, but do not count
 const sections = [...document.querySelectorAll("section")];
 const lines = sections.map(s =>
   [...new Set([...s.querySelectorAll("input")].map(i => i.name))]);
@@ -84,7 +86,8 @@ function show(n) {
   const done = sections.filter((s, i) => !open(i)).length;
   get("left").textContent = `${done} of ${sections.length} reports checked`;
 }
-function keep() {
+function keep(changes) {  // reads first, since another tab may have added marks
+  marks = {...read(), ...changes};
   localStorage.setItem(key, JSON.stringify(marks));
   show(at);
 }
@@ -93,22 +96,24 @@ function nextOpen() {
   show(order.find(open) ?? at);
   scrollTo(0, 0);
 }
-for (const i of inputs) i.addEventListener("input", () => { marks[i.name] = i.value; keep(); });
+for (const i of inputs) i.addEventListener("input", () => keep({[i.name]: i.value}));
+addEventListener("focus", () => { marks = read(); show(at); });
 get("next").addEventListener("click", () => {
-  for (const name of lines[at]) marks[name] ||= "right";
-  keep();
+  marks = read();
+  keep(Object.fromEntries(lines[at].filter(n => !marks[n]).map(n => [n, "right"])));
   nextOpen();
 });
 get("back").addEventListener("click", () => { show(at - 1); scrollTo(0, 0); });
 get("jump").addEventListener("change", () => { show(get("jump").selectedIndex); scrollTo(0, 0); });
 get("save").addEventListener("click", () => {
   const cell = text => `"${text.replaceAll('"', '""')}"`;
-  const rows = Object.entries(marks).map(([name, mark]) => {
+  marks = read();
+  const rows = [...known].filter(name => marks[name]).map(name => {
     const [id, field, ...value] = name.split("|");
-    return [id, field, value.join("|"), mark].map(cell).join(",");
+    return [id, field, value.join("|"), marks[name]].map(cell).join(",");
   });
   const link = document.createElement("a");
-  const file = new Blob(["id,field,value,mark\\n" + rows.sort().join("\\n")], {type: "text/csv"});
+  const file = new Blob(["id,field,value,mark\\n" + rows.join("\\n")], {type: "text/csv"});
   link.href = URL.createObjectURL(file);
   link.download = "hand-check.csv";
   link.click();
@@ -116,17 +121,19 @@ get("save").addEventListener("click", () => {
 get("load").addEventListener("change", async () => {
   const cells = [...(await get("load").files[0].text()).matchAll(/"((?:[^"]|"")*)"/g)]
     .map(c => c[1].replaceAll('""', '"'));
-  let found = 0;
+  marks = read();
+  const loaded = {};
+  let kept = 0;
   for (let n = 0; n + 3 < cells.length; n += 4) {
     const name = cells.slice(n, n + 3).join("|");
-    if (inputs.some(i => i.name === name)) {
-      marks[name] = cells[n + 3];
-      found += 1;
-    }
+    if (!known.has(name)) continue;
+    if (!(name in marks)) loaded[name] = cells[n + 3];
+    else if (marks[name] !== cells[n + 3]) kept += 1;
   }
   get("load").value = "";
-  alert(found ? `${found} marks loaded` : "No marks found. Use the file as this page saved it.");
-  keep();
+  keep(loaded);
+  alert(`${Object.keys(loaded).length} marks loaded.`
+    + (kept ? ` ${kept} differ from the marks in this browser, which were kept.` : ""));
   nextOpen();
 });
 nextOpen();

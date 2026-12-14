@@ -197,4 +197,4 @@ A second check found that three of these fixes were still too narrow: overlappin
 
 > I want to check all 300 records for extraction, not just 3 and I meant this manually
 
-The page for the check had 30 random reports. It now shows all 300, one at a time.
+The page for the check had 30 random reports. It now shows all 300, one at a time. GPT-6.2 Sol High reported four findings. Three were fixed: a second open tab or an old CSV could overwrite newer marks, and the CSV could hold marks of earlier records. The fourth needs a report ID with a `|`, which the supplied reports do not have.
