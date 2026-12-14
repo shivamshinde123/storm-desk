@@ -200,8 +200,8 @@ finish, so the limit can be passed by a few cents. Without `--credits` nothing i
 in `:free` work. Everything stays in `data/evaluation/`, and a stopped run continues.
 
 To check records yourself, run `uv run python -m evaluation.hand_check`. It writes
-`data/evaluation/hand-check.html`, a page with 30 random reports next to their records. It keeps your marks in the
-browser and saves them as a CSV file.
+`data/evaluation/hand-check.html`, a page that shows each report next to its record. It keeps your marks in the
+browser, and saves and loads them as a CSV file.
 
 ## Check the setup
 

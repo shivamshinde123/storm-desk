@@ -227,7 +227,7 @@ These replace the decisions of issue #28 about the question, the notice and the 
 | Store each reply with a hash of its request. | With two readings, a reply could otherwise answer another question after a rule change. Old checkpoints are not read anymore. | Never. |
 | Improve on every third report and measure on the other 200. | A prompt fits the reports that shaped it. Four event definitions were still corrected after that measurement, so [EVALUATION.md](EVALUATION.md#records) shows both results. | New reports arrive. |
 | Keep damage that the second reading leaves out, if its quote shows it. | A second reading should find more. Without this, a record that only lost entries could replace a better one. | Never. |
-| Let the project owner check 30 random records. | No person has checked the labels so far. | Never. |
+| Let the project owner check all 300 records by hand, instead of 30 at first. | No person has checked the labels so far. The owner wants every record checked, because everything depends on them. | Never. |
 
 ## Open questions for discussion
 
