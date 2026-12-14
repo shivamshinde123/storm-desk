@@ -434,8 +434,12 @@ def test_rejects_counts_of_something_else(text, field, raw):
         ("The driver was uninjured.", "injuries", "The driver"),
         ("He nearly drowned.", "deaths", "He"),
         ("The storm nearly killed the driver.", "deaths", "the driver"),
-        ("The driver was injured.", "injuries", "The driver"),
         ("None of the injuries were life-threatening.", "injuries", "None"),
+        ("The driver said his passengers were injured.", "injuries", "The driver"),
+        ("A driver told police that her passenger was injured.", "injuries", "A"),
+        ("The driver said the passenger was injured.", "injuries", "The driver"),
+        ("Two people were uninjured.", "injuries", "Two"),
+        ("Two people were not injured.", "injuries", "Two"),
         ("No serious injuries were reported.", "injuries", "No"),
     ],
 )
@@ -730,3 +734,95 @@ def test_checks_summary_figures_and_falls_back_to_the_source():
     converted = normalize_summary(text, "Gusts of 55.2 mph felled trees.")
     assert (converted.status, converted.value) == ("failed", "Gusts reached 48 knots in town.")
     assert "55.2" in converted.repairs[0]
+
+
+@pytest.mark.parametrize(
+    ("quote", "damaged"),
+    [
+        ("The road was flooded", False),
+        ("Highway 2 was closed by a mudslide", False),
+        ("Trees blocked the road", False),
+        ("flooding washed out the road", True),
+        ("a section of road surface was removed by flood water", True),
+        ("damage to roads", True),
+        ("Stormwater flooded the road and destroyed a barn", False),
+        ("The road was closed after an uprooted tree fell across it", False),
+        ("Flooding covered the road, and a barn was destroyed", False),
+        ("Flooding destroyed a barn and the road was closed", False),
+        ("A damaged house blocked the road", False),
+        ("The road was flooded and washed out near a farm", True),
+        ("The road near Miller's farm was flooded and damaged", True),
+        ("Flooding damaged homes and roads", True),
+        ("The road was closed after it washed out", True),
+        ("Floodwater gouged deep ruts in the road", True),
+        ("Water covered Road 5 and washed out a section of it", True),
+    ],
+)
+@pytest.mark.parametrize("category", ["roads", "bridges"])
+def test_a_flooded_or_closed_road_is_not_damaged(quote, damaged, category):
+    items = [AssetCandidate(quote=quote, category=category)]
+    result, kept = normalize_damaged(f"{quote}.", items, None)
+    assert (len(kept), bool(result.repairs)) == (damaged, not damaged)
+
+
+@pytest.mark.parametrize(
+    ("quote", "category", "damaged"),
+    [
+        ("Schools were closed", "schools", False),
+        ("People were stuck in vehicles", "vehicles", False),
+        ("Flooded cars were stranded", "vehicles", True),
+        ("The school closed after its roof was torn off", "schools", True),
+    ],
+)
+def test_closed_or_stranded_alone_is_not_damaged(quote, category, damaged):
+    _, kept = normalize_damaged(f"{quote}.", [AssetCandidate(quote=quote, category=category)], None)
+    assert len(kept) == damaged
+
+
+def test_a_denial_of_serious_injuries_does_not_hide_a_count():
+    text = "Two people were injured. None of the injuries were life-threatening."
+    result = count(
+        text,
+        "injuries",
+        ("Two people were injured", "Two"),
+        ("None of the injuries were life-threatening", "None"),
+    )
+    assert (result.status, result.value) == ("known", 2)
+
+
+@pytest.mark.parametrize(
+    ("text", "field", "raw", "value"),
+    [
+        ("They found the bodies of two men.", "deaths", "two", 2),
+        ("Crews treated 20 people who were struck by lightning.", "injuries", "20", 20),
+        ("The driver was injured.", "injuries", "The driver", 1),
+    ],
+)
+def test_counts_casualties_in_other_words(text, field, raw, value):
+    result = count(text, field, (text, raw))
+    assert (result.status, result.value) == ("known", value)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Two people were struck by lightning and walked away unharmed.",
+        "Two people were struck by lightning and died.",
+        "Two people were struck by lightning but walked away unharmed.",
+        "Two people were struck by lightning and were uninjured.",
+    ],
+)
+def test_a_strike_without_injuries_is_not_counted(text):
+    assert count(text, "injuries", (text, "Two")).value is None
+
+
+@pytest.mark.parametrize(
+    ("text", "raw", "value"),
+    [
+        ("A driver carrying passengers was injured.", "A driver", 1),
+        ("Two people were struck by lightning.", "Two", 2),
+        ("Two people were struck by lightning and injured, but nobody was killed.", "Two", 2),
+    ],
+)
+def test_people_who_were_hurt_are_counted(text, raw, value):
+    assert count(text, "injuries", (text, raw)).value == value

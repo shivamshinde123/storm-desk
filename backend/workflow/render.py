@@ -193,10 +193,7 @@ def answer(query: Query, result: Result) -> str:
 def _incomplete(count: int) -> str:
     if not count:
         return ""
-    return (
-        f" For {count:,} of them, extraction was incomplete or its status is unknown, so the text "
-        "may still hold a value."
-    )
+    return f" The text of {count:,} of them may still mention it."
 
 
 def undetermined(query: Query, cohort: Cohort, searched: bool = False) -> list[str]:
@@ -210,8 +207,8 @@ def undetermined(query: Query, cohort: Cohort, searched: bool = False) -> list[s
             "searched too, so check that the cited ones fit the question."
         ]
     return [
-        f"{reports(len(cohort.undetermined))} could not be checked and were left out, because no "
-        f"usable {' or '.join(fields)} was found.{_incomplete(cohort.unresolved)}"
+        f"{reports(len(cohort.undetermined))} left out, because there is no value for "
+        f"{' or '.join(fields)}.{_incomplete(cohort.unresolved)}"
     ]
 
 

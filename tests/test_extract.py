@@ -11,7 +11,7 @@ import pytest
 from backend.ingestion import extract
 from backend.ingestion.extract import extract_report, run_reports
 from backend.llm.ollama import ProviderError
-from backend.schemas.extraction import Identity
+from backend.schemas.extraction import Identity, RawExtraction
 from backend.schemas.storm import SourceReport
 
 TEXT = (
@@ -74,16 +74,26 @@ def reply(**changes):
 BAD_QUOTE = reply(event_quote="an EF1 tornado")
 
 
+def is_second_reading(messages):
+    return messages[-1]["content"].startswith("The record so far:")
+
+
 class FakeProvider:
-    """Return scripted replies in order. Raise a scripted exception."""
+    """Return scripted replies in order. Raise a scripted exception.
+
+    A second reading changes nothing and is not in `calls`, unless `second` holds its reply.
+    """
 
     identity = "fake/model@1"
 
-    def __init__(self, *replies):
-        self.replies = list(replies)
+    def __init__(self, *replies, second=None):
+        self.replies, self.second = list(replies), second
         self.calls, self.schemas = [], []
 
     def chat(self, messages, schema):
+        if is_second_reading(messages):
+            self.request = messages[-1]["content"]
+            return self.second or self.request.splitlines()[1]
         self.calls.append(messages)
         self.schemas.append(schema)
         item = self.replies.pop(0)
@@ -113,7 +123,7 @@ def test_builds_a_scored_record_and_keeps_unresolved_wording(tmp_path):
         "summary": "An EF-1 tornado hit a barn.",
     }
     assert result.status == "partial"  # the hail maximum is unsupported
-    assert result.attempts == 1
+    assert result.attempts == 2  # with the second reading
     assert {n: f.status for n, f in result.fields.items() if f.status != "known"} == {
         "deaths": "not_stated",
         "property_damage_usd": "not_stated",
@@ -143,7 +153,7 @@ def test_a_correction_covers_only_the_open_fields(tmp_path):
     )
     provider = FakeProvider(BAD_QUOTE, fixed)
     result = extract_report(REPORT, provider, tmp_path)
-    assert (result.attempts, result.errors) == (2, [])
+    assert (result.attempts, result.errors) == (3, [])
     assert result.record.event_type.value == "Tornado"
     assert result.record.injuries.value == 0
     _, _, earlier, request = provider.calls[1]
@@ -159,14 +169,14 @@ def test_a_correction_covers_only_the_open_fields(tmp_path):
 def test_an_unusable_first_reply_is_requested_again_in_full(tmp_path):
     provider = FakeProvider(reply(id="T-2"), reply())
     result = extract_report(REPORT, provider, tmp_path)
-    assert (result.attempts, result.record.id) == (2, "T-1")
+    assert (result.attempts, result.record.id) == (3, "T-1")
     assert provider.schemas[1] == extract.SCHEMA
 
 
-def test_stops_after_two_corrections_and_nulls_only_the_unresolved_field(tmp_path):
-    provider = FakeProvider(BAD_QUOTE, BAD_QUOTE, BAD_QUOTE, reply())
+def test_stops_after_a_few_corrections_and_nulls_only_the_unresolved_field(tmp_path):
+    provider = FakeProvider(*[BAD_QUOTE] * 4, reply())
     result = extract_report(REPORT, provider, tmp_path)
-    assert (len(provider.calls), result.attempts) == (3, 3)
+    assert (len(provider.calls), result.attempts) == (4, 5)  # one corrects the second reading
     assert result.status == "partial"
     assert result.fields["event_type"].status == "failed"
     assert result.record.event_type.value is None
@@ -175,9 +185,9 @@ def test_stops_after_two_corrections_and_nulls_only_the_unresolved_field(tmp_pat
 
 
 def test_keeps_the_best_reply_when_a_correction_is_worse(tmp_path):
-    provider = FakeProvider(BAD_QUOTE, "{", reply(id="T-2"))
+    provider = FakeProvider(BAD_QUOTE, "{", reply(id="T-2"), "{")
     result = extract_report(REPORT, provider, tmp_path)
-    assert result.attempts == 3
+    assert result.attempts == 5
     assert result.record.injuries.value == 0
 
 
@@ -216,6 +226,77 @@ def test_flags_a_judgement_that_wording_does_not_confirm(tmp_path):
     assert result.record.event_type.value == "Flood"
 
 
+# --- The second reading
+
+
+def test_a_second_reading_adds_what_the_first_one_missed(tmp_path):
+    provider = FakeProvider(reply(damaged=[]), second=reply())
+    result = extract_report(REPORT, provider, tmp_path)
+    assert [item.value for item in result.record.damaged] == ["farm buildings"]
+    assert "- damaged has no farm buildings, but the narrative has: barn\n" in provider.request
+
+
+def test_word_checks_ask_but_never_fill_in_a_value(tmp_path):
+    provider = FakeProvider(reply(damaged=[]))
+    assert extract_report(REPORT, provider, tmp_path).record.damaged == []
+    assert "farm buildings, but the narrative has: barn" in provider.request
+    empty = RawExtraction.model_validate_json(reply(damaged=[], injuries=[], wind=[]))
+    assert extract.normalize.doubts(TEXT, empty) == [
+        "damaged has no farm buildings, but the narrative has: barn",
+        "wind is empty, but the narrative has: knots",
+        "injuries is empty, but the narrative has: injuries",
+    ]
+    flood = RawExtraction.model_validate_json(reply(event_type="Flood"))
+    assert extract.normalize.doubts(TEXT, flood) == [
+        "event_type is Flood, but event_quote has no words for that"
+    ]
+
+
+def test_a_second_reading_cannot_drop_damage_that_a_quote_shows(tmp_path):
+    report = dataclasses.replace(REPORT, text=TEXT + " It destroyed a shed. A car was seen.")
+    shed = {"quote": "It destroyed a shed", "category": "farm buildings"}
+    car = {"quote": "A car was seen", "category": "vehicles"}
+    provider = FakeProvider(reply(damaged=[shed, car]), second=reply(damaged=[]))
+    result = extract_report(report, provider, tmp_path)
+    assert [item.value for item in result.record.damaged] == ["farm buildings"]
+    both = dataclasses.replace(REPORT, text=TEXT + " It destroyed a barn and damaged two trucks.")
+    barn = {"quote": "It destroyed a barn and damaged two trucks", "category": "farm buildings"}
+    trucks = {"quote": "damaged two trucks", "category": "vehicles"}
+    provider = FakeProvider(reply(damaged=[barn]), second=reply(damaged=[trucks]))
+    result = extract_report(both, provider, tmp_path / "both")
+    assert {item.value for item in result.record.damaged} == {"farm buildings", "vehicles"}
+    moved = reply(damaged=[shed | {"category": "other"}])
+    provider = FakeProvider(reply(damaged=[shed]), second=moved)
+    result = extract_report(report, provider, tmp_path / "moved")
+    assert [item.value for item in result.record.damaged] == ["other"]
+
+
+@pytest.mark.parametrize("second", ["{", BAD_QUOTE, reply(id="T-2"), reply(summary="")])
+def test_a_worse_second_reading_is_not_used(tmp_path, second):
+    provider = FakeProvider(reply(), "{", second=second)
+    result = extract_report(REPORT, provider, tmp_path)
+    assert result.record == extract_report(REPORT, FakeProvider(reply()), tmp_path / "x").record
+
+
+def test_a_stored_reply_answers_only_its_own_request(tmp_path, monkeypatch):
+    extract_report(REPORT, FakeProvider(reply()), tmp_path)
+    monkeypatch.setattr(extract.normalize, "doubts", lambda *_: ["another hint"])
+    provider = FakeProvider(second=reply(damaged=[]))
+    assert extract_report(REPORT, provider, tmp_path).record.damaged == []
+    assert provider.calls == []  # the first reading was kept
+
+
+def test_a_skipped_correction_does_not_ask_for_the_second_reading_again(tmp_path, monkeypatch):
+    extract_report(REPORT, FakeProvider(BAD_QUOTE, reply()), tmp_path)
+    path = saved(tmp_path)
+    content = json.loads(path.read_text("utf-8"))
+    content["replies"].insert(1, ["an earlier correction", "{}"])
+    path.write_text(json.dumps(content), "utf-8")
+    monkeypatch.setattr(FakeProvider, "chat", None)
+    assert extract_report(REPORT, FakeProvider(), tmp_path).attempts == 3
+    assert len(json.loads(path.read_text("utf-8"))["replies"]) == 3
+
+
 # --- Checkpoints
 
 
@@ -232,7 +313,7 @@ def test_resumes_an_interrupted_repair(tmp_path):
     assert json.loads(saved(tmp_path).read_text("utf-8"))["result"] is None
     provider = FakeProvider(reply())
     result = extract_report(REPORT, provider, tmp_path)
-    assert (len(provider.calls), result.attempts) == (1, 2)
+    assert (len(provider.calls), result.attempts) == (1, 3)
 
 
 @pytest.mark.parametrize("change", ["text", "model", "prompt", "schema"])
@@ -299,11 +380,14 @@ def test_checkpoint_writers_use_separate_temporary_files(tmp_path, monkeypatch):
 
     monkeypatch.setattr(extract.os, "replace", synchronized_replace)
     with ThreadPoolExecutor(max_workers=2) as workers:
-        writes = [workers.submit(extract._save, path, identity, [reply], None) for reply in ("a", "b")]
+        writes = [
+            workers.submit(extract._save, path, identity, [("request", reply)], None)
+            for reply in ("a", "b")
+        ]
         for write in writes:
             write.result()
 
-    assert extract._load_replies(path, identity) in (["a"], ["b"])
+    assert extract._load_replies(path, identity) in ([("request", "a")], [("request", "b")])
     assert list(tmp_path.iterdir()) == [path]
 
 

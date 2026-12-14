@@ -23,7 +23,7 @@ from backend import store
 from backend.ingestion.extract import CHECKPOINTS, Provider, describe, run_reports, write_atomic
 from backend.ingestion.load import load_reports
 from backend.llm.ollama import ProviderError
-from backend.llm.provider import from_env
+from backend.llm.provider import for_extraction, from_env
 from backend.schemas.extraction import ExtractionResult
 from backend.schemas.storm import SourceReport, StormRecord, validate_against_source
 
@@ -240,6 +240,7 @@ def _extract(
             unfinished[line["status"]].append(run.report_id)
         else:
             results.append(run.result)
+    print(json.dumps({"spent": round(getattr(provider, "spent", 0.0), 4)}), flush=True)
     if len(results) == len(reports):
         return results
     print(json.dumps({"published": False, "statuses": statuses, **unfinished}))
@@ -268,7 +269,9 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError(f"the published set does not hold {args.expected_reports} reports")
         else:
             results = provider = None
-            if not args.from_export or os.environ.get("EMBED_MODEL", "").strip():
+            if not args.from_export:
+                provider = for_extraction()
+            elif os.environ.get("EMBED_MODEL", "").strip():
                 provider = from_env()
             if not args.from_export:
                 results = _extract(args.source, args.checkpoints, args.expected_reports, provider)

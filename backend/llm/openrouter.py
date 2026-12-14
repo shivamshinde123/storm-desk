@@ -1,6 +1,7 @@
 """Chat and embed with free models hosted by OpenRouter. Prompts leave this machine.
 
 While the free limit is used up, questions go to a paid Claude Haiku or Sonnet model instead.
+The extraction can use such a paid model from the start.
 """
 
 import http.client
@@ -13,6 +14,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Sequence
+from copy import copy
 from email.utils import parsedate_to_datetime
 from typing import Any
 
@@ -57,6 +59,7 @@ class OpenRouterProvider:
     needs = "structured_outputs"  # the model must support this parameter
     options: dict[str, Any] = OPTIONS
     free_only = True  # refuse a model without a free version
+    variable = "APP_MODEL"
 
     def __init__(
         self,
@@ -108,10 +111,12 @@ class OpenRouterProvider:
 
     @classmethod
     def from_env(cls) -> "OpenRouterProvider":
-        model = os.environ.get("APP_MODEL", "").strip()
+        model = os.environ.get(cls.variable, "").strip()
         key = os.environ.get("OPENROUTER_API_KEY", "").strip()
         if not model or len(key.split()) != 1:  # a broken header error would show the key
-            raise ProviderError("set OPENROUTER_API_KEY, and APP_MODEL to a free OpenRouter model")
+            raise ProviderError(
+                f"set OPENROUTER_API_KEY, and {cls.variable} to a free OpenRouter model"
+            )
         paid = os.environ.get("PAID_MODEL", "").strip() or PAID_MODEL
         return cls(
             model,
@@ -182,19 +187,19 @@ class OpenRouterProvider:
         self, path: str, body: dict[str, Any], paid: dict[str, Any], prices: dict[str, float]
     ) -> dict[str, Any]:
         """Send to the free model. At its limit, send with the changes in `paid` if allowed."""
-
-        def priced(changes: dict[str, Any], prices: dict[str, float]) -> dict[str, Any]:
-            provider = body.get("provider", {}) | {"max_price": prices}
-            changed = body | changes | {"provider": provider}
-            return {name: value for name, value in changed.items() if value is not None}
-
         free = dict.fromkeys(prices or MAX_PRICE["haiku"], 0)
         try:
-            return self._request(path, priced({}, free))
+            return self._request(path, self._priced(body, free))
         except LimitReached:
             if not self.paid_model or not self.may_pay():
                 raise
-        return self._request(path, priced(paid, prices), True)
+        return self._request(path, self._priced(body | paid, prices), True)
+
+    @staticmethod
+    def _priced(body: dict[str, Any], prices: dict[str, float]) -> dict[str, Any]:
+        """Set the highest price, and leave out what the model does not accept."""
+        body = body | {"provider": body.get("provider", {}) | {"max_price": prices}}
+        return {name: value for name, value in body.items() if value is not None}
 
     def _pay(self, path: str, body: dict[str, Any]) -> tuple[int, Any, dict[str, Any]]:
         """Send one paid request and note its cost. A request that fails late can cost too."""
@@ -277,6 +282,32 @@ class OpenRouterProvider:
                 code = code if isinstance(code, int) and code not in (200, 429) else 502
                 return code, headers, {"error": failure, "usage": reply.get("usage")}
         return status, headers, reply
+
+
+class ExtractionProvider(OpenRouterProvider):
+    """The model in EXTRACTION_MODEL: free, or a Claude Haiku or Sonnet that is paid at once."""
+
+    free_only = False
+    variable = "EXTRACTION_MODEL"
+
+    def __init__(self, model: str, *args: Any, paid_model: str = "", **more: Any) -> None:
+        paid = not model.endswith(":free")
+        if paid and not PAID_MODELS.fullmatch(model):
+            raise ProviderError(
+                f"{self.variable} must end in :free, or be a Claude Haiku or Sonnet, not {model!r}"
+            )
+        # A free model stays free: at its limit, the report waits for the next run.
+        super().__init__(model, *args, paid_model=model if paid else "", **more)
+        self.may_pay = lambda: paid  # naming a paid model is the consent
+
+    def _post(
+        self, path: str, body: dict[str, Any], paid: dict[str, Any], prices: dict[str, float]
+    ) -> dict[str, Any]:
+        if body["model"] != self.paid_model:  # a free model, or embeddings, which stay free
+            free = copy(self)
+            free.paid_model = ""
+            return super(ExtractionProvider, free)._post(path, body, paid, prices)
+        return self._request(path, self._priced(body | paid, prices), True)
 
 
 def _failure(error: urllib.error.HTTPError) -> dict[str, Any]:

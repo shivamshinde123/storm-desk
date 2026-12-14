@@ -100,6 +100,7 @@ class Work:
         }
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(module, "from_env", from_env)
+            patch.setattr(module, "for_extraction", from_env)
             return main([*options, *(str(part) for pair in paths.items() for part in pair)])
 
     def open(self):
@@ -125,7 +126,7 @@ def original(tmp_path_factory):
             rows.writerow([i, "Testland", "Example", "2025-01-02", "03:04", lat, lon, narrative(i)])
     provider = FakeProvider()
     assert work.run(provider=provider) == 0
-    assert provider.calls == 300
+    assert provider.calls == 600  # each report is read twice
     return work
 
 
@@ -220,7 +221,7 @@ def test_an_incomplete_run_publishes_nothing_and_resumes(resumable, capsys, kind
 
     again = FakeProvider()
     assert work.run(provider=again) == (0 if kind == "offline" else 1)
-    assert again.calls == (1 if kind == "offline" else 0)  # only the pending report
+    assert again.calls == (2 if kind == "offline" else 0)  # only the pending report
 
 
 def test_an_incomplete_run_keeps_the_published_set(resumable):

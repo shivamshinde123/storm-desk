@@ -21,6 +21,7 @@ from backend.schemas.extraction import (
     Measurement,
     MoneyCandidate,
     RatingCandidate,
+    RawExtraction,
     Reading,
 )
 from backend.schemas.storm import DamagedAsset, EventType, Summary
@@ -539,10 +540,10 @@ def _one_amount(text: str, readings: list[Reading]) -> FieldResult:
 _CASUALTY = {
     "deaths": re.compile(
         r"fatal|\bdeaths?\b(?! valley)|\bdead\b|\bdie[ds]?\b|kill|drown|perish|deceased"
-        r"|\blost (?:his|her|their) li(?:fe|ves)\b",
+        r"|\blost (?:his|her|their) li(?:fe|ves)\b|\bbod(?:y|ies) of\b(?! water)",
         re.I,
     ),
-    "injuries": re.compile(r"injur|\bhurt\b|wounded", re.I),
+    "injuries": re.compile(r"injur|\bhurt\b|wounded|struck by lightning", re.I),
 }
 _CASUALTY_MENTION = {
     "deaths": re.compile(
@@ -552,6 +553,7 @@ _CASUALTY_MENTION = {
     ),
     "injuries": re.compile(r"\binjur(?:y|ies|ed|ing)\b", re.I),
 }
+_DENIES_SOME = "denies only some casualties"
 _ZERO = ("no", "none", "zero", "0", "no one", "nobody", "without")
 _NOT_ALL = re.compile(
     r"\b(?:serious|major|critical|severe|significant|life[\s-]threatening|other|additional"
@@ -593,6 +595,22 @@ _NEGATED_PERSON = re.compile(
 )
 _COORDINATED_PERSON = re.compile(
     rf"\b(?:and|or)\s+(?:[\w-]+\s+){{0,3}}?(?:{_DEATH_PERSON}s?|people|men|women|children)\b",
+    re.I,
+)
+# Being struck is an injury, unless the sentence tells another outcome and no injury.
+_OTHER_OUTCOME = re.compile(
+    r"\b(?:un(?:harmed|injured|hurt)|not (?:hurt|injured|harmed)|no injur\w+|died|dead|killed)\b"
+    r"|without injur",
+    re.I,
+)
+_HURT = re.compile(r"(?<!un)(?<!not )(?<!no )(?<!without )(?:\binjur|\bhurt\b|wounded)", re.I)
+_NOT_HURT = re.compile(r"\bnot(?:\s+\w+ly)?\s*$|\bun$", re.I)
+# "The driver said his passengers were injured" counts other people.
+_OTHER_PEOPLE = re.compile(
+    rf"\b(?:{_DEATH_PERSON}s|people|men|women|children|others)\s+(?:were|are|had)\b"
+    rf"|\b(?:his|her|their|another)\s+(?:[\w-]+\s+){{0,2}}?{_DEATH_PERSON}\b"
+    r"|\b(?:said|says|told|reported|stated|confirmed)\b.*"
+    rf"\b(?:{_DEATH_PERSON}s?|people|men|women|children|others)\s+(?:was|were|is|are|had)\b",
     re.I,
 )
 _COUNTED = re.compile(
@@ -638,7 +656,7 @@ def _count(text: str, item: CountCandidate, field: str) -> Reading:
         if raw.lower() == "one" and quote[:start].lower().endswith("no "):
             continue
         article_person = _A_PERSON.match(quote, start)
-        described = _DESCRIBED_PERSON.match(quote, start) if field == "deaths" else None
+        described = _DESCRIBED_PERSON.match(quote, start)
         person = article_person or described
         if person:
             end = max(end, person.end())  # past an age, as in "an 18 year old male"
@@ -656,20 +674,29 @@ def _count(text: str, item: CountCandidate, field: str) -> Reading:
                 continue
             between = ""
             casualty_wording = preceding
+            hit = target.search(preceding)
+        if "lightning" in hit[0].lower():
+            sentence = _sentence(text, (offset + start, offset + end))
+            if _OTHER_OUTCOME.search(sentence) and not _HURT.search(sentence):
+                note = "the sentence gives another outcome of the lightning strike"
+                return Reading(quote=quote, status="ambiguous", note=note)
         if raw.lower() in _ZERO:
             if _NOT_ALL.search(between):
-                return Reading(quote=quote, status="ambiguous", note="denies only some casualties")
+                return Reading(quote=quote, status="ambiguous", note=_DENIES_SOME)
             return Reading(quote=quote, status="known", value=Decimal(0))
         if person:
             prefix = text[max(0, offset + start - 64) : offset + start]
             if _NOT_A_CASUALTY.search(casualty_wording) or _NEGATED_PERSON.search(prefix):
                 note = "the wording denies or qualifies the casualty"
                 return Reading(quote=quote, status="ambiguous", note=note)
-            if described and _COORDINATED_PERSON.search(between):
+            if _OTHER_PEOPLE.search(between) or (described and _COORDINATED_PERSON.search(between)):
                 note = "the wording describes multiple possible casualties"
                 return Reading(quote=quote, status="ambiguous", note=note)
             note = _DESCRIBED if described and not article_person else None
             return Reading(quote=quote, status="known", value=Decimal(1), note=note)
+        if _NOT_HURT.search(between):
+            note = "the wording denies the casualties"
+            return Reading(quote=quote, status="ambiguous", note=note)
         if _THING.search(between):
             continue
         value = parse_number(raw)
@@ -689,7 +716,11 @@ def _count(text: str, item: CountCandidate, field: str) -> Reading:
 def normalize_count(text: str, items: list[CountCandidate], field: str) -> FieldResult:
     if not items and (mention := _CASUALTY_MENTION[field].search(text)):
         return _unlisted([], [mention[0]])
-    result = _one_amount(text, [_qualified(item, _count(text, item, field)) for item in items])
+    readings = [_qualified(item, _count(text, item, field)) for item in items]
+    if any(reading.status == "known" for reading in readings):
+        # "None of the injuries were life-threatening" does not question a count beside it.
+        readings = [reading for reading in readings if reading.note != _DENIES_SOME]
+    result = _one_amount(text, readings)
     if result.status == "known":
         needs_review = any(
             _DESCRIBED in note or _RESTORED_CASING in note for note in result.notes
@@ -865,11 +896,12 @@ _ASSET_WORDS: dict[str, str] = {
     "homes": r"\b(?:homes?|houses?|residen\w+|apartments?|cabins?)\b",
     "mobile homes": r"mobile home|manufactured|double.?wide|single.?wide",
     "businesses": r"business|\bstores?\b|\bshops?\b|restaurant|office|commercial|warehouse|hotel"
-    r"|motel|industrial",
+    r"|motel|industrial|factory|gas station",
     "schools": r"school|college|university",
     "churches": r"church|chapel|temple|mosque|synagogue",
     "farm buildings": r"\bbarns?\b|silo|farm|outbuilding|grain bin|coop\b|\bsheds?\b",
-    "vehicles": r"vehicle|\bcars?\b|truck|trailer|camper|\brvs?\b|windshield|motorcycle|\bbus",
+    "vehicles": r"vehicle|\bcars?\b|truck|trailer|camper|\brvs?\b|windshield|motorcycle|\bbus"
+    r"|fire engine|aircraft|airplane",
     "trees": r"\btrees?\b|limb|branch|timber",
     "power lines": r"power|utility|electric|transmission|\blines?\b|\bpoles?\b",
     "roads": r"road|highway|street|avenue|culvert|pavement|interstate",
@@ -877,6 +909,13 @@ _ASSET_WORDS: dict[str, str] = {
     "crops": r"crop|\bcorn\b|soybean|wheat|orchard|\bfields?\b",
     "boats": r"boat|vessel|marina|kayak",
     "other": r".",
+}
+_FIELD_WORDS = {
+    "wind": r"\b(?:mph|knots?|kts?|miles per hour)\b",
+    "hail": r"\bhail",
+    "deaths": r"\b(?:dea(?:d|th)s?|died|killed|fatal\w*|drown\w*|deceased)\b",
+    "injuries": r"\b(?:injur\w+|hurt|wounded|hospital\w*)\b",
+    "property_damage": r"\$\s*\d|\bdollars?\b",
 }
 assert _EVENT_WORDS.keys() == set(get_args(EventType))
 assert _ASSET_WORDS.keys() == set(get_args(DamagedAsset))
@@ -891,6 +930,36 @@ _ALL_DENIED = re.compile(
     r"(?![^.;,]*\b(?:to|on|at)\s+(?!evaluate|report|survey|(?:the|this|that) time))",
     re.I,
 )
+# Closed, or with people stuck in it, says nothing about damage to a school or a car.
+_CLOSED = re.compile(r"\bclos(?:ed|ing|ures?)\b|\bstuck\b|strand|stall|restrict", re.I)
+# A road under water, snow or fallen trees is closed, but the road itself is not damaged.
+_ROAD_CLOSED = re.compile(
+    r"flood|water|inundat|submerg|clos|block|impass|cover|across|snow|\bic[ey]|mud|slid|debris",
+    re.I,
+)
+_ROAD_DAMAGE = re.compile(
+    r"wash(?:ed|ing|es)?[\s-]*(?:out|away)|damag|destroy|collaps|crack|buckl|ero[ds]|undermin|sink"
+    r"|crumbl|scour|gave way|broke|torn|tore|\brip|crater|missing|remov|split|compromis"
+    r"|gouge|\bruts?\b|pothole|heav(?:ed|ing)",
+    re.I,
+)
+_ROAD = re.compile(f"{_ASSET_WORDS['roads']}|{_ASSET_WORDS['bridges']}", re.I)
+_NOT_ROADS = "|".join(
+    words for name, words in _ASSET_WORDS.items() if name not in ("roads", "bridges", "other")
+)
+_NOT_ROAD = re.compile(_NOT_ROADS, re.I)
+# What a damage word acts on: "destroyed a large barn", but not "washed out near a farm".
+_OTHER_OBJECT = re.compile(
+    r"\w*(?:\s+(?!(?:near|in|at|by|on|from|behind|outside|along|of|for|with|next|after|when|and|as"
+    rf"|across|during|because|while)\b)[\w-]+){{0,3}}?\s+(?:{_NOT_ROADS})",
+    re.I,
+)
+_PLACE = re.compile(
+    r"\b(?:near|in|at|on|along|outside|behind|beside|past|across)\s+(?:[\w'’-]+\s+){0,2}?"
+    rf"(?:{_NOT_ROADS}|{_ROAD.pattern})\w*",
+    re.I,
+)
+_ROAD_VERB = re.compile(r"\w*\s+(?:[\w-]+\s+)?(?:was|were|is|are|remained|became|clos\w+)\b", re.I)
 # Anything else before the denial can be the one thing that was not damaged.
 _NO_OWNER = re.compile(
     r"(?:[\s,]*\b(?:there|was|were|is|are|however|fortunately|additionally|although|though|but|and|the"
@@ -916,6 +985,54 @@ def normalize_event(text: str, label: str | None, quote: str | None) -> FieldRes
     direct = re.search(_EVENT_WORDS[label], quote, re.I)
     notes = [] if direct else [f"the quote has no direct wording for {label}"]
     return FieldResult(status="known", value=label, quote=quote, notes=notes, review=not direct)
+
+
+def _broke(road: bool, quote: str) -> bool:
+    """Whether a quote that tells of something closed also tells that it broke.
+
+    For a road, the damage word must belong to it: "Water flooded the road and destroyed a
+    barn" says that only of the barn, and "washed out near a farm" still of the road.
+    """
+    if not road:
+        return bool(_DAMAGE_CUE.search(quote))
+    for cue in _ROAD_DAMAGE.finditer(quote):
+        before = re.split(r"[.;]", quote[: cue.start()])[-1]
+        after = re.split(r"[.;]", quote[cue.end() :])[0]
+        roads = [*_ROAD.finditer(before)]
+        if roads:
+            before = before[roads[-1].end() :]
+        theirs = _OTHER_OBJECT.match(after)
+        if not theirs and not _NOT_ROAD.search(_PLACE.sub("", before)):
+            if roads or not _ROAD.search(quote):
+                return True
+        elif not theirs:
+            continue
+        # "damaged homes and roads", but not "damaged a barn and the road was closed"
+        if (found := _ROAD.search(after)) and not _ROAD_CLOSED.search(after[: found.start()]):
+            if not theirs or not (
+                _PLACE.search(after[: found.end()]) or _ROAD_VERB.match(after[found.end() :])
+            ):
+                return True
+    return False
+
+
+def shows_damage(category: str, quote: str) -> bool:
+    """Whether the quote itself names a thing of this category and damage."""
+    named = category != "other" and re.search(_ASSET_WORDS[category], quote, re.I)
+    return bool(named and _DAMAGE_CUE.search(quote))
+
+
+def same_thing(category: str, quote: str, other_category: str, other_quote: str) -> bool:
+    """Whether two damage entries only file one thing under different categories."""
+    if category == other_category:
+        return True
+    if quote not in other_quote and other_quote not in quote:
+        return False
+    one, two = (
+        found[0].lower() if (found := re.search(_ASSET_WORDS[name], text, re.I)) else ""
+        for name, text in ((category, quote), (other_category, other_quote))
+    )
+    return other_category == "other" or one in two or two in one
 
 
 def _denies_all(text: str, quote: str) -> bool:
@@ -952,6 +1069,10 @@ def normalize_damaged(
             earlier = item.quote[: denial.start()]
             if not words.search(earlier) or not _DAMAGE_CUE.search(earlier):
                 problem = "the quote denies damage"
+        road = item.category in ("roads", "bridges")
+        if not problem and (_ROAD_CLOSED if road else _CLOSED).search(item.quote):
+            if not _broke(road, item.quote):
+                problem = "closed, blocked or stranded is not damaged; no words show that it broke"
         if problem:
             problems.append(f"{item.category} {item.quote!r}: {problem}")
         elif item.category not in kept:
@@ -981,6 +1102,27 @@ def normalize_damaged(
         repairs=problems,
     )
     return result, list(kept.values())
+
+
+def doubts(text: str, raw: RawExtraction) -> list[str]:
+    """Name the words of the narrative that a field or category of the record may lack.
+
+    Often that is right, as with a road that only tells the place. So the result only asks the
+    model for a second look. It never becomes a value.
+    """
+    listed = {item.category for item in raw.damaged}
+    hints = []
+    for category, words in _ASSET_WORDS.items():
+        found = dict.fromkeys(m[0].lower() for m in re.finditer(words, text, re.I))
+        if category != "other" and category not in listed and found:
+            words = ", ".join([*found][:5])
+            hints.append(f"damaged has no {category}, but the narrative has: {words}")
+    for name, words in _FIELD_WORDS.items():
+        if not getattr(raw, name) and (match := re.search(words, text, re.I)):
+            hints.append(f"{name} is empty, but the narrative has: {match[0]}")
+    if raw.event_type and not re.search(_EVENT_WORDS[raw.event_type], raw.event_quote or "", re.I):
+        hints.append(f"event_type is {raw.event_type}, but event_quote has no words for that")
+    return hints
 
 
 # --- Summary -----------------------------------------------------------------------------

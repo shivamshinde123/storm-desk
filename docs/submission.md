@@ -28,12 +28,13 @@ a model can word an answer differently.
 | 0:55 | "Which state has the most tornado reports, and what damage do they describe?" → Illinois, 6, with quotes | One question can need a calculation and reading. The table and map show the same reports |
 | 1:30 | Open a source of that answer | The quote is marked in the original text |
 | 2:05 | "How much did insurers pay for the damage?" → not in the reports | It declines instead of guessing |
-| 2:35 | "Which reports describe damage to mobile homes?" → 2 reports | This is wrong: the text of about ten more describes it. The extraction missed it, and the answer admits that it could not check 298 reports. Next step: extract again with a better model |
+| 2:35 | "Which state has the most flood reports?" | The word is open: flash floods and coastal floods are separate types, and the app may count them or not. The answer shows the filter that it used, so you can ask again more exactly |
 
 ## Known limits
 
-- **The records miss facts.** This causes most wrong results. In the evaluation, the records found 59% of the damage
-  types that both labelling models found. For 21 of the 300 reports, no event type could be read.
+- **Some records are wrong.** In the evaluation, 95% of the event types agree with both labelling models, and the records
+  hold 97% of the damage that they found. About one damage entry in twelve is not in the labels. Most wrong event types are
+  neighbors such as Flash Flood and Flood.
 - **Labels come from models.** No person checked the benchmark, so its scores show agreement between models.
 - **Words with two meanings.** "Flood reports" is read sometimes as the type Flood only, and sometimes with flash and
   coastal floods. The answer shows the filter that was used.
@@ -41,12 +42,12 @@ a model can word an answer differently.
 - **Free models.** OpenRouter allows 50 free requests a day, or 1,000 after buying $10 of credit once. After that the
   app uses paid Claude Haiku, about $0.0005 a question. Set `PAID_MODEL=none` to use only free tools. Ollama has no
   limit and sends nothing out, but is slower.
-- **Paid evaluation.** The specification asks for free tools. The records come from a free model, but the benchmark used
-  about $3.85 of paid Claude models, because the free requests of the day were used up.
+- **Paid records and evaluation.** The specification asks for free tools. The records come from Claude Haiku 5.5, for about $0.55, and
+  the benchmark used about $4.70 of paid Claude models. The app can do everything with free models too. With the free model,
+  the new prompt found 88% of the damage in 200 reports instead of 94%.
 - **Local use only.** There are no accounts, and nothing protects a hosted copy.
 
 ## Next steps
 
-1. Extract the 300 reports again with a stronger model, and compare the new records with the same benchmark.
+1. Let a person check 30 random records on the prepared page, see [the README](../README.md#evaluation).
 2. If a record has no value, search the report text before leaving the report out.
-3. Let a person check a sample of the labels.

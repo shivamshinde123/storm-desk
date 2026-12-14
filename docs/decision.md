@@ -178,7 +178,7 @@ These replace the decisions of issue #28 about the question, the notice and the 
 | Allow only Claude Haiku and Sonnet as the paid model, with Haiku 5.5 by default. | The project owner named these two and excluded Opus and Fable. Haiku 5.5 answered ten test questions in 1 to 6 seconds for about $0.0005 each. Sonnet 5.5 costs 20 times as much. | The evaluation shows that Haiku understands too few questions. |
 | Keep the free model for free requests. | OpenRouter has no free Claude model. Answers can therefore come from two models on one day. | Every question should use Claude. |
 | Pay for the embedding of a question with the same embedding model. | Anthropic has no embedding model, and vectors of two models cannot be compared. One costs $0.0000001. | Never. |
-| Never pay for extraction. | Records must come from one model, and 300 reports are more than one question. | The export is made again. |
+| Never pay for extraction. Replaced by the decisions of issue #38. | Records must come from one model, and 300 reports are more than one question. | The export is made again. |
 | Offer `PAID_MODEL=none`. | The assignment asks for free tools, so the app must also work without payment. | Never. |
 | Pay only when OpenRouter names its own free limit in the refusal. | A busy provider also answers 429. That is not a used-up free limit, and it clears by itself. A request that was accepted and failed later is not sent again for money. | OpenRouter changes the refusal. Then the app does not pay, and says that the model is unavailable. |
 | Name an empty account only in the log. | The project owner wants nothing about payment on the page. | Never. |
@@ -212,6 +212,22 @@ These replace the decisions of issue #28 about the question, the notice and the 
 | Follow a chosen design reference, with its own name and mark (issue #34). | The project owner chose it. It is calm and puts the question first. Two of its grays were too weak for text and field borders and were made darker. | The look is no longer wanted. |
 | Install the font Inter with the page. | The reference suggests it, and the page still loads nothing from another address. | Never. |
 | Keep the CSV and `records.jsonl` out of the public repository. | The right to publish the supplied text is not confirmed, and the records quote it. They are delivered with the submission. | The assessor allows or asks for it. |
+
+## 2026-12-13 more accurate extraction (issue #38)
+
+| Decision | Reasoning | Revisit if |
+| --- | --- | --- |
+| A road or bridge that is only flooded, blocked or closed is not damaged. | The project owner decided it for roads. Bridges follow the same rule. The labels of the evaluation follow it too. | The assessor defines it differently. |
+| Define every damage category and the confusing event types in the prompt. | 53 of 140 missed damage facts were filed under `other`, and most others were never listed. The event definitions follow the usual meaning of these US storm report categories, such as 58 mph for High Wind. | The categories change. |
+| Extract with paid Claude Haiku 5.5 through `EXTRACTION_MODEL`. | The project owner allowed it. With the same prompt, it named the event type right in 93% of the unseen reports and the free model in 85%. All 300 reports cost about $0.55. The free model and Ollama stay available. | The free model gets as good. |
+| No spending limit for the extraction. | The project owner did not want one. Naming a paid model is the consent, and the command prints the cost. | Somebody else pays. |
+| Read every report twice. | A model finds what is missing more easily next to a finished record. It doubles the requests. [With Claude Haiku 5.5 it changed little](EVALUATION.md#the-final-records), but the whole export still costs only $0.57. | The requests get scarce or expensive. |
+| Let word searches ask, but never fill in a value. | The plain word was in the text for 110 of 137 missed facts, but also in 176 cases where nothing was damaged. | Never. |
+| Reject "closed", "stuck" or "flooded road" as damage in code. | The model still listed some against the prompt. A rejected entry is asked for again, with other words. | Never. |
+| Store each reply with a hash of its request. | With two readings, a reply could otherwise answer another question after a rule change. Old checkpoints are not read anymore. | Never. |
+| Improve on every third report and measure on the other 200. | A prompt fits the reports that shaped it. Four event definitions were still corrected after that measurement, so [EVALUATION.md](EVALUATION.md#records) shows both results. | New reports arrive. |
+| Keep damage that the second reading leaves out, if its quote shows it. | A second reading should find more. Without this, a record that only lost entries could replace a better one. | Never. |
+| Let the project owner check 30 random records. | No person has checked the labels so far. | Never. |
 
 ## Open questions for discussion
 

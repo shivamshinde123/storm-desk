@@ -37,7 +37,8 @@ storm-desk/
 │   ├── models.py                Reply forms, and the client for models B and C
 │   ├── reference.py             Agreement of labels, and expected results
 │   ├── benchmark.py             Labels, questions, quarantine and freeze
-│   └── evaluate.py              Run of the app, scores and report
+│   ├── evaluate.py              Run of the app, scores and report
+│   └── hand_check.py            Page on which a person checks 30 records
 ├── prompts/                     Prompt templates and actual coding-agent log
 ├── tests/                       Deterministic, integration and regression tests
 ├── pyproject.toml               Python dependencies and tooling
