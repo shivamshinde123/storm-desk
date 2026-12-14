@@ -14,6 +14,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Sequence
+from copy import copy
 from email.utils import parsedate_to_datetime
 from typing import Any
 
@@ -302,8 +303,10 @@ class ExtractionProvider(OpenRouterProvider):
     def _post(
         self, path: str, body: dict[str, Any], paid: dict[str, Any], prices: dict[str, float]
     ) -> dict[str, Any]:
-        if body["model"] != self.paid_model:
-            return super()._post(path, body, paid, prices)
+        if body["model"] != self.paid_model:  # a free model, or embeddings, which stay free
+            free = copy(self)
+            free.paid_model = ""
+            return super(ExtractionProvider, free)._post(path, body, paid, prices)
         return self._request(path, self._priced(body | paid, prices), True)
 
 

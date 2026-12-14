@@ -147,6 +147,10 @@ The prompt was improved on every third report (100), and then measured once on t
 | Damage that is right (precision) | 79.3% (142 of 179) | 93.6% (176 of 188) | 91.2% (187 of 205) |
 | Damage, F1 | 0.751 | 0.910 | 0.926 |
 
+Two steps can be told apart. The new prompt, the second reading and the checks, still with the free model, brought most of
+the gain in damage (F1 0.751 to 0.910) but little for the event type (+2.8 points). Claude Haiku 5.5 brought most of the gain in
+event types (+8.3 points) and a little more damage (0.926).
+
 This is the fairest comparison. Two things weaken it: the mistakes of the first records were counted over all 300
 reports before, and their kinds guided the new prompt.
 
@@ -186,8 +190,12 @@ What still goes wrong:
   tornado with several ratings in SD-0225. The app leaves them empty.
 
 The new records come from a Claude model, like the labels. They may therefore agree more easily than two independent models would.
-The free model used the same prompt and also improved a lot, so the prompt and the second reading explain most of the gain. A person has not
-checked the records yet. [A page for that](../README.md#evaluation) is ready.
+
+**The second reading changes little with Claude Haiku 5.5.** Over all 300 reports it added 13 damage categories (4 right, 5 wrong,
+4 disputed) and removed 7 (2 right, 4 wrong, 1 disputed). It corrected one event type and spoiled another. Its effect with the
+free model was not measured on its own.
+
+A person has not checked the records yet. [A page for that](../README.md#evaluation) is ready.
 
 ## Against the proposed targets
 

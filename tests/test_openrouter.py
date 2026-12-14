@@ -447,6 +447,19 @@ def test_a_paid_extraction_uses_the_paid_model_at_once(extraction):
     assert provider.spent == pytest.approx(0.3)
 
 
+def test_a_paid_extraction_does_not_pay_for_embeddings(extraction, monkeypatch):
+    monkeypatch.setenv("EMBED_MODEL", "maker/embed:free")
+    provider = for_extraction()
+    extraction.replies = [(429, {"Retry-After": "3600"}, USED_UP)]
+    with pytest.raises(LimitReached):
+        provider.embed(["a"])
+    assert extraction.body["model"] == "maker/embed:free"
+    assert extraction.body["provider"]["max_price"]["prompt"] == 0
+    extraction.replies = [(200, {}, DONE)]
+    assert provider.chat([], {}) == "{}"  # the extraction still pays
+    assert extraction.body["model"] == PAID_MODEL
+
+
 def test_a_free_extraction_model_never_pays(extraction, monkeypatch):
     monkeypatch.setenv("EXTRACTION_MODEL", MODEL)
     provider = for_extraction()

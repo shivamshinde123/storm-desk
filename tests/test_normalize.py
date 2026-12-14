@@ -435,6 +435,8 @@ def test_rejects_counts_of_something_else(text, field, raw):
         ("He nearly drowned.", "deaths", "He"),
         ("The storm nearly killed the driver.", "deaths", "the driver"),
         ("None of the injuries were life-threatening.", "injuries", "None"),
+        ("The driver said his passengers were injured.", "injuries", "The driver"),
+        ("A driver told police that her passenger was injured.", "injuries", "A"),
         ("No serious injuries were reported.", "injuries", "No"),
     ],
 )
@@ -740,6 +742,9 @@ def test_checks_summary_figures_and_falls_back_to_the_source():
         ("flooding washed out the road", True),
         ("a section of road surface was removed by flood water", True),
         ("damage to roads", True),
+        ("Stormwater flooded the road and destroyed a barn", False),
+        ("Floodwater gouged deep ruts in the road", True),
+        ("Water covered Road 5 and washed out a section of it", True),
     ],
 )
 @pytest.mark.parametrize("category", ["roads", "bridges"])
@@ -785,3 +790,14 @@ def test_a_denial_of_serious_injuries_does_not_hide_a_count():
 def test_counts_casualties_in_other_words(text, field, raw, value):
     result = count(text, field, (text, raw))
     assert (result.status, result.value) == ("known", value)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Two people were struck by lightning and walked away unharmed.",
+        "Two people were struck by lightning and died.",
+    ],
+)
+def test_a_strike_without_injuries_is_not_counted(text):
+    assert count(text, "injuries", (text, "Two")).value is None

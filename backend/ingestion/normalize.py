@@ -543,7 +543,11 @@ _CASUALTY = {
         r"|\blost (?:his|her|their) li(?:fe|ves)\b|\bbod(?:y|ies) of\b(?! water)",
         re.I,
     ),
-    "injuries": re.compile(r"injur|\bhurt\b|wounded|struck by lightning", re.I),
+    "injuries": re.compile(
+        r"injur|\bhurt\b|wounded|struck by lightning"
+        r"(?![^.]*\b(?:unharmed|uninjured|unhurt|not (?:hurt|injured|harmed)|died|dead|killed)\b)",
+        re.I,
+    ),
 }
 _CASUALTY_MENTION = {
     "deaths": re.compile(
@@ -595,6 +599,12 @@ _NEGATED_PERSON = re.compile(
 )
 _COORDINATED_PERSON = re.compile(
     rf"\b(?:and|or)\s+(?:[\w-]+\s+){{0,3}}?(?:{_DEATH_PERSON}s?|people|men|women|children)\b",
+    re.I,
+)
+# "The driver said his passengers were injured" counts other people.
+_OTHER_PEOPLE = re.compile(
+    rf"\b(?:{_DEATH_PERSON}s|people|men|women|children|others)\b"
+    rf"|\b(?:his|her|their|another)\s+(?:[\w-]+\s+){{0,2}}?{_DEATH_PERSON}\b",
     re.I,
 )
 _COUNTED = re.compile(
@@ -667,7 +677,7 @@ def _count(text: str, item: CountCandidate, field: str) -> Reading:
             if _NOT_A_CASUALTY.search(casualty_wording) or _NEGATED_PERSON.search(prefix):
                 note = "the wording denies or qualifies the casualty"
                 return Reading(quote=quote, status="ambiguous", note=note)
-            if described and _COORDINATED_PERSON.search(between):
+            if _OTHER_PEOPLE.search(between) or (described and _COORDINATED_PERSON.search(between)):
                 note = "the wording describes multiple possible casualties"
                 return Reading(quote=quote, status="ambiguous", note=note)
             note = _DESCRIBED if described and not article_person else None
@@ -914,7 +924,8 @@ _ROAD_CLOSED = re.compile(
 )
 _ROAD_DAMAGE = re.compile(
     r"wash(?:ed|ing|es)?[\s-]*(?:out|away)|damag|destroy|collaps|crack|buckl|ero[ds]|undermin|sink"
-    r"|crumbl|scour|gave way|broke|torn|tore|\brip|crater|missing|remov|uproot|split|compromis",
+    r"|crumbl|scour|gave way|broke|torn|tore|\brip|crater|missing|remov|uproot|split|compromis"
+    r"|gouge|\bruts?\b|pothole|heav(?:ed|ing)",
     re.I,
 )
 # Anything else before the denial can be the one thing that was not damaged.
@@ -942,6 +953,33 @@ def normalize_event(text: str, label: str | None, quote: str | None) -> FieldRes
     direct = re.search(_EVENT_WORDS[label], quote, re.I)
     notes = [] if direct else [f"the quote has no direct wording for {label}"]
     return FieldResult(status="known", value=label, quote=quote, notes=notes, review=not direct)
+
+
+def _broke(road: bool, quote: str) -> bool:
+    """Whether a quote that tells of something closed also tells that it broke.
+
+    "Water flooded the road and destroyed a barn" says that only of the barn.
+    """
+    if not road:
+        return bool(_DAMAGE_CUE.search(quote))
+    roads = f"{_ASSET_WORDS['roads']}|{_ASSET_WORDS['bridges']}"
+    rest = [
+        words for name, words in _ASSET_WORDS.items() if name not in ("roads", "bridges", "other")
+    ]
+    return any(
+        _ROAD_DAMAGE.search(clause)
+        and (
+            re.search(roads, clause, re.I)
+            or not any(re.search(words, clause, re.I) for words in rest)
+        )
+        for clause in re.split(r"[,;.]|\b(?:and|but|while)\b", quote)
+    )
+
+
+def shows_damage(category: str, quote: str) -> bool:
+    """Whether the quote itself names a thing of this category and damage."""
+    named = category != "other" and re.search(_ASSET_WORDS[category], quote, re.I)
+    return bool(named and _DAMAGE_CUE.search(quote))
 
 
 def _denies_all(text: str, quote: str) -> bool:
@@ -980,7 +1018,7 @@ def normalize_damaged(
                 problem = "the quote denies damage"
         road = item.category in ("roads", "bridges")
         if not problem and (_ROAD_CLOSED if road else _CLOSED).search(item.quote):
-            if not (_ROAD_DAMAGE if road else _DAMAGE_CUE).search(item.quote):
+            if not _broke(road, item.quote):
                 problem = "closed, blocked or stranded is not damaged; no words show that it broke"
         if problem:
             problems.append(f"{item.category} {item.quote!r}: {problem}")

@@ -211,10 +211,7 @@ def _load_replies(path: Path, identity: Identity) -> list[tuple[str, str]]:
         checkpoint = _Checkpoint.model_validate_json(path.read_bytes())
     except (FileNotFoundError, ValidationError):  # absent, truncated or malformed
         return []
-    valid = (
-        checkpoint.identity == identity and len(checkpoint.replies) <= MAX_ATTEMPTS + MAX_REVIEWS
-    )
-    return checkpoint.replies if valid else []
+    return checkpoint.replies if checkpoint.identity == identity else []
 
 
 def _replace_checkpoint(temporary: Path, path: Path) -> None:
@@ -308,6 +305,22 @@ def _second_reading(report: SourceReport, best: _Assessment) -> str:
     return request
 
 
+def _keep_damage(raw: RawExtraction, first: StormRecord | None) -> RawExtraction:
+    """Put back damage that a second reading left out although its quote shows it.
+
+    An entry that moved to another category with its quote is not put back.
+    """
+    items = [*raw.damaged]
+    for old in first.damaged if first else []:
+        moved = any(
+            old.value == new.category or old.quote in new.quote or new.quote in old.quote
+            for new in raw.damaged
+        )
+        if not moved and normalize.shows_damage(old.value, old.quote):
+            items.append(AssetCandidate(quote=old.quote, category=old.value))
+    return raw.model_copy(update={"damaged": items})
+
+
 def extract_report(
     report: SourceReport, provider: Provider, checkpoints: Path = CHECKPOINTS
 ) -> ExtractionResult:
@@ -320,28 +333,30 @@ def extract_report(
         schema_version=SCHEMA_VERSION,
     )
     path = _path(checkpoints, identity)
-    replies = _load_replies(path, identity)
+    stored = _load_replies(path, identity)
+    replies: list[tuple[str, str]] = []  # those of this run, in order
     opening = [
         {"role": "system", "content": PROMPT},
         {"role": "user", "content": f'<report id="{report.id}">\n{report.text}\n</report>'},
     ]
-    used = 0
 
     def ask(messages: list[Message], schema: dict[str, Any]) -> str:
         """Take the stored reply to this request, or ask the model and store its reply."""
-        nonlocal used
         request = hashlib.sha256(json.dumps([messages, schema]).encode()).hexdigest()[:16]
-        if used == len(replies) or replies[used][0] != request:
-            replies[used:] = [(request, provider.chat(messages, schema))]
-            _save(path, identity, replies, None)
-        used += 1
-        return replies[used - 1][1]
+        # A changed rule can skip a request, so look beyond the next reply.
+        if found := next((item for item in stored if item[0] == request), None):
+            stored.remove(found)
+            replies.append(found)
+        else:
+            replies.append((request, provider.chat(messages, schema)))
+            _save(path, identity, [*replies, *stored], None)
+        return replies[-1][1]
 
     def attempts(
         messages: list[Message], limit: int, best: _Assessment | None
     ) -> tuple[_Assessment | None, list[str]]:
         """Ask at most `limit` times, until nothing is left to correct."""
-        start, schema = messages, SCHEMA
+        start, schema, first = messages, SCHEMA, best
         raw: RawExtraction | None = None
         open_fields: list[str] = []
         problems: list[str] = []
@@ -352,6 +367,8 @@ def extract_report(
             except ValueError as error:
                 problems = [str(error)]
             else:
+                if first:
+                    raw = _keep_damage(raw, first.record)
                 assessment = _assess(report, raw)
                 problems = assessment.repairs
                 open_fields = [
@@ -380,7 +397,7 @@ def extract_report(
         record=best.record,
         fields=best.fields,
         remaining_information=best.remaining,
-        attempts=used,
+        attempts=len(replies),
         errors=best.repairs,
     )
     _save(path, identity, replies, result)

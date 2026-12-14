@@ -190,3 +190,5 @@ Claude Code Opus 5.5 High implemented this issue directly in the project thread.
 > Okay let's do one thing. I like all of these things. I want you to make changes using Claude Opus 5.5 and check those changes again using GPT 6.2 Sol High. Of course you can use paid Claude for extraction purposes also flooded or closed road shouldn't be counted as damaged
 
 > don't add credit limit
+
+GPT-6.2 Sol High reported six findings, all fixed: a paid extraction could also pay for the embeddings, a second reading could drop right damage entries, the road check took the damage words of another asset, people struck by lightning or other people in a sentence could be counted as injured, a saved second reading could be asked for again after a rule change, and the evaluation claimed too much for the second reading. The 300 records did not change.

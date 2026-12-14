@@ -252,6 +252,19 @@ def test_word_checks_ask_but_never_fill_in_a_value(tmp_path):
     ]
 
 
+def test_a_second_reading_cannot_drop_damage_that_a_quote_shows(tmp_path):
+    report = dataclasses.replace(REPORT, text=TEXT + " It destroyed a shed. A car was seen.")
+    shed = {"quote": "It destroyed a shed", "category": "farm buildings"}
+    car = {"quote": "A car was seen", "category": "vehicles"}
+    provider = FakeProvider(reply(damaged=[shed, car]), second=reply(damaged=[]))
+    result = extract_report(report, provider, tmp_path)
+    assert [item.value for item in result.record.damaged] == ["farm buildings"]
+    moved = reply(damaged=[shed | {"category": "other"}])
+    provider = FakeProvider(reply(damaged=[shed]), second=moved)
+    result = extract_report(report, provider, tmp_path / "moved")
+    assert [item.value for item in result.record.damaged] == ["other"]
+
+
 @pytest.mark.parametrize("second", ["{", BAD_QUOTE, reply(id="T-2"), reply(summary="")])
 def test_a_worse_second_reading_is_not_used(tmp_path, second):
     provider = FakeProvider(reply(), "{", second=second)
@@ -265,6 +278,17 @@ def test_a_stored_reply_answers_only_its_own_request(tmp_path, monkeypatch):
     provider = FakeProvider(second=reply(damaged=[]))
     assert extract_report(REPORT, provider, tmp_path).record.damaged == []
     assert provider.calls == []  # the first reading was kept
+
+
+def test_a_skipped_correction_does_not_ask_for_the_second_reading_again(tmp_path, monkeypatch):
+    extract_report(REPORT, FakeProvider(BAD_QUOTE, reply()), tmp_path)
+    path = saved(tmp_path)
+    content = json.loads(path.read_text("utf-8"))
+    content["replies"].insert(1, ["an earlier correction", "{}"])
+    path.write_text(json.dumps(content), "utf-8")
+    monkeypatch.setattr(FakeProvider, "chat", None)
+    assert extract_report(REPORT, FakeProvider(), tmp_path).attempts == 3
+    assert len(json.loads(path.read_text("utf-8"))["replies"]) == 3
 
 
 # --- Checkpoints
