@@ -163,6 +163,13 @@ def claims(*items):
 # --- Exact analytics ---------------------------------------------------------------------
 
 
+def test_the_filter_stays_on_one_line(prepared):
+    answer = run(
+        prepared, operation="count_reports", filters=[where("county", "eq", "St.\nClair")]
+    )
+    assert answer.answer.splitlines()[-1] == "Filters: county is St. Clair."
+
+
 def test_count_cites_every_match_and_keeps_reports_without_coordinates(prepared):
     answer = run(prepared, operation="count_reports", filters=[where("state", "eq", "kansas")])
     assert (answer.status, answer.route, answer.match_scope) == (

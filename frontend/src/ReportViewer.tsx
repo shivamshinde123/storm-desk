@@ -107,7 +107,7 @@ function Detail({ report, cited }: { report: Report; cited: Evidence[] }) {
     county: report.county,
     date: show("date", report.date),
     time: `${report.time.slice(0, 5)} (time zone not stated)`,
-    coordinates: located ? `${report.lat}, ${report.lon}` : "Not supplied",
+    coordinates: located ? `${report.lat}, ${report.lon}` : "Unavailable",
   };
   const empty = (field: string) => {
     const status = report.field_status[field] ?? "not_stated";

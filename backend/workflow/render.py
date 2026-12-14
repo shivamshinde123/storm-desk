@@ -97,7 +97,7 @@ def conditions(items: Sequence[Condition]) -> str:
 
 def scope(query: Query) -> str:
     """Show how the question was read, so that a wrong filter is visible."""
-    shown = conditions(query.filters)
+    shown = " ".join(conditions(query.filters).split())  # one line, as a pasted value may have two
     return f"Filters: {shown}." if shown else "Covers all supplied reports."
 
 

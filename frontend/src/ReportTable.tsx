@@ -1,14 +1,24 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { ReportRow } from "./api";
 import { label, missing, show } from "./text";
 
-const TEXT = ["id", "state", "county", "date", "event_type"] as const;
-const NUMBERS = [
+type Column = Exclude<keyof ReportRow, "unsettled">;
+const NUMBERS: Column[] = [
   "wind_speed_mph", "hail_size_in", "property_damage_usd", "injuries", "deaths",
-] as const;
-type Column = (typeof TEXT)[number] | (typeof NUMBERS)[number];
-const COLUMNS: Column[] = [...TEXT, ...NUMBERS];
-const isNumber = (column: Column) => (NUMBERS as readonly Column[]).includes(column);
+];
+const COLUMNS: Column[] = [
+  "id", "state", "county", "date", "time", "event_type", "tornado_rating", "damaged", ...NUMBERS,
+  "summary", "lat", "lon",
+];
+const PLACE: Column[] = ["lat", "lon"];
+const isNumber = (column: Column) => [...NUMBERS, ...PLACE].includes(column);
+const look = (column: Column) => (isNumber(column) ? "number" : column);
+
+/** The value as the table shows and sorts it. */
+function valueOf(row: ReportRow, column: Column) {
+  const value = row[column];
+  return Array.isArray(value) ? label(value.join(", ") || "no damage") : value;
+}
 const PAGE = 25;
 
 type Props = {
@@ -22,12 +32,13 @@ type Props = {
 export function ReportTable({ name, rows, used, selected, onOpen }: Props) {
   const [sort, setSort] = useState<{ by: Column; down: boolean }>();
   const [page, setPage] = useState(0);
+  const frame = useRef<HTMLDivElement>(null);
 
   const sorted = useMemo(() => {
     if (!sort) return rows;
     const { by, down } = sort;
     return rows.toSorted((a, b) => {
-      const [x, y] = [a[by], b[by]];
+      const [x, y] = [valueOf(a, by), valueOf(b, by)];
       if (x === null || y === null) return +(x === null) - +(y === null); // empty ones last
       const order = typeof x === "number" ? x - (y as number) : x.localeCompare(y as string);
       return down ? -order : order;
@@ -38,24 +49,27 @@ export function ReportTable({ name, rows, used, selected, onOpen }: Props) {
   const first = page * PAGE;
   const marked = used.size < rows.length; // otherwise the answer uses every row
 
+  function turnTo(next: number) {
+    setPage(next);
+    frame.current!.scrollTop = 0;
+  }
+
   function sortBy(by: Column) {
     // The first click puts the largest number, or the first name, on top.
     setSort({ by, down: sort?.by === by ? !sort.down : isNumber(by) });
-    setPage(0);
+    turnTo(0);
   }
 
   function cell(row: ReportRow, column: Column) {
-    const value = row[column];
-    if (value === null) {
-      return <span className="missing">{missing(!row.unsettled.includes(column))}</span>;
-    }
-    const rating = column === "event_type" && row.tornado_rating;
-    return rating ? `${value} ${rating}` : show(column, value);
+    const value = valueOf(row, column);
+    if (value !== null) return show(column, value);
+    const why = PLACE.includes(column) ? "Unavailable" : missing(!row.unsettled.includes(column));
+    return <span className="missing">{why}</span>;
   }
 
   return (
     <>
-      <div className="scroll" role="region" aria-labelledby={name} tabIndex={0}>
+      <div ref={frame} className="scroll" role="region" aria-labelledby={name} tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -63,7 +77,7 @@ export function ReportTable({ name, rows, used, selected, onOpen }: Props) {
                 <th
                   key={column}
                   scope="col"
-                  className={isNumber(column) ? "number" : undefined}
+                  className={look(column)}
                   aria-sort={
                     sort?.by === column ? (sort.down ? "descending" : "ascending") : undefined
                   }
@@ -97,7 +111,7 @@ export function ReportTable({ name, rows, used, selected, onOpen }: Props) {
                   {marked && used.has(row.id) && <span className="hidden">Used in the answer</span>}
                 </th>
                 {COLUMNS.slice(1).map((column) => (
-                  <td key={column} className={isNumber(column) ? "number" : undefined}>
+                  <td key={column} className={look(column)}>
                     {cell(row, column)}
                   </td>
                 ))}
@@ -113,13 +127,13 @@ export function ReportTable({ name, rows, used, selected, onOpen }: Props) {
         </p>
         {pages > 1 && (
           <nav id={`${name}-pages`} aria-label="Pages of" aria-labelledby={`${name}-pages ${name}`}>
-            <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>
+            <button type="button" disabled={page === 0} onClick={() => turnTo(page - 1)}>
               Previous
             </button>
             <span role="status">
               {first + 1}–{Math.min(first + PAGE, rows.length)} of {rows.length}
             </span>
-            <button type="button" disabled={page === pages - 1} onClick={() => setPage(page + 1)}>
+            <button type="button" disabled={page === pages - 1} onClick={() => turnTo(page + 1)}>
               Next
             </button>
           </nav>

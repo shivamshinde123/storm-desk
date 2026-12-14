@@ -31,6 +31,7 @@ export type ReportRow = {
   state: string;
   county: string;
   date: string;
+  time: string;
   lat: number | null;
   lon: number | null;
   event_type: string | null;
@@ -40,6 +41,8 @@ export type ReportRow = {
   property_damage_usd: number | null;
   injuries: number | null;
   deaths: number | null;
+  damaged: string[] | null; // empty if the text denies damage
+  summary: string;
   unsettled: string[];
 };
 
