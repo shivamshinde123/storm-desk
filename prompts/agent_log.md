@@ -206,3 +206,9 @@ Claude Code Opus 5.5 High implemented this issue directly in the project thread.
 > While I'm taking a look at storm records manually, can we work on include the records that are left out and that are mentioned in the limits of this answer? For example for each question you mention the limit of the answer and there you say 7 records or 7 reports were left out because of some reason. I would like to include those records as well, just below the matching reports table
 
 GPT-6.2 Sol High reported three findings, all fixed: a report could count as unclear because of a field that the question had already decided, the note about the order was wrong after sorting, and both tables gave their page buttons the same name.
+
+## GitHub issue #43 · Titles in the answer and all fields in the table
+
+Claude Code Opus 5.5 High implemented this issue directly in the project thread.
+
+> Also one more thing: right now everything is just shown one after another when I ask the question but I want you to explicitly show what the answer is, then what the evidence is, then what the filter is (with proper titles) so that I could know that this is this and this is that. Also can we show all the fields that are present in the matching reports table? I think there are some of the fields missing, like damaged, etc. I think those are also important and those should also be included in the table.

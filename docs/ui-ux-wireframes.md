@@ -39,20 +39,23 @@ Then the conversation and the map stand side by side:
 | Questions       [New conversation] | Map       (o) used  ( ) match    |
 |                    ( the question )| +------------------------------+ |
 | "Understood as"                    | | Countries and US states      | |
-| result with units and scope        | |                              | |
-| limits                             | |                              | |
-| (> 3 sources)                      | |                              | |
+| Answer: result with units          | |                              | |
+| Evidence: [quote] [quote] (> more) | |                              | |
+| Filter: how the question was read  | |                              | |
+| Limits of this answer              | |                              | |
 | [ Ask a follow-up ...          (^)]| +------------------------------+ |
 |                                    | 9 of 10 ... to plot              |
 | Matching reports (10)                             (o) used  ( ) match |
-| ID  State  County  Date  Event  Wind  Hail  Damage  Injuries  Deaths  |
+| ID  State  County  Date  Time  Event  Rating  Damaged  Wind  Hail ... >
 | ...                                              Previous 1-25  Next  |
 | Reports left out (7)                                                  |
 | [ the same columns                                                  ] |
 +-----------------------------------------------------------------------+
 ```
 
-A source, a report ID in an answer, a row or a pin opens the report viewer. From 1,200 pixels it stands at the right edge and the page makes room. On smaller screens it covers the page as a modal dialog. Pins take no keyboard focus, since up to 300 of them would stand in the way: the table opens the same reports. It shows the record, the original text with marked quotes, and the extracted values. `Escape` closes it and returns the focus. The table has sortable columns and 25 rows a page.
+A source, a report ID in an answer, a row or a pin opens the report viewer. From 1,200 pixels it stands at the right edge and the page makes room. On smaller screens it covers the page as a modal dialog. Pins take no keyboard focus, since up to 300 of them would stand in the way: the table opens the same reports. It shows the record, the original text with marked quotes, and the extracted values. `Escape` closes it and returns the focus. The table shows every field of a report, with sortable columns and 25 rows a page. It scrolls inside its frame, and the titles and report IDs stay in view.
+
+An answer has four parts with a title each: Answer, Evidence, Filter and Limits of this answer. Four pieces of evidence are shown at once and the rest on request. If the answer itself consists of quotes, Evidence only points to them. A question back to the user has no titles.
 
 If a filter could not be checked for some reports, the limits of the answer link to a second table with them. Matching reports without a value for the requested number stay in the first table, with an empty dot. The map shows only matching reports.
 

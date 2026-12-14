@@ -22,6 +22,8 @@ export function Exchange({ asked, answer, leftOut, onOpen }: Props) {
   const { sources, limitations } = answer;
   const status = STATUS[answer.status];
   const { body, filter } = parts(answer.answer);
+  // The answer already quotes every description, word for word.
+  const others = sources.filter((source) => source.field_or_claim !== "description");
 
   /** Turn each matching report ID in a text into a button that opens the report. */
   const linked = (text: string) =>
@@ -69,17 +71,21 @@ export function Exchange({ asked, answer, leftOut, onOpen }: Props) {
       {sources.length > 0 && (
         <section>
           <h4>Evidence</h4>
-          <p className="note">The words in the reports that support the answer.</p>
-          <Sources sources={sources.slice(0, SHOWN)} onOpen={onOpen} />
-          {sources.length > SHOWN && (
+          <p className="note">
+            {others.length === sources.length
+              ? "What the answer is based on. Select one to see it in its report."
+              : "The quotes above are the reports’ own words. Select a report ID to see them in the text."}
+          </p>
+          <Sources sources={others.slice(0, SHOWN)} onOpen={onOpen} />
+          {others.length > SHOWN && (
             <details>
               <summary>
                 <svg viewBox="0 0 10 10" aria-hidden="true">
                   <path d="m3.5 2 3 3-3 3" />
                 </svg>
-                {sources.length - SHOWN} more
+                {others.length - SHOWN} more
               </summary>
-              <Sources sources={sources.slice(SHOWN)} onOpen={onOpen} />
+              <Sources sources={others.slice(SHOWN)} onOpen={onOpen} />
             </details>
           )}
         </section>
@@ -106,6 +112,7 @@ export function Exchange({ asked, answer, leftOut, onOpen }: Props) {
 }
 
 function Sources({ sources, onOpen }: { sources: Evidence[]; onOpen: Props["onOpen"] }) {
+  if (!sources.length) return null;
   return (
     <ul className="sources">
       {sources.map((source, i) => (

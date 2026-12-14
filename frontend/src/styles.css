@@ -396,7 +396,6 @@ article section + section {
 }
 
 article h4 {
-  color: var(--ash);
   font-size: 0.875rem;
 }
 
@@ -772,7 +771,7 @@ td.damaged {
 }
 
 td.summary {
-  min-width: 28rem;
+  min-width: 36rem;
   white-space: normal;
 }
 
@@ -794,6 +793,7 @@ thead tr {
 
 thead th {
   top: 0;
+  box-shadow: 0 1px var(--subtle);
 }
 
 tbody th,

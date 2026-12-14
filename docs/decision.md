@@ -236,6 +236,14 @@ These replace the decisions of issue #28 about the question, the notice and the 
 | List the reports that an answer leaves out in a second table, not among the matches. | The project owner wants to see and check them. Mixed into the matches, they would look like part of the result. | Never. |
 | Keep matching reports without a value for the requested number in the first table. | They match every filter, so they are already shown there. A second copy would count them twice. | Users look for them below. |
 
+## 2026-12-13 parts of an answer and full tables (issue #43)
+
+| Decision | Reasoning | Revisit if |
+| --- | --- | --- |
+| Give the answer, evidence, filter and limits a title each. | The project owner could not tell them apart. | Never. |
+| The page takes the filter out of the answer text. | The text stays complete for the command line, follow-ups and the evaluation. | The wording of `render.scope` changes. A test covers both forms. |
+| Show every field in the table, which then scrolls sideways. | The project owner wants all of them. The damaged assets often explain why a report matches. | The table is hard to use on small screens. |
+
 ## Open questions for discussion
 
 | ID | Ambiguity or tension | Working interpretation and confirmation needed |
