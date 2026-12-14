@@ -196,7 +196,6 @@ FLOOD = Turn(
         (TORNADO, "in April?", "How many tornado reports are from Ohio in April?", None),
         (TORNADO, "and in all states?", "How many tornado reports were there in March?", None),
         (TORNADO, "and overall?", "How many reports are there?", None),
-        (TORNADO, "How many reports are there", "How many reports are there?", None),
         (TORNADO, "what happened in SD-0001?", "What happened in SD-0001?", None),
         (FLOOD, "any boats?", "Do the flooding reports from Ohio mention boats?", None),
     ],
@@ -228,16 +227,68 @@ def test_a_reply_to_the_question_back_is_not_asked_again(prepared):  # noqa: F81
         standalone("tornadoes only", history, prepared.connection, script)
 
 
-def test_a_question_about_everything_needs_no_rewrite(prepared):  # noqa: F811
-    def ask_with_a_confused_model(message):
-        script = Script(reply(TORNADO.question), reply(TORNADO.question))
-        return standalone(message, [TORNADO], prepared.connection, script)
+@pytest.mark.parametrize(
+    "message",
+    [
+        "How many reports are there",
+        "How many reports are there in total?",
+        "What was the highest  reported\nwind speed?",
+        "Which reports contain hail?",
+        "Which reports mention damaged mobile homes?",
+        "Which state has the most tornado reports?",
+        "Were there any reports with more than 2 deaths and hail?",
+    ],
+)
+def test_a_complete_question_is_not_read_as_a_follow_up(prepared, message):  # noqa: F811
+    no_model = Script()
+    assert standalone(message, [TORNADO], prepared.connection, no_model) == message
+    gave_up = Turn(question="hm?", answer=followup.NOT_UNDERSTOOD)
+    assert standalone(message, [TORNADO, gave_up], prepared.connection, no_model) == message
 
-    question = "How many reports are there in total?"
-    assert ask_with_a_confused_model(question) == question
-    for message in ("and in total?", "How much total damage was reported there?"):
-        with pytest.raises(NeedsClarification):
-            ask_with_a_confused_model(message)
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "and in total?",
+        "Which reports?",
+        "How many reports in May?",
+        "How many were hail reports?",
+        "Which of the states had hail reports?",
+        "How many reports in your list had deaths?",
+        "How many of the 14 reports had deaths?",
+        "Do the 14 reports mention hail?",
+        "What about reports from Texas?",
+        "How many of those reports had injuries?",
+        "How many of the reports had injuries?",
+        "How many reports were there in that month?",
+        "How many other reports mention hail?",
+        "Which reports are from Texas only?",
+        "How many deaths were reported?",
+        "What was the reported damage?",
+        "How much total damage was reported there?",
+    ],
+)
+def test_a_possible_follow_up_goes_to_the_model(prepared, message):  # noqa: F811
+    script = Script(reply("x", "Which one?"))
+    with pytest.raises(NeedsClarification, match="Which one"):
+        standalone(message, [TORNADO], prepared.connection, script)
+
+
+def test_a_report_id_names_no_state(prepared):  # noqa: F811
+    last = Turn(question="How much hail in SD-0001 or SD-0002?", answer="No hail is stated.")
+    question = "What was the highest wind speed?"
+    script = Script(reply(question))
+    assert standalone("And the highest wind?", [last], prepared.connection, script) == question
+
+
+@pytest.mark.parametrize(
+    "answer", ["Do you mean tornado reports, or all?", "Please choose damage or deaths."]
+)
+def test_a_reply_to_the_app_is_not_a_new_question(prepared, answer):  # noqa: F811
+    asked = Turn(question="What about Texas?", answer=answer)
+    script = Script(reply("x", "Which one?"))
+    with pytest.raises(NeedsClarification, match="Which one"):
+        standalone("Are all reports possible?", [TORNADO, asked], prepared.connection, script)
 
 
 def test_passes_on_the_question_of_the_model(prepared):  # noqa: F811

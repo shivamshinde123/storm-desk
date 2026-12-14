@@ -84,7 +84,7 @@ flowchart TD
 1. Enter a question or use an example question for an enabled route. Suggested questions cover analytics, text search and a hybrid question.
 2. Read the answer, units, dataset scope, and coverage or caveat. The answer should be visible before the table and map compete for attention.
 3. Expand sources or open a table row or pin. Show the original narrative and report ID. Highlight the exact quote if present. Label evidence based on a CSV field as metadata. If there is an accompanying narrative excerpt, present it as context for inspection.
-4. Ask a follow-up in the same question field, such as `What about Texas?`. Keep the earlier questions and answers visible above it, and send the last five with the request. If the returned `question` differs from what the user typed, show it above the answer. `New conversation` clears the earlier turns. The table and map show the latest answer.
+4. Ask a follow-up in the same question field, such as `What about Texas?`. Keep the earlier questions and answers visible above it, and send the last five with the request. If the returned `question` differs from what the user typed, show it above the answer. `Ask without the earlier questions` next to it sends the typed question again on its own, if the app linked it to the conversation by mistake. The button also stands below a question of the app. `New conversation` clears the earlier turns. The table and map show the latest answer.
 5. Use table controls to inspect results. The underlying exact cohort or ranked match set remains the one returned by the API. Visible page size or sorting does not reduce the map cohort or answer evidence.
 
 ## States and example text
@@ -97,7 +97,7 @@ flowchart TD
 | Partial | Show the supported portion and explain the missing portion with known/eligible coverage where available. | `2 of 4 matching reports state a damage amount.` |
 | Exact zero matches | An explicit count of zero may be shown. The table and map have no matches to display. | `No reports match the specified filters.` |
 | All relevant values unknown | Explain missing coverage and disclose any extraction failure that affects the result. Keep the matching rows if the API supplies them. Show null values as `Not reported`, or `Unclear` if the text may give a value that extraction could not settle. | `No supported wind speeds are available for the matching reports.` |
-| Follow-up answered | Show the complete question that was answered, next to what the user typed. | `Understood as: What was the highest wind speed in Texas?` |
+| Follow-up answered | Show the complete question that was answered, next to what the user typed. Below the latest one, let the user ask again without the conversation. | `Understood as: What was the highest wind speed in Texas?` `Ask without the earlier questions` |
 | Unanswerable | Show the limitation, with any actual evidence available. | `The supplied reports do not contain insurer claim payments.` |
 | Needs clarification | Show the question of the app as a question, not as an answer, and keep the input focused. A short reply is enough, since it is sent as a follow-up. | `Should “worst” mean damage, casualties, or wind speed?` |
 | Processing or dependency error | Show a safe error message and an available retry action. Maintain access to report detail when the data is ready. | `The question could not be processed. Try again.` |
