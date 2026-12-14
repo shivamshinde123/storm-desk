@@ -8,6 +8,7 @@ import json
 import math
 import os
 import re
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -53,6 +54,10 @@ class OpenRouterProvider:
     While `may_pay` agrees, a request that meets the free limit is sent to `paid_model`.
     """
 
+    needs = "structured_outputs"  # the model must support this parameter
+    options: dict[str, Any] = OPTIONS
+    free_only = True  # refuse a model without a free version
+
     def __init__(
         self,
         model: str,
@@ -62,12 +67,12 @@ class OpenRouterProvider:
         embedding_model: str = "",
         paid_model: str = PAID_MODEL,
     ) -> None:
-        if not model.endswith(":free"):
+        if self.free_only and not model.endswith(":free"):
             raise ProviderError(f"model {model!r} is not free; use an ID that ends in :free")
         family = PAID_MODELS.fullmatch(paid_model)
         if paid_model and not family:
             raise ProviderError(f"PAID_MODEL must be a Claude Haiku or Sonnet, not {paid_model!r}")
-        self._paid_model = paid_model  # empty to never pay
+        self.paid_model = paid_model  # empty to never pay
         self._paid_price = MAX_PRICE[family[1]] if family else {}
         self._url = url
         self._key = key
@@ -75,6 +80,7 @@ class OpenRouterProvider:
         # These three are set on a copy for one question.
         self.may_pay: Callable[[], bool] = lambda: False  # asked before each paid request
         self.spent = 0.0  # dollars that OpenRouter reported
+        self._lock = threading.Lock()
         self.settled = True  # whether it reported the cost of every paid request
         self._blocked_until: dict[str, float] = {}  # when a long rate limit ends, by model
         self._headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
@@ -89,15 +95,16 @@ class OpenRouterProvider:
                 f"model {model!r} is not available to this account; "
                 "check the ID and https://openrouter.ai/settings/privacy"
             )
-        if "structured_outputs" not in entry.get("supported_parameters", []):
-            raise ProviderError(f"model {model!r} does not support structured outputs")
+        if self.needs not in entry.get("supported_parameters", []):
+            needs = self.needs.replace("_", " ")
+            raise ProviderError(f"model {model!r} does not support {needs}")
         self._model = model
         self.embedding_model = embedding_model
         free = embedding_model.endswith(":free")  # questions can be answered without it
         self.embedding = f"openrouter/{embedding_model}" if free else None
         # The dated name shows when OpenRouter starts serving another version.
         version = entry.get("canonical_slug") or model
-        self.identity = f"openrouter/{version} {json.dumps(OPTIONS, sort_keys=True)}"
+        self.identity = f"openrouter/{version} {json.dumps(self.options, sort_keys=True)}"
 
     @classmethod
     def from_env(cls) -> "OpenRouterProvider":
@@ -118,19 +125,16 @@ class OpenRouterProvider:
         """Return the reply text, constrained to a JSON schema but not yet trusted."""
         reply = self._post(
             "/chat/completions",
-            OPTIONS
+            self.options
             | {
                 "model": self._model,
                 "messages": messages,
-                "response_format": {
-                    "type": "json_schema",
-                    "json_schema": {"name": "reply", "strict": True, "schema": schema},
-                },
+                "response_format": self._format(schema),
                 "plugins": [{"id": "web", "enabled": False}],
                 "provider": {"require_parameters": True},  # never drop the schema silently
             },
             # Claude models do not accept these two.
-            {"model": self._paid_model, "temperature": None, "seed": None},
+            {"model": self.paid_model, "temperature": None, "seed": None},
             self._paid_price,
         )
         try:
@@ -143,6 +147,10 @@ class OpenRouterProvider:
             raise ProviderError("OpenRouter returned no completed message")
         return content
 
+    def _format(self, schema: dict[str, Any]) -> dict[str, Any]:
+        reply = {"name": "reply", "strict": True, "schema": schema}
+        return {"type": "json_schema", "json_schema": reply}
+
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
         """Return one vector per text, in order."""
         if not self.embedding:
@@ -150,7 +158,14 @@ class OpenRouterProvider:
         vectors = []
         for start in range(0, len(texts), EMBEDDING_BATCH):
             batch = [*texts[start : start + EMBEDDING_BATCH]]
-            body = {"model": self.embedding_model, "input": batch}
+            # The free and the paid endpoint of one model can differ in what they assume without
+            # an input type, and then their vectors cannot be compared. Reports are embedded like
+            # questions, which ranked the text questions of the evaluation equally well.
+            body = {
+                "model": self.embedding_model,
+                "input": batch,
+                "input_type": "search_query",
+            }
             paid = {"model": self.embedding_model.removesuffix(":free")}
             items = self._post("/embeddings", body, paid, MAX_EMBEDDING_PRICE).get("data")
             try:
@@ -177,7 +192,7 @@ class OpenRouterProvider:
         try:
             return self._request(path, priced({}, free))
         except LimitReached:
-            if not self._paid_model or not self.may_pay():
+            if not self.paid_model or not self.may_pay():
                 raise
         return self._request(path, priced(paid, prices), True)
 
@@ -190,7 +205,8 @@ class OpenRouterProvider:
         usage = reply.get("usage")
         cost = usage.get("cost") if isinstance(usage, dict) else None
         if isinstance(cost, int | float):
-            self.spent += cost
+            with self._lock:  # the evaluation shares one provider between threads
+                self.spent += cost
             self.settled = settled
         elif "usage" not in reply and 400 <= status < 500 and status != 408:
             self.settled = settled  # refused before it started

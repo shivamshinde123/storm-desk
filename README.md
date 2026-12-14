@@ -2,10 +2,10 @@
 
 Source-grounded storm report search and deterministic analytics.
 
-**Status: extraction, prepared local data, question answering, the HTTP API and the web page.**
+**Status: extraction, prepared local data, question answering, the HTTP API, the web page and the evaluation.**
 Reports can be extracted with a hosted or local model, exported, and loaded into DuckDB and a search
 index. Questions, including follow-ups, are answered over that data. All 300 reports have been extracted once with the hosted model.
-One-command startup and the evaluation are not implemented yet. See
+One-command startup is not implemented yet. See
 [PLAN.md](PLAN.md) and [docs/](docs/) for the planned design.
 
 ## Prerequisites
@@ -160,6 +160,23 @@ It prints the answer, the calculated result, quotes and report IDs as JSON. The 
 interprets the question and quotes report text. SQL and Python calculate every number. The
 command exits with 1 if processing failed, which does not mean that the
 reports lack the fact.
+
+## Evaluation
+
+Two other models label all reports and write questions, code calculates the expected answers, and the app is
+scored on them. Read the [results and their limits](docs/EVALUATION.md). To run it again, set two different
+models in `.env` and say how much it may cost:
+
+```sh
+# BENCHMARK_MODEL=anthropic/claude-sonnet-5.5 and EVALUATOR_MODEL=anthropic/claude-haiku-4.5
+uv run --env-file .env python -m evaluation.benchmark --credits 4
+uv run --env-file .env python -m evaluation.evaluate --run mine --credits 0.75
+```
+
+The first command makes and freezes the test set, which cost about $3.20. The second one cost about $0.50 for the
+first run and less than $0.10 for later ones. Requests that already run
+finish, so the limit can be passed by a few cents. Without `--credits` nothing is paid, and only models that end
+in `:free` work. Everything stays in `data/evaluation/`, and a stopped run continues.
 
 ## Check the setup
 

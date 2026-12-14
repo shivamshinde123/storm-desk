@@ -12,8 +12,8 @@ Status: the extraction settings below are implemented. Other settings are propos
 | `OPENROUTER_TIMEOUT_SECONDS` | Limit for one hosted request | `120` |
 | `OLLAMA_BASE_URL` | Ollama address. The adapter accepts loopback HTTP or HTTPS and refuses redirects. | `http://127.0.0.1:11434` |
 | `OLLAMA_TIMEOUT_SECONDS` | Limit for one model call | `900`, since CPU inference is slow |
-| `BENCHMARK_MODEL` | Model B for reference annotation and question generation | `TBD`, distinct from A and C |
-| `EVALUATOR_MODEL` | Model C for independent audit and qualitative judging | `TBD`, distinct from A and B |
+| `BENCHMARK_MODEL` | Model B, which labels reports and writes questions for the evaluation. A paid Claude Haiku or Sonnet model with `--credits`, or a free model with `response_format`. | None, needed for both evaluation commands. Used: `anthropic/claude-sonnet-5.5` |
+| `EVALUATOR_MODEL` | Model C, which labels and reads the same material on its own, and later judges passages and summaries. Same rules, another model. | None, needed for both evaluation commands. Used: `anthropic/claude-haiku-4.5` |
 | Inference provider | Local Ollama or OpenRouter free models, without tools. Remote Ollama models are refused, and `APP_MODEL` and `EMBED_MODEL` must be free at OpenRouter. At the free limit, questions go to `PAID_MODEL` and the search by meaning to the paid version of `EMBED_MODEL`. Extraction and preparation never pay. | Implemented in `backend/llm/` |
 | Data and export paths | Source CSV and strict JSONL | `data/storm_reports.csv` and `data/records.jsonl`. Override with `--source` and `--export`. |
 | Derived artifact location | DuckDB, indexes, optional audit and extraction cache | Extraction checkpoints use `data/generated/extractions/<report ID>.<key>.json`. Prepared data uses `data/generated/prepared/`. Override with `--checkpoints` and `--prepared`. |

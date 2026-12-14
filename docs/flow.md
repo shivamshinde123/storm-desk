@@ -95,4 +95,9 @@ Request state tracks `question`, `plan`, `eligible_ids`, query trace, typed comp
 
 An answer citation, table row, or map pin selects one source ID. The page calls `GET /reports/{id}` and opens the same evidence viewer, which marks the cited quotes in the text and the cited metadata in the record. A report that the answer does not cite shows the quotes behind its extracted values. The table is still available if the map cannot render.
 
-Offline evaluation runs model B reference generation → deterministic checks → independent model C audit before predictions → freeze or quarantine → run application model A → deterministic comparison and qualitative model C judging → report metrics and failed cases. If the full eligible cohort for an extracted-field metric lacks audited labels, restrict the reference question or mark it unverified. See the [technical design](technical-design-document.md#evaluation-and-verification).
+Offline evaluation has two commands. Neither is part of answering a question.
+
+1. `evaluation.benchmark` never reads the app's output. `make_labels` lets models B and C label all reports, and both read a report again if they differ. `make_questions` lets B write questions with a structured meaning, C reads only the question, and `reference.calculate` runs both meanings over the agreed labels. For text and unanswerable questions, both models scan all reports. `make_follow_ups` does the same with conversations. What both agree on is written to `data/evaluation/` with a hash of each file, and the rest goes to `quarantine.jsonl` with a reason.
+2. `evaluation.evaluate` stops if a frozen file changed. `run_app` asks each question through the same `ask` as the API, and follow-ups after the app's own first answer. Code then compares values, reports, quotes and statuses, and C judges passages, values and summaries. The report goes to `data/evaluation/runs/`.
+
+Model replies are kept, so a run that meets the request limit continues where it stopped. See the [technical design](technical-design-document.md#evaluation-and-verification).

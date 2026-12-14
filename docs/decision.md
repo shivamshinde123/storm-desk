@@ -183,6 +183,23 @@ These replace the decisions of issue #28 about the question, the notice and the 
 | Pay only when OpenRouter names its own free limit in the refusal. | A busy provider also answers 429. That is not a used-up free limit, and it clears by itself. A request that was accepted and failed later is not sent again for money. | OpenRouter changes the refusal. Then the app does not pay, and says that the model is unavailable. |
 | Name an empty account only in the log. | The project owner wants nothing about payment on the page. | Never. |
 
+## 2026-12-13 evaluation (issue #8)
+
+| Decision | Rationale and trade-off | Revisit when |
+| --- | --- | --- |
+| Let models B and C label and read everything without seeing each other, instead of C checking B's answers. | A checker tends to accept what it is shown. Two separate results that agree are stronger evidence. It costs twice the requests. | The free limit is too low for it. |
+| Label all 300 reports, not a sample of 20 to 50. | A question about all reports has no reference if only some are labelled. | The data grows. |
+| Use Claude Sonnet 5.5 as B and Claude Haiku 4.5 as C. | The project owner allows only paid Claude Haiku and Sonnet models, and the free requests were used up. Trials with Meta's `muse-ember` and Google's `gemma-4-31b-it` were stopped for that reason. Both models are from one developer, and so is the model that answers at the free limit, so they may share mistakes that their agreement cannot show. | Independent models are allowed. |
+| Run the evaluation with paid credits, up to a limit given with `--credits`. | The project owner approved up to $4 for it on 2026-12-13. Without the option nothing is paid. Free models can still be set. | Never. |
+| Calculate references in `evaluation/reference.py`, without the app's normalization or SQL. | One mistake cannot hide on both sides. The conversions are written twice. | Never. |
+| Leave out a question whose result depends on a disputed label. | Its expected number would be a guess. Questions over all reports are affected most. | People check the disputed labels. |
+| Leave out "did not damage" and shares of damage by group. | The labels do not record that a report denies damage, only that it names none. | Such questions matter. |
+| Leave out calculations that match no report. | Two wrong readings also agree on "nothing". Tests cover empty results. | Never. |
+| Drop a question only if a disputed label changes its result. | The models dispute 46 event types, often between neighbors such as High Wind and Strong Wind. Dropping every question that looks at the event type left no combined question. Changed before the app answered anything. | Never. |
+| Send the input type with every embedding request. | The free endpoint treats each text as a query and the paid one does not. Recall of the search by meaning was 0.177 instead of 0.885 while credits were used. Embedding the reports as documents instead gave no better ranking (0.875), so the stored vectors stay valid. | Another embedding model is used. |
+| Publish the first run next to the run after the fixes. | Only the first one is blind. | Never. |
+| Keep the benchmark and answers in `data/evaluation/`, outside Git, and publish the numbers. | They contain words of the supplied reports. | The supplier allows publication. |
+
 ## Open questions for discussion
 
 | ID | Ambiguity or tension | Working interpretation and confirmation needed |
