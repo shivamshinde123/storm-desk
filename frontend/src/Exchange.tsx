@@ -1,5 +1,5 @@
 import type { Answer, Evidence } from "./api";
-import { label, parts } from "./text";
+import { blocks, label, parts } from "./text";
 
 const SHOWN = 4; // sources that stand there without a click
 const REPORT_ID = /\b([A-Z]+-\d+)\b/;
@@ -22,7 +22,10 @@ type Props = {
 export function Exchange({ asked, answer, leftOut, onAlone, onOpen }: Props) {
   const { sources, limitations } = answer;
   const status = STATUS[answer.status];
-  const { body, filter } = parts(answer.answer);
+  const { body, filter } =
+    answer.status === "needs_clarification"
+      ? { body: blocks(answer.answer) }
+      : parts(answer.answer);
   // The answer already quotes every description, word for word.
   const others = sources.filter((source) => source.field_or_claim !== "description");
 

@@ -779,7 +779,6 @@ td.summary {
 thead th,
 tbody th {
   position: sticky;
-  z-index: 1;
   background: inherit;
 }
 
@@ -799,10 +798,15 @@ thead th {
 tbody th,
 thead th:first-child {
   left: 0;
+  z-index: 1;
+}
+
+thead th {
+  z-index: 2;
 }
 
 thead th:first-child {
-  z-index: 2;
+  z-index: 3;
 }
 
 tbody th,
