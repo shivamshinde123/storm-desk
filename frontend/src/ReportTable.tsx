@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { ReportRow } from "./api";
 import { label, missing, show } from "./text";
 
@@ -32,6 +32,7 @@ type Props = {
 export function ReportTable({ name, rows, used, selected, onOpen }: Props) {
   const [sort, setSort] = useState<{ by: Column; down: boolean }>();
   const [page, setPage] = useState(0);
+  const frame = useRef<HTMLDivElement>(null);
 
   const sorted = useMemo(() => {
     if (!sort) return rows;
@@ -48,22 +49,27 @@ export function ReportTable({ name, rows, used, selected, onOpen }: Props) {
   const first = page * PAGE;
   const marked = used.size < rows.length; // otherwise the answer uses every row
 
+  function turnTo(next: number) {
+    setPage(next);
+    frame.current!.scrollTop = 0;
+  }
+
   function sortBy(by: Column) {
     // The first click puts the largest number, or the first name, on top.
     setSort({ by, down: sort?.by === by ? !sort.down : isNumber(by) });
-    setPage(0);
+    turnTo(0);
   }
 
   function cell(row: ReportRow, column: Column) {
     const value = valueOf(row, column);
     if (value !== null) return show(column, value);
-    const why = PLACE.includes(column) ? "Not supplied" : missing(!row.unsettled.includes(column));
+    const why = PLACE.includes(column) ? "Unavailable" : missing(!row.unsettled.includes(column));
     return <span className="missing">{why}</span>;
   }
 
   return (
     <>
-      <div className="scroll" role="region" aria-labelledby={name} tabIndex={0}>
+      <div ref={frame} className="scroll" role="region" aria-labelledby={name} tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -121,13 +127,13 @@ export function ReportTable({ name, rows, used, selected, onOpen }: Props) {
         </p>
         {pages > 1 && (
           <nav id={`${name}-pages`} aria-label="Pages of" aria-labelledby={`${name}-pages ${name}`}>
-            <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>
+            <button type="button" disabled={page === 0} onClick={() => turnTo(page - 1)}>
               Previous
             </button>
             <span role="status">
               {first + 1}–{Math.min(first + PAGE, rows.length)} of {rows.length}
             </span>
-            <button type="button" disabled={page === pages - 1} onClick={() => setPage(page + 1)}>
+            <button type="button" disabled={page === pages - 1} onClick={() => turnTo(page + 1)}>
               Next
             </button>
           </nav>

@@ -212,3 +212,5 @@ GPT-6.2 Sol High reported three findings, all fixed: a report could count as unc
 Claude Code Opus 5.5 High implemented this issue directly in the project thread.
 
 > Also one more thing: right now everything is just shown one after another when I ask the question but I want you to explicitly show what the answer is, then what the evidence is, then what the filter is (with proper titles) so that I could know that this is this and this is that. Also can we show all the fields that are present in the matching reports table? I think there are some of the fields missing, like damaged, etc. I think those are also important and those should also be included in the table.
+
+GPT-6.2 Sol High reported four findings, all fixed: the report IDs covered the column titles, a line break in a filter value split the filter, the next page of the table opened partway down, and coordinates that cannot be plotted were shown as not supplied.
