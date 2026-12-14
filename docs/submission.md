@@ -23,7 +23,7 @@ a model can word an answer differently.
 
 | Time | Show | Say |
 | --- | --- | --- |
-| 0:00 | The page with all 300 reports on the table and map | The app answers only from these 300 supplied reports |
+| 0:00 | The start page, then scroll down to the map and the table with all 300 reports | The app answers only from these 300 supplied reports |
 | 0:20 | "What is the highest wind speed reported in Nebraska?" → 120 mph, SD-0263 | Code calculates the number, not the model. One of the nine Nebraska reports has no wind speed, and the answer says so |
 | 0:55 | "Which state has the most tornado reports, and what damage do they describe?" → Illinois, 6, with quotes | One question can need a calculation and reading. The table and map show the same reports |
 | 1:30 | Open a source of that answer | The quote is marked in the original text |
