@@ -7,7 +7,7 @@ Public repository: <https://github.com/shivamshinde123/storm-desk>
 | Item | Where | State |
 | --- | --- | --- |
 | Repository link | above | ready |
-| Start and extraction commands | [README](../README.md#run-locally) | ready, checked in a fresh clone |
+| Start and extraction commands | [README](../README.md#run-locally) | ready. Checked in a fresh clone, and the extraction command gives the same 300 records again |
 | Scored records, 300 lines | `data/records.jsonl` on the project owner's computer | ready. Send it as a file, because it is not in the repository: it quotes the supplied reports |
 | Prompts given to the coding agents | [agent_log.md](../prompts/agent_log.md) | ready |
 | Evaluation | [EVALUATION.md](EVALUATION.md) | ready |
@@ -42,7 +42,7 @@ a model can word an answer differently.
   app uses paid Claude Haiku, about $0.0005 a question. Set `PAID_MODEL=none` to use only free tools. Ollama has no
   limit and sends nothing out, but is slower.
 - **Paid evaluation.** The specification asks for free tools. The records come from a free model, but the benchmark used
-  about $3.80 of paid Claude models, because the free requests of the day were used up.
+  about $3.85 of paid Claude models, because the free requests of the day were used up.
 - **Local use only.** There are no accounts, and nothing protects a hosted copy.
 
 ## Next steps

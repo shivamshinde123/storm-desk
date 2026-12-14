@@ -22,7 +22,7 @@ The benchmark was frozen at 22:39 UTC, before the app answered any of its questi
 `questions.jsonl` starts with `85a64ef1`, and that of `labels.jsonl` with `b225932f`. The files stay in
 `data/evaluation/`, outside Git, since they quote the supplied reports.
 
-Models B and C cost about $3.70 in paid credits, within the $4 that the project owner approved.
+The whole evaluation cost about $3.85 in paid credits, within the $4 that the project owner approved.
 
 ## The test set
 
@@ -42,30 +42,41 @@ dropped only if its result differs between the labels of B and C.
 
 ## Questions
 
-There are three runs on the same frozen questions. The first one found two mistakes in the app, which were
-then fixed, so **the later runs are not blind**. The first run is the honest estimate for new questions.
+Each run asks the same frozen questions. The first one found two mistakes in the app, which were then
+fixed, so **the later runs are not blind**. Even the first run only describes this test set: both
+models wrote or checked its questions, and what they disputed is not in it. New questions will often be harder.
 
-| | First run, Claude Haiku 5.5 | After the fixes, Claude Haiku 5.5 |
-| --- | --- | --- |
-| Failed to answer | 0 of 52 | 0 of 52 |
-| Right kind of answer (route) | 94.2% (49 of 52) | 96.2% (50 of 52) |
-| Right calculation | 92.6% (25 of 27) | 96.3% (26 of 27) |
-| **Right result** | **81.5% (22 of 27)** | **85.2% (23 of 27)** |
-| Follow-ups understood | 7 of 8 | 8 of 8 |
-| **Abstention recall** | **100% (17 of 17)** | **100% (17 of 17)** |
-| **Abstention precision** | **94.4% (17 of 18)** | **94.4% (17 of 18)** |
-| Declined although it could be answered | 3.8% (1 of 26) | 3.8% (1 of 26) |
-| Asked back without need | 0 of 26 | 0 of 26 |
-| Asked back when needed | 5 of 7 | 6 of 7 |
-| Text questions answered completely (judge) | 5 of 8 | 7 of 8 |
-| Combined questions answered completely (judge) | 2 of 5 | 2 of 5 |
-| Quotes word for word in the named report | 100% (169 of 169) | 100% (160 of 160) |
-| Quoted passages that help (judge) | 88.5% (46 of 52) | 72.2% (39 of 54) |
-| Time, median and 95th percentile | 1.8 s and 4.4 s | 1.5 s and 4.0 s |
-| Cost of the app's answers | $0.0320 | $0.0314 |
+| | First run, Claude Haiku 5.5 | Final code, Claude Haiku 5.5 | Final code, free Nemotron |
+| --- | --- | --- | --- |
+| Failed to answer | 0 of 52 | 0 of 52 | 1 of 52 |
+| Right kind of answer (route) | 94.2% (49 of 52) | 96.2% (50 of 52) | 92.3% (48 of 52) |
+| Right calculation | 92.6% (25 of 27) | 92.6% (25 of 27) | 96.3% (26 of 27) |
+| On the same reports | 92.6% (25 of 27) | 92.6% (25 of 27) | 96.3% (26 of 27) |
+| **Right result** | **81.5% (22 of 27)** | **81.5% (22 of 27)** | **85.2% (23 of 27)** |
+| Follow-ups calculated rightly | 7 of 8 | 8 of 8 | 7 of 8 |
+| **Abstention recall** | **100% (17 of 17)** | **100% (17 of 17)** | **100% (17 of 17)** |
+| **Abstention precision** | **94.4% (17 of 18)** | **94.4% (17 of 18)** | **94.4% (17 of 18)** |
+| Declined although it could be answered | 3.8% (1 of 26) | 3.8% (1 of 26) | 3.8% (1 of 26) |
+| Asked back without need | 0 of 26 | 0 of 26 | 0 of 26 |
+| Asked back when needed | 5 of 7 | 6 of 7 | 4 of 7 |
+| Text questions answered completely (judge) | 5 of 8 | 8 of 8 | 6 of 8 |
+| Combined questions answered completely (judge) | 2 of 5 | 3 of 5 | 3 of 5 |
+| Quotes word for word in the named report | 100% (169 of 169) | 100% (163 of 163) | 100% (130 of 130) |
+| Quoted passages that help (judge) | 88.5% (46 of 52) | 90.6% (48 of 53) | 90.2% (37 of 41) |
+| Time, median and 95th percentile | 1.8 s and 4.4 s | 1.6 s and 4.0 s | 1.8 s and 5.5 s |
+| Cost of the app's answers | $0.0320 | $0.0315 | $0 |
 
-- *Right calculation* compares with the same calculation over the app's own records. It shows whether the app
-  understood the question.
+Claude gives slightly different answers each time. A run between these two, with both fixes and one prompt
+sentence less, had 23 of 27 right results, 7 of 8 complete text questions and 72.2% helpful passages. A difference of one or
+two questions between columns means nothing.
+
+**The free model is good enough to answer first.** It calculates as well as Claude Haiku and declines questions just
+as reliably. It may be weaker in two ways, though the groups are small: it failed one follow-up, and it asked back in only 1 of the 4 unclear follow-ups,
+while Claude did so in 3.
+
+- *Right calculation* compares with the same calculation over the app's own records. It shows
+  whether the app understood the question. A wrong filter that gives the same number passes, so *on the same
+  reports* checks the reports behind it too.
 - *Right result* compares with the labels of B and C, so the records must be right too.
 - The abstention numbers include questions that ask for a fact that no matching report states.
 
@@ -78,10 +89,10 @@ highest possible recall.
 | --- | --- | --- | --- |
 | Words only | 0.802 | 0.802 | 0.618 |
 | Meaning only | 0.177 | 0.885 | 0.812 |
-| Words and meaning, as the app uses | 0.781 | 0.958 | 0.875 |
+| Words and meaning, as the app uses them | 0.781 | 0.958 | 0.875 |
 
-The app itself reached 0.615 and then 0.760. It is lower than the plain ranking because the planner first
-limits the reports, for example to lightning reports, and one question was answered as a calculation.
+The app itself reached 0.615 and then 0.760 with Claude Haiku, and 0.969 with the free model. Claude is lower than the plain
+ranking because it first limits the reports, for example to lightning reports, and answered one question as a calculation.
 
 ### Mistakes that this found and that are fixed
 
@@ -98,7 +109,9 @@ limits the reports, for example to lightning reports, and one question was answe
 | Which tornado had the highest rating, and what got damaged? | Names one of two EF5 tornadoes | The record of SD-0214 has no rating |
 | Exactly how many people were injured in total in June 2025? | 3 instead of 23, marked as partial | The record of SD-0249 misses 20 injuries |
 | Average property damage for tornado reports that damaged businesses? (follow-up) | Says that no amount is stated | The record of SD-0221 does not list businesses |
-| Which state has the most flood reports? | Sometimes counts flash floods and coastal floods too, which gives Texas and not Kentucky | The word is open, and the model does not always read it in the same way. The answer shows the filter that it used |
+| Which state has the most flood reports? (alone, and combined with a description) | Often counts flash floods and coastal floods too, which gives Texas and not Kentucky | The word is open, and the model does not always read it in the same way. The answer shows the filter that it used |
+| How many of those were from tornadoes? (follow-up) | Free model only: ends with an error | Its plan had a wrong date, twice, so the check of the app refused it. No wrong number is shown, and asking again can help |
+| Is that more than the neighboring state? Try it again for the bigger ones. (follow-ups) | Free model only: says that the reports do not answer this | Should have asked back |
 | Which of those was the biggest? (follow-up) | Picks the month with the most wildfire reports | Should have asked back. The answer shows how it was understood |
 | Did anyone die at a beach or in the ocean, and what were the circumstances? | Lists all 19 reports with deaths, and describes only some | Read as a calculation with a description, not as a search |
 
@@ -137,7 +150,7 @@ The records rarely invent something, but they miss facts. This is the weakest pa
 
 The targets come from [section 12.10](PROJECT_SPEC.md#1210-proposed-targets-and-reporting) of the specification.
 
-After the fixes, with Claude Haiku 5.5:
+The final code, with Claude Haiku 5.5. With the free model the verdicts are the same, except that the app itself reaches the target for the recall of the 10 best reports (96.9%):
 
 | Metric | Target | Measured | Met |
 | --- | --- | --- | --- |
@@ -146,9 +159,9 @@ After the fixes, with Claude Haiku 5.5:
 | Missing values left empty | 95% | 99.5% or more | Yes |
 | Right kind of answer | 90% | 96.2% | Yes |
 | Recall of the 10 best reports | 90% | 95.8% for the combined ranking, 76.0% in the app | Partly |
-| Right result of calculations | 90% | 85.2% | No |
+| Right result of calculations | 90% | 81.5% | No |
 | Valid citations | 100% | 100% | Yes |
-| Passages that support the answer | 95% | 72.2% | No |
+| Passages that help to answer | 95% | 90.6% | No |
 | Abstention recall | 95% | 100% | Yes |
 | Abstention precision | 90% | 94.4% | Yes |
 | Declined although it could be answered | At most 10% | 3.8% | Yes |
