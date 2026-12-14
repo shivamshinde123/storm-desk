@@ -13,8 +13,8 @@ storm-desk/
 │   ├── generated/               Rebuildable DuckDB, search and audit artifacts
 │   └── evaluation/              Frozen references, kept replies, answers and reports
 ├── backend/
-│   ├── main.py                  FastAPI and application startup
-│   ├── config.py                Runtime and model configuration
+│   ├── __main__.py              One-command start: data, page and API
+│   ├── main.py                  FastAPI routes and errors
 │   ├── store.py                 Prepared table, manifest and compatibility checks
 │   ├── schemas/                 Extraction, plan and response contracts
 │   ├── ingestion/               Load, extract, normalize, validate, export and prepare
@@ -40,7 +40,6 @@ storm-desk/
 │   └── evaluate.py              Run of the app, scores and report
 ├── prompts/                     Prompt templates and actual coding-agent log
 ├── tests/                       Deterministic, integration and regression tests
-├── start.sh                     Proposed local startup command
 ├── pyproject.toml               Python dependencies and tooling
 ├── uv.lock                      Locked Python dependencies
 ├── .env.example                 Placeholder configuration only
@@ -65,6 +64,8 @@ storm-desk/
 | [`coding-conventions.md`](coding-conventions.md) | Naming, implementation patterns and review workflow |
 | [`decision.md`](decision.md) | Reasons for decisions, open questions and superseding decisions |
 | [`flow.md`](flow.md) | Entry points, ordered calls, state and failure branches |
+| [`EVALUATION.md`](EVALUATION.md) | Benchmark, results and failures |
+| [`submission.md`](submission.md) | What to send, recording script, known limits and next steps |
 | [`file-folder-structure.md`](file-folder-structure.md) | Logical ownership, planned layout, and documentation map |
 
 `techstack.md` and `wireframe.md` provide filename-compatible entry points. Record actual evaluation results and observed failures in `docs/EVALUATION.md`. Record actual coding-agent prompts in `prompts/agent_log.md`. Keep sample prompts and actual interactions distinguishable. The public scaffold ignores `data/`, including the supplied CSV, the scored export and rebuildable artifacts. Include the scored `data/records.jsonl` in the assessment submission. Confirm how to deliver it and check applicable redistribution rights before publishing data or model files.

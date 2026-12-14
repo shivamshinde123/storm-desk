@@ -7,7 +7,7 @@ Status: offline preparation and the question workflow are implemented. The HTTP 
 | Entry | Path | Failure behavior |
 | --- | --- | --- |
 | `uvicorn backend.main:app` | `lifespan` → `inference.check` sets up the provider in a background thread. No data is loaded. | The app starts without data or a model, and `/health` says so. |
-| Single startup command (planned) | Load configuration → verify prepared data/version compatibility → load DuckDB → load or rebuild inexpensive enabled search index → start API and frontend. | Surface incomplete data readiness. Do not run 300 extraction calls on startup. |
+| `python -m backend` | Takes port 8000 → `prepare_data` opens the prepared set, or runs `prepare --from-export` if it is missing or stale → `build_page` runs `npm install` and `npm run build` → `add_page` serves `/` and `/assets` → Uvicorn. | Stops before any work if the port is busy, and names a missing file, a missing npm or a failed step. Never starts an extraction. |
 | `GET /health` | `store.open_prepared` → `inference.check` retries a missing provider in the background → last known state. | 503 for unusable data. Ready data can coexist with unavailable inference. |
 | `GET /dataset` | `open_data` → count reports, dates, coordinate coverage and statuses in SQL. | 503 `data_not_ready`. |
 | `GET /reports/{id}` | `open_data` → one row by ID → values paired with `field_evidence` → `ReportDetail`. | 404 for an unknown ID, 503 without data. |

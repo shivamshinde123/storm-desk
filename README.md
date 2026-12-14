@@ -5,8 +5,8 @@ Source-grounded storm report search and deterministic analytics.
 **Status: extraction, prepared local data, question answering, the HTTP API, the web page and the evaluation.**
 Reports can be extracted with a hosted or local model, exported, and loaded into DuckDB and a search
 index. Questions, including follow-ups, are answered over that data. All 300 reports have been extracted once with the hosted model.
-One-command startup is not implemented yet. See
-[PLAN.md](PLAN.md) and [docs/](docs/) for the planned design.
+See [PLAN.md](PLAN.md) for the plan, [docs/](docs/) for the design, and
+[docs/submission.md](docs/submission.md) for the demo and the known limits.
 
 ## Prerequisites
 
@@ -45,17 +45,30 @@ Models that Ollama runs in the cloud are refused.
 
 ## Run locally
 
-From the repository root, start the backend:
+Put the supplied `storm_reports.csv` and `records.jsonl` into `data/`. Then run one command from the repository root:
 
 ```sh
-uv sync --locked
-uv run --env-file .env uvicorn backend.main:app
+uv run --env-file .env python -m backend
 ```
 
-Without a `.env` file, leave out `--env-file .env`. Reports can be read without a model.
+Open <http://127.0.0.1:8000>. The command installs what is missing, prepares the data if needed and builds the
+page. The first start takes up to a minute, and later ones a few seconds. It never starts an extraction. If
+`EMBED_MODEL` names an OpenRouter model, preparing the data sends all report texts there. Without a `.env` file,
+leave out `--env-file .env`: the reports can be read, but questions need a model.
 
-It serves <http://127.0.0.1:8000>, with API docs at `/docs`. It needs the
-[prepared data](#export-all-reports-and-prepare-the-app-data), and a model only for questions:
+To use only free tools, set `PAID_MODEL=none` in `.env`, or use Ollama.
+
+- Ask a question, or pick one of the examples. Then ask follow-ups, such as "What about Texas?".
+- The table and map show every report that matches the latest question. Before the first
+  question they show all 300.
+- A source, a report ID, a table row and a pin all open the same report, with the words that
+  support the answer marked in its original text.
+- The map shows countries and US states, and the whole Earth when zoomed out. The outlines are
+  installed with the page, so nothing is loaded from a map service.
+
+### The API, and work on the page
+
+The same address serves the API, with its docs at `/docs`:
 
 | Request | Result |
 | --- | --- |
@@ -65,23 +78,18 @@ It serves <http://127.0.0.1:8000>, with API docs at `/docs`. It needs the
 | `GET /reports/SD-0001` | One report with its original text, values and quotes |
 | `POST /ask` with `{"question": "..."}` | The answer, its sources, every matching report ID and map points |
 
-In a second terminal, start the frontend:
+To change the page, run the API in one terminal:
 
 ```sh
-cd frontend
-npm ci
-npm run dev
+uv run --env-file .env uvicorn backend.main:app
 ```
 
-Open <http://localhost:5173>. The page sends its requests to the API on port 8000.
+Run a development server in another, and open <http://localhost:5173>. If PowerShell blocks `npm`, write `npm.cmd`:
 
-- Ask a question, or pick one of the examples. Then ask follow-ups, such as "What about Texas?".
-- The table and map show every report that matches the latest question. Before the first
-  question they show all 300.
-- A source, a report ID, a table row and a pin all open the same report, with the words that
-  support the answer marked in its original text.
-- The map shows countries and US states, and the whole Earth when zoomed out. The outlines are
-  installed with the page, so nothing is loaded from a map service.
+```sh
+npm --prefix frontend install
+npm --prefix frontend run dev
+```
 
 ## Extract a few reports
 
