@@ -3,6 +3,7 @@ import {
   type Answer, type Dataset, type Evidence, getDataset, getReports, postQuestion, type ReportRow,
 } from "./api";
 import { Exchange } from "./Exchange";
+import { Failure } from "./Failure";
 import { ReportTable } from "./ReportTable";
 import { ReportViewer } from "./ReportViewer";
 import { show } from "./text";
@@ -32,15 +33,6 @@ class MapBoundary extends Component<{ children: ReactNode }> {
   }
 }
 
-const Failure = ({ message, onRetry }: { message: string; onRetry: () => void }) => (
-  <div role="alert" className="error">
-    <p>{message}</p>
-    <button type="button" onClick={onRetry}>
-      Try again
-    </button>
-  </div>
-);
-
 export function App() {
   const [dataset, setDataset] = useState<Dataset>();
   const [reports, setReports] = useState<ReportRow[]>();
@@ -56,6 +48,7 @@ export function App() {
 
   const loading = waiting !== undefined && !waiting.error;
   const latest = turns.at(-1)?.answer;
+  const started = latest !== undefined || waiting !== undefined;
 
   function load() {
     setLoadError(undefined);
@@ -66,12 +59,18 @@ export function App() {
 
   useEffect(() => {
     // Bring the newest question into view. On a wide screen only the conversation scrolls.
-    if (!latest && !waiting) return;
+    if (!started) return;
     const box = log.current!;
-    const newest = box.lastElementChild as HTMLElement;
-    if (box.scrollHeight > box.clientHeight) box.scrollTop = newest.offsetTop - 16;
+    const scrolls = box.scrollHeight > box.clientHeight;
+    let newest = box.lastElementChild as HTMLElement;
+    const question = newest.firstElementChild as HTMLElement;
+    // A long question would push its own answer out of view.
+    if (question.offsetHeight > (scrolls ? box.clientHeight : innerHeight) / 2) {
+      newest = question.nextElementSibling as HTMLElement;
+    }
+    if (scrolls) box.scrollTop = newest.offsetTop - 16;
     else newest.scrollIntoView({ block: "nearest" });
-  }, [latest, waiting]);
+  }, [started, latest, waiting]);
 
   async function ask(text: string) {
     const question = text.trim();
@@ -151,10 +150,22 @@ export function App() {
       ? `${latest.status === "needs_clarification" ? "Please reply" : "Answer ready"}. ${latest.answer.slice(0, 300)}`
       : "";
 
+  const prompt =
+    latest?.status === "needs_clarification"
+      ? "Your reply"
+      : latest
+        ? "Ask a follow-up or a new question"
+        : "Ask a question about the storm reports";
+
   return (
-    <div className={viewed ? "page with-viewer" : "page"}>
+    <div className={`page ${started ? "asked" : "start"} ${viewed ? "with-viewer" : ""}`}>
       <header className="top">
-        <h1>Storm Desk</h1>
+        <h1>
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M9 1 3.5 9H7l-1 6 6.5-9H9z" />
+          </svg>
+          Storm Desk
+        </h1>
         {dataset && (
           <p>
             {dataset.report_count} supplied reports, {show("date", dataset.first_date)} to{" "}
@@ -166,7 +177,7 @@ export function App() {
         <section className="ask" aria-labelledby="ask-title">
           <div className="title">
             <h2 id="ask-title">Questions</h2>
-            {(latest || waiting) && (
+            {started && (
               <button type="button" onClick={startOver}>
                 New conversation
               </button>
@@ -182,36 +193,15 @@ export function App() {
                 {waiting.error ? (
                   <Failure message={waiting.error} onRetry={() => ask(waiting.question)} />
                 ) : (
-                  <>
+                  <div className="checking">
                     <p>Checking the supplied reports…</p>
                     <div className="skeleton" />
                     <p className="slow">
                       Still working. A model that runs on this computer can take a few minutes.
                     </p>
-                  </>
+                  </div>
                 )}
               </article>
-            )}
-            {!latest && !waiting && (
-              <div className="start">
-                <p>
-                  Ask a question about the supplied storm reports. Answers come only from these
-                  reports and show the words that support them. For example:
-                </p>
-                <ul>
-                  {SUGGESTIONS.map((question) => (
-                    <li key={question}>
-                      <button
-                        type="button"
-                        className="link"
-                        onClick={() => ask(question)}
-                      >
-                        {question}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </div>
             )}
           </div>
           <p className="hidden" role="status">
@@ -223,33 +213,78 @@ export function App() {
               ask(draft);
             }}
           >
-            <label htmlFor="question">
-              {latest?.status === "needs_clarification"
-                ? "Your reply"
-                : latest
-                  ? "Follow-up or new question"
-                  : "Your question"}
+            <label className="hidden" htmlFor="question">
+              {prompt}
             </label>
-            <div>
-              <textarea
-                id="question"
-                ref={input}
-                rows={1}
-                maxLength={1000}
-                value={draft}
-                onChange={(event) => setDraft(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-                    event.preventDefault();
-                    ask(draft);
-                  }
-                }}
-              />
-              <button type="submit" disabled={loading || !draft.trim()}>
-                Ask
-              </button>
-            </div>
+            <textarea
+              id="question"
+              placeholder={prompt}
+              ref={input}
+              rows={1}
+              maxLength={1000}
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  ask(draft);
+                }
+              }}
+            />
+            <button type="submit" aria-label="Ask" disabled={loading || !draft.trim()}>
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
+              </svg>
+            </button>
           </form>
+          {!started && (
+            <div className="examples">
+              <p>
+                Answers come only from these reports and show the words that support them. For
+                example:
+              </p>
+              <ul>
+                {SUGGESTIONS.map((question) => (
+                  <li key={question}>
+                    <button type="button" onClick={() => ask(question)}>
+                      <svg viewBox="0 0 16 16" aria-hidden="true">
+                        <circle cx="7" cy="7" r="4.5" />
+                        <path d="m10.5 10.5 3 3" />
+                      </svg>
+                      {question}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
+
+        <section className={matched ? "where" : "where all"} aria-labelledby="map-title" aria-busy={loading}>
+          <div className="title">
+            <h2 id="map-title">Map</h2>
+            {legend}
+          </div>
+          <MapBoundary>
+            <Suspense fallback={<p className="map empty">Loading the map…</p>}>
+              <ReportMap
+                points={points}
+                used={used}
+                selected={viewed?.id}
+                beside={started}
+                describe={describe}
+                onOpen={openReport}
+              />
+            </Suspense>
+          </MapBoundary>
+          {(matched || reports) && (
+            <p className="note">
+              {total === 0
+                ? "There are no matching reports to plot."
+                : `${points.length} of ${total} ${matched ? "matching reports" : "reports"} have coordinates to plot.`}
+              {points.length < total && " The table lists all of them."}
+            </p>
+          )}
         </section>
 
         <section className="reports" aria-labelledby="table-title" aria-busy={loading}>
@@ -283,32 +318,6 @@ export function App() {
               selected={viewed?.id}
               onOpen={openReport}
             />
-          )}
-        </section>
-
-        <section className="where" aria-labelledby="map-title" aria-busy={loading}>
-          <div className="title">
-            <h2 id="map-title">Map</h2>
-            {legend}
-          </div>
-          <MapBoundary>
-            <Suspense fallback={<p className="map empty">Loading the map…</p>}>
-              <ReportMap
-                points={points}
-                used={used}
-                selected={viewed?.id}
-                describe={describe}
-                onOpen={openReport}
-              />
-            </Suspense>
-          </MapBoundary>
-          {(matched || reports) && (
-            <p className="note">
-              {total === 0
-                ? "There are no matching reports to plot."
-                : `${points.length} of ${total} ${matched ? "matching reports" : "reports"} have coordinates to plot.`}
-              {points.length < total && " The table lists all of them."}
-            </p>
           )}
         </section>
       </main>

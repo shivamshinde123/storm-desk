@@ -75,6 +75,9 @@ export function Exchange({ asked, answer, onOpen }: Props) {
       {sources.length > 0 && (
         <details>
           <summary>
+            <svg viewBox="0 0 10 10" aria-hidden="true">
+              <path d="m3.5 2 3 3-3 3" />
+            </svg>
             {sources.length} {sources.length === 1 ? "source" : "sources"}
           </summary>
           <ul className="sources">

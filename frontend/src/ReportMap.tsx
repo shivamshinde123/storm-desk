@@ -92,7 +92,7 @@ function writeNames(map: L.Map, names: Name[], layer: L.LayerGroup) {
   const view = map.getBounds();
   for (const { text, at, degrees, state } of names) {
     if (state !== undefined && state !== zoom >= STATE_ZOOM) continue;
-    if (degrees * pixels < text.length * 6.5 || !view.contains(at)) continue;
+    if (degrees * pixels < text.length * 7 || !view.contains(at)) continue;
     const label = document.createElement("span");
     label.textContent = text;
     const icon = L.divIcon({ className: "place", html: label, iconSize: [0, 0] });
@@ -104,12 +104,13 @@ type Props = {
   points: MapPoint[];
   used: Set<string>;
   selected: string | undefined;
+  beside: boolean; // next to the conversation, which changes the size of the map
   describe: (id: string) => string;
   onOpen: (id: string) => void;
 };
 
 /** The supplied coordinates on a world map. Nothing is loaded from a map service. */
-export default function ReportMap({ points, used, selected, describe, onOpen }: Props) {
+export default function ReportMap({ points, used, selected, beside, describe, onOpen }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const state = useRef<{ map: L.Map; pins: L.LayerGroup }>(null);
   const open = useEffectEvent(onOpen);
@@ -154,8 +155,10 @@ export default function ReportMap({ points, used, selected, describe, onOpen }: 
     const bounds = points.length
       ? L.latLngBounds(points.map((point) => [point.lat, point.lon]))
       : UNITED_STATES;
-    state.current!.map.fitBounds(bounds, { padding: [36, 36], maxZoom: 6, animate: false });
-  }, [points]);
+    const { map } = state.current!;
+    map.invalidateSize({ pan: false });
+    map.fitBounds(bounds, { padding: [36, 36], maxZoom: 6, animate: false });
+  }, [points, beside]);
 
   useEffect(() => {
     const { pins } = state.current!;

@@ -169,3 +169,12 @@ Claude Code Opus 5.5 High implemented this issue directly in the project thread.
 > finish issues 8 and 9 once the 7 PM run is done.
 
 GPT-6.2 Sol High reported eight findings. Six were fixed: the page changed the answers of the API for unknown paths, a second start replaced the page of a running app, a production setting left out the build tools, commands failed in PowerShell, two claims were stronger than the evidence, and a hint blamed the embedding model for every failure. Two were only documented: the paid fallback, which the project owner decided, and sending the report texts if a hosted embedding model is set.
+
+## GitHub issue #34 · New page design
+
+Claude Code Opus 5.5 High implemented this issue directly in the project thread.
+
+> While we wait let's work on the front end of the app. Let's make it a little better. You can follow the design.md that is present at the following link and use that as a reference to rewrite the front end design:
+> https://styles.refero.design/style/e9fff87a-63ce-4c19-840f-98233db62f58
+
+GPT-6.2 Sol High reported seven findings, all fixed: the map kept its old framing when it moved beside the conversation, the question field left the screen at 200% zoom, a very long question hid its answer on a phone, the Tab key reached the map after the table, focus rings were cut off, the scrollbar was too faint, and the style of the map buttons was overridden.
