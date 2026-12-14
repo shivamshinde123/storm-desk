@@ -259,6 +259,50 @@ def test_a_dispute_blocks_only_the_questions_that_it_changes():
         result(SUM, complete=True)
 
 
+class Writer:
+    """B writes the same two questions and one more each time, and C reads them as B does."""
+
+    def __init__(self):
+        self.asked, self.turn = [], 0
+
+    def ask(self, system, user, form: type[Reply]):
+        self.asked.append(user)
+        read = meaning(asked=intent("sum", "deaths")).model_dump()
+        if form is models.Proposals:
+            self.turn += 1
+            texts = ["Old one?", "How many died?", f"How many died, {self.turn}?"]
+            return form.model_validate(
+                {"questions": [{"question": text, "meaning": read} for text in texts]}
+            )
+        return form.model_validate({"meanings": [read] * user.count("?")})
+
+
+def test_b_writes_until_enough_new_questions_pass(monkeypatch):
+    monkeypatch.setattr(benchmark, "ASK", {"calculation": (3, 3, "Calculate.")})
+    b = Writer()
+    used = [{"category": "calculation", "question": "Old one?"}]
+    kept, rejected = benchmark.make_questions([REPORT], (ROWS, ROWS), b, Writer(), used)
+    assert [case["question"] for case in kept] == [
+        "How many died?", "How many died, 1?", "How many died, 2?",
+    ]  # fmt: skip
+    assert len({case["id"] for case in kept}) == 3
+    assert [case["reason"] for case in rejected] == ["repeated question"] * 3
+    assert "- Old one?" in b.asked[0] and "- How many died, 1?" in b.asked[1]
+
+
+def test_a_frozen_set_is_kept_apart_when_another_one_is_written(tmp_path, monkeypatch):
+    monkeypatch.setattr(benchmark, "WORK", tmp_path)
+    monkeypatch.setattr(benchmark, "check_frozen", lambda: {"files": {"questions.jsonl": "abc"}})
+    case = {"category": "text", "question": "Why?"}
+    for name in (benchmark.QUESTIONS, benchmark.QUARANTINE):
+        benchmark._write(name, [case])
+    (tmp_path / benchmark.FROZEN).write_text("{}", "utf-8")
+    assert benchmark.set_aside() == [case]
+    assert benchmark.set_aside() == [case]  # a stopped run goes on
+    assert not (tmp_path / benchmark.QUESTIONS).exists()
+    assert (tmp_path / "set-abc" / benchmark.FROZEN).exists()
+
+
 def test_labels_survive_the_file_and_a_later_change_is_refused(tmp_path, monkeypatch):
     monkeypatch.setattr(benchmark, "WORK", tmp_path)
     settled = row("R1", deaths=2, wind_speed_mph=Decimal("59.80"), injuries=UNSETTLED)
@@ -360,6 +404,32 @@ def test_abstention_counts():
     expected = {"tp": 1, "fn": 3, "fp": 1, "tn": 1, "asked": 1, "failed": 1}
     assert evaluate.abstention(pairs) == expected
     assert evaluate.ratio(0, 0).startswith("N/A")
+
+
+def test_filters_are_compared_by_their_meaning():
+    dates = [dt.date(2025, 1, 1), dt.date(2025, 12, 31)]
+    asked = [("injuries", "gt", 0), ("date", "gte", "2025-03-01"), ("date", "lt", "2025-04-01")]
+    case = {"intent": intent("count", None, [*asked, ("state", "eq", "Ohio")]).model_dump()}
+    plan = {
+        "filters": [
+            ["injuries", "gte", "1"], ["date", "gte", "2025-03-01"], ["date", "lte", "2025-03-31"],
+            ["state", "in", ["OHIO"]], ["wind_speed_mph", "known", None],
+            ["date", "gte", "2025-01-01"],
+        ],
+        "share": [],
+    }  # fmt: skip
+    assert evaluate.filter_score(case, plan, dates) == (4, 4, 4)
+    assert evaluate.filter_score(case, None, dates) == (0, 0, 4)
+    plan["filters"][3] = ["state", "in", ["OHIO", "IOWA"]]
+    assert evaluate.filter_score(case, plan, dates) == (3, 4, 4)
+    case["intent_c"] = intent("count", None, asked).model_dump()  # the closer reading counts
+    assert evaluate.filter_score(case, plan, dates) == (3, 4, 3)
+
+
+def test_few_cases_leave_a_wide_range():
+    assert evaluate.likely(24, 27) == "72% to 96%"
+    assert evaluate.likely(17, 17) == "82% to 100%"
+    assert evaluate.likely(0, 0) == "N/A"
 
 
 def test_retrieval_ignores_disputed_reports():

@@ -147,6 +147,7 @@ class RelevantBatch(Reply):
 class PassageVerdict(Reply):
     passage: int
     helps: bool
+    faithful: bool
 
 
 class AnswerVerdict(Reply):

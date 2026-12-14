@@ -50,27 +50,36 @@ FROZEN = "frozen.json"
 type Views = tuple[dict[str, Row], dict[str, Row]]
 LABEL_BATCH, SCAN_BATCH, WORKERS = 10, 50, 2
 
-# How many questions B writes, and how many of those that pass are kept.
+# How many questions are kept, and how many B writes at a time. It writes more until enough pass.
 ASK = {
-    "calculation": (22, 12, "Each is a calculation. Vary the operation, the fact, the condition "
-        "and the wording: counts, totals, averages, extremes, shares, rankings by state, month or "
-        "event type, and lists. Use one to three conditions. Some ask for hail or wind in the "
+    "calculation": (48, 20, "Each is a calculation. Vary the operation, the fact, the condition "
+        "and the wording. Use one to three conditions. Some ask for hail or wind in the "
         "units of the rules, such as golf ball or knots."),
-    "complete": (8, 4, "Each is a calculation of a total or an average of property_damage_usd, "
+    "complete": (12, 12, "Each is a calculation of a total or an average of property_damage_usd, "
         "deaths or injuries, and insists on the exact or complete figure for every report, also "
-        "those that do not state it."),
-    "both": (10, 5, "Each combines a calculation and a description, such as which report or state "
+        "those that do not state it. Vary the state, month, event type and wording."),
+    "both": (28, 15, "Each combines a calculation and a description, such as which report or state "
         "has the highest value, and what happened or was damaged there."),
-    "text": (14, 8, "Each needs the texts and not the facts: how something happened, who was "
+    "text": (30, 14, "Each needs the texts and not the facts: how something happened, who was "
         "affected, what people did, unusual objects, or causes. Base them on the sample below, but "
         "do not mention a report id, and do not copy its wording. Most name no place."),
-    "unanswerable": (14, 10, "Each sounds reasonable for an underwriter, but no storm report could "
+    "unanswerable": (32, 14, "Each sounds reasonable for an underwriter, but no storm report could "
         "answer it. Vary the reason: insurance and claims, forecasts and future risk, population "
         "and prices, separate storms, other years or countries, people and companies."),
-    "ambiguous": (6, 3, "Each uses a measure that can mean several things, such as worst or "
+    "ambiguous": (16, 10, "Each uses a measure that can mean several things, such as worst or "
         "biggest, so that the app should ask back."),
 }  # fmt: skip
-TALKS, FOLLOW_UPS, ASK_BACK = 10, 10, 4
+FOCUS = (
+    "counts and shares",
+    "totals and averages of deaths, injuries or property damage",
+    "the highest or lowest wind, hail, damage or casualties",
+    "rankings by state, month, event type, tornado rating or damaged thing",
+    "lists of reports, or the top few reports",
+    "two or three conditions at once, such as a state, a period and a damaged thing",
+)
+ROUNDS = 8
+TALKS = 10  # conversations that B continues at a time
+FOLLOW_UPS, ASK_BACK = 32, 12
 
 
 def _parallel[A, B](work: Callable[[A], B], items: Iterable[A]) -> list[B]:
@@ -263,56 +272,79 @@ def _calculated(question: str, one: Meaning, two: Meaning, views: Views) -> dict
         "question": question,
         "status": status,
         "intent": intent.model_dump(),
+        "intent_c": two.intent.model_dump(),  # the same result, maybe in other words
         "result": outcome_json(outcome),
     }
 
 
 def make_questions(
-    reports: Sequence[SourceReport], views: Views, b: Model, c: Model
+    reports: Sequence[SourceReport], views: Views, b: Model, c: Model, used: Sequence[dict] = ()
 ) -> tuple[list[dict], list[dict]]:
-    """Return the accepted questions and the rejected ones with a reason."""
+    """Return the accepted questions and the rejected ones with a reason.
+
+    B writes until enough pass. It sees what exists, also the `used` questions of earlier sets.
+    """
     about = meaning_prompt(reports)
     write = prompt("benchmark_generation").replace("{meaning}", about)
     read = prompt("benchmark_audit").replace("{meaning}", about)
-    sample = "\n\n".join(shown(report) for report in reports[::10])
-
-    proposals: list[tuple[str, Proposal]] = []
-    for category, (count, _, task) in ASK.items():
-        user = f"Write {count} different questions. {task}"
-        if category == "text":
-            user += f"\n\nSample of the reports:\n{sample}"
-        found = b.ask(write, user, Proposals).questions[:count]
-        log.info("%s: %d of %d questions written", category, len(found), count)
-        proposals += [(category, proposal) for proposal in found]
-    texts = [proposal.question for _, proposal in proposals]
-    audits: list[Meaning | None] = []
-    for batch in _chunks(texts, 10):
-        numbered = "\n".join(f"{n}. {text}" for n, text in enumerate(batch, 1))
-        found = c.ask(read, numbered, Meanings).meanings
-        audits += found if len(found) == len(batch) else [None] * len(batch)
-
-    scanned = [n for n, (kind, _) in enumerate(proposals) if kind in ("text", "unanswerable")]
-    scans = [_scan(model, [texts[n] for n in scanned], reports) for model in (b, c)]
-    relevant = {n: (one, two) for n, one, two in zip(scanned, *scans, strict=True)}
-
     accepted: list[dict] = []
     rejected: list[dict] = []
-    for n, ((category, proposal), audit) in enumerate(zip(proposals, audits, strict=True)):
-        case = {"category": category, "question": proposal.question}
-        try:
-            if audit is None:
-                raise ValueError("the auditor skipped a question of this group")
-            if texts.index(proposal.question) != n:
-                raise ValueError("repeated question")
-            case |= _check(category, proposal, audit, views, relevant.get(n))
-        except (Unsettled, ValueError, ArithmeticError, TypeError) as error:
-            reason = f"unsettled label: {error}" if isinstance(error, Unsettled) else str(error)
-            rejected.append(case | {"reason": reason})
-            continue
-        if sum(other["category"] == category for other in accepted) < ASK[category][1]:
-            accepted.append(case | {"id": f"{category[:4].upper()}-{n + 1:02}"})
-        else:
-            rejected.append(case | {"reason": "accepted, but the category is full"})
+    known = [(case["category"], case["question"]) for case in used]
+
+    def missing(category: str) -> int:
+        return ASK[category][0] - sum(case["category"] == category for case in accepted)
+
+    for turn in range(ROUNDS):
+        proposals: list[tuple[str, Proposal]] = []
+        for category, (_, count, task) in ASK.items():
+            if missing(category) <= 0:
+                continue
+            user = f"Write {count} different questions. {task}"
+            if category == "calculation":
+                user += f" This time, most of them ask for {FOCUS[turn % len(FOCUS)]}."
+            if category == "text":
+                sample = "\n\n".join(shown(report) for report in reports[turn * 3 % 10 :: 10])
+                user += f"\n\nSample of the reports:\n{sample}"
+            if earlier := [text for kind, text in known if kind == category]:
+                user += "\n\nThese questions exist. Write other ones, not the same in new words:\n"
+                user += "\n".join(f"- {text}" for text in earlier)
+            found = b.ask(write, user, Proposals).questions[:count]
+            proposals += [(category, proposal) for proposal in found]
+        if not proposals:
+            break
+        texts = [proposal.question for _, proposal in proposals]
+        audits: list[Meaning | None] = []
+        for batch in _chunks(texts, 10):
+            numbered = "\n".join(f"{n}. {text}" for n, text in enumerate(batch, 1))
+            found = c.ask(read, numbered, Meanings).meanings
+            audits += found if len(found) == len(batch) else [None] * len(batch)
+
+        scanned = [n for n, (kind, _) in enumerate(proposals) if kind in ("text", "unanswerable")]
+        relevant = {}
+        if scanned:
+            scans = [_scan(model, [texts[n] for n in scanned], reports) for model in (b, c)]
+            relevant = {n: (one, two) for n, one, two in zip(scanned, *scans, strict=True)}
+
+        for n, ((category, proposal), audit) in enumerate(zip(proposals, audits, strict=True)):
+            case = {"category": category, "question": proposal.question}
+            try:
+                if audit is None:
+                    raise ValueError("the auditor skipped a question of this group")
+                if proposal.question.casefold() in {text.casefold() for _, text in known}:
+                    raise ValueError("repeated question")
+                case |= _check(category, proposal, audit, views, relevant.get(n))
+            except (Unsettled, ValueError, ArithmeticError, TypeError) as error:
+                reason = f"unsettled label: {error}" if isinstance(error, Unsettled) else str(error)
+                rejected.append(case | {"reason": reason})
+                continue
+            finally:
+                known.append((category, proposal.question))
+            if missing(category) > 0:
+                accepted.append(case | {"id": f"{category[:4].upper()}-{len(known):03}"})
+            else:
+                rejected.append(case | {"reason": "accepted, but the category is full"})
+        kept = Counter(case["category"] for case in accepted)
+        log.info("round %d: kept %s", turn + 1, dict(kept))
     return accepted, rejected
 
 
@@ -368,7 +400,21 @@ def make_follow_ups(
     about = meaning_prompt(reports)
     write = prompt("benchmark_generation").replace("{meaning}", about)
     read = prompt("benchmark_audit").replace("{meaning}", about)
-    talks = [q for q in questions if q["category"] == "calculation"][:TALKS]
+    talks = [q for q in questions if q["category"] == "calculation"]
+    accepted: list[dict] = []
+    rejected: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for group in _chunks(talks, TALKS):
+        _continue(group, (write, read), views, b, c, accepted, rejected, seen)
+    return accepted, rejected
+
+
+def _continue(
+    talks: Sequence[dict], prompts: tuple[str, str], views: Views, b: Model, c: Model,
+    accepted: list[dict], rejected: list[dict], seen: set[tuple[str, str]],
+) -> None:  # fmt: skip
+    """Add the follow-ups to a few conversations, until there are enough of a category."""
+    write, read = prompts
     told = "\n\n".join(f"Conversation {n}\n{_told(case)}" for n, case in enumerate(talks, 1))
     tasks = {
         "clear": f"Write two follow-ups to each conversation, {2 * len(talks)} in total. Each is "
@@ -379,11 +425,10 @@ def make_follow_ups(
         "understand with certainty, because it fits several things in the conversation equally. "
         "Its kind is ambiguous.",
     }
-    accepted: list[dict] = []
-    rejected: list[dict] = []
-    seen: set[tuple[str, str]] = set()
     for category, task in tasks.items():
         limit = FOLLOW_UPS if category == "clear" else ASK_BACK
+        if sum(other["category"] == category for other in accepted) >= limit:
+            continue
         found = b.ask(write, f"{task}\n\n{told}", FollowUps).follow_ups
         rejected += [
             {"category": category, "question": item.follow_up, "reason": "no such conversation"}
@@ -423,10 +468,9 @@ def make_follow_ups(
                     continue
                 kept = [other for other in accepted if other["category"] == category]
                 if len(kept) < limit:
-                    accepted.append(case | {"id": f"FOLL-{len(accepted) + 1:02}"})
+                    accepted.append(case | {"id": f"FOLL-{len(accepted) + 1:03}"})
                 else:
                     rejected.append(case | {"reason": "accepted, but the category is full"})
-    return accepted, rejected
 
 
 # --- Files -------------------------------------------------------------------------------
@@ -489,6 +533,21 @@ def load_rows(reports: Sequence[SourceReport], model: int | None = None) -> dict
     return rows
 
 
+def set_aside() -> list[dict]:
+    """Move a frozen set to its own folder, and return the questions of all earlier sets."""
+    if (WORK / FROZEN).exists():
+        name = check_frozen()["files"][QUESTIONS][:8]
+        folder = WORK / f"set-{name}"
+        folder.mkdir(exist_ok=True)
+        for file in (QUESTIONS, QUARANTINE, FROZEN):  # the last one ends it
+            (WORK / file).replace(folder / file)
+    return [
+        json.loads(line)
+        for path in sorted(WORK.glob(f"set-*/{QUESTIONS}"))
+        for line in path.read_text("utf-8").splitlines()
+    ]
+
+
 def check_frozen() -> dict[str, Any]:
     """Return the manifest, or raise ValueError if a reference changed after the freeze."""
     frozen = json.loads((WORK / FROZEN).read_text("utf-8"))
@@ -504,12 +563,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--sample", type=int, help="only the first reports, to try the models")
     parser.add_argument("--credits", type=float, required=True, help="dollars that may be spent")
+    parser.add_argument(
+        "--new-questions",
+        action="store_true",
+        help="keep the labels, set the frozen questions aside and write other ones",
+    )
     args = parser.parse_args(argv)
     if not 0 < args.credits < math.inf:  # also refuses nan
         parser.error("--credits must be above 0: every request pays")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    if (WORK / FROZEN).exists():
-        print("The benchmark is frozen. Delete data/evaluation/frozen.json to make another one.")
+    if (WORK / FROZEN).exists() and not args.new_questions:
+        print("The benchmark is frozen. Use --new-questions to write other questions.")
         return 1
     try:
         b, c = Model.named("BENCHMARK_MODEL"), Model.named("EVALUATOR_MODEL")
@@ -517,16 +581,20 @@ def main(argv: list[str] | None = None) -> int:
         allow(args.credits, b, c)
         atexit.register(lambda: print(f"Spent: ${spent(b, c):.4f}", file=sys.stderr))
         reports = load_reports(SOURCE)[: args.sample]
-        labels = make_labels(reports, b, c)
-        WORK.mkdir(parents=True, exist_ok=True)
-        settled, first, read = labels["settled"], labels["first"], labels["read"]
-        lines = (label_json(key, row, first[key], read[key]) for key, row in settled.items())
-        _write(LABELS, lines)
+        if args.new_questions:
+            used, labelled = set_aside(), len(read_lines(LABELS))
+        else:
+            labels, used = make_labels(reports, b, c), []
+            WORK.mkdir(parents=True, exist_ok=True)
+            settled, first, read = labels["settled"], labels["first"], labels["read"]
+            lines = (label_json(key, row, first[key], read[key]) for key, row in settled.items())
+            _write(LABELS, lines)
+            labelled = len(settled)
         if args.sample:
-            print(f"{len(settled)} reports labelled in {WORK / LABELS}")
+            print(f"{labelled} reports labelled in {WORK / LABELS}")
             return 0
         views = load_rows(reports, 0), load_rows(reports, 1)
-        questions, rejected = make_questions(reports, views, b, c)
+        questions, rejected = make_questions(reports, views, b, c, used)
         follow_ups, more = make_follow_ups(questions, reports, views, b, c)
         kept = Counter(case["category"] for case in [*questions, *follow_ups])
         if empty := {*ASK, "clear", "ask_back"} - kept.keys():
@@ -550,7 +618,7 @@ def main(argv: list[str] | None = None) -> int:
         "files": {name: file_hash(WORK / name) for name in (LABELS, QUESTIONS, QUARANTINE)},
     }
     (WORK / FROZEN).write_text(json.dumps(frozen, indent=2), "utf-8")
-    print(f"Frozen: {len(settled)} reports, {len(questions)} questions and {len(follow_ups)} more")
+    print(f"Frozen: {labelled} reports, {len(questions)} questions and {len(follow_ups)} more")
     return 0
 
 

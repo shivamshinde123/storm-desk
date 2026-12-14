@@ -138,6 +138,33 @@ def exported(record: StormRecord, denied: bool = False) -> Row:
     return row | {"damaged": {asset: asset in found for asset in ASSETS}, "denied": denied}
 
 
+def constraints(items: Iterable[tuple[str, str, Any]], dates: Iterable[dt.date]) -> set[tuple]:
+    """Write filters in one form, so that "over 0" and "at least 1" count as the same.
+
+    A bound that every date meets is left out, and so is "has a known value", which the app adds.
+    """
+    first, last = min(dates := list(dates)), max(dates)
+    whole = {"deaths": 1, "injuries": 1, "date": dt.timedelta(days=1)}
+    result: set[tuple] = set()
+    for name, op, raw in items:
+        if op in ("known", "unknown"):
+            continue
+        if isinstance(raw, list):
+            values = frozenset(_typed(name, item) for item in raw)
+            result.add((name, "in", values) if len(values) > 1 else (name, "eq", *values))
+            continue
+        value = _typed(name, raw if isinstance(raw, str) else str(raw))
+        if step := whole.get(name):
+            if op == "eq" and name == "date":
+                result |= {(name, "gte", value), (name, "lt", value + step)}
+                continue
+            if op in ("gt", "lte"):
+                op, value = {"gt": "gte", "lte": "lt"}[op], value + step
+        if name != "date" or not (op == "gte" and value <= first or op == "lt" and value > last):
+            result.add((name, op, value))
+    return result
+
+
 def needs_denials(intent: Intent) -> bool:
     """Whether a result depends on reports that deny any damage, which the labels do not hold."""
     asked = [*intent.conditions, *(intent.share if intent.group_by else [])]
@@ -300,7 +327,7 @@ def calculate(intent: Intent, rows: Mapping[str, Row]) -> Outcome:
             result.value = len(result.used)
     else:
         members = defaultdict(set)
-        for key in ids:
+        for key in sorted(ids):  # a set has another order in each run, and a prompt shows it
             names = _keys(rows[key], intent.group_by)
             undetermined += not names
             for name in names:
