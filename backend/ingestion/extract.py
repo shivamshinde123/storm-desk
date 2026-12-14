@@ -308,12 +308,12 @@ def _second_reading(report: SourceReport, best: _Assessment) -> str:
 def _keep_damage(raw: RawExtraction, first: StormRecord | None) -> RawExtraction:
     """Put back damage that a second reading left out although its quote shows it.
 
-    An entry that moved to another category with its quote is not put back.
+    An entry for the same thing under another category replaces the old one.
     """
     items = [*raw.damaged]
     for old in first.damaged if first else []:
         moved = any(
-            old.value == new.category or old.quote in new.quote or new.quote in old.quote
+            normalize.same_thing(old.value, old.quote, new.category, new.quote)
             for new in raw.damaged
         )
         if not moved and normalize.shows_damage(old.value, old.quote):

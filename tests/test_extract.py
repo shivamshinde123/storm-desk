@@ -259,6 +259,12 @@ def test_a_second_reading_cannot_drop_damage_that_a_quote_shows(tmp_path):
     provider = FakeProvider(reply(damaged=[shed, car]), second=reply(damaged=[]))
     result = extract_report(report, provider, tmp_path)
     assert [item.value for item in result.record.damaged] == ["farm buildings"]
+    both = dataclasses.replace(REPORT, text=TEXT + " It destroyed a barn and damaged two trucks.")
+    barn = {"quote": "It destroyed a barn and damaged two trucks", "category": "farm buildings"}
+    trucks = {"quote": "damaged two trucks", "category": "vehicles"}
+    provider = FakeProvider(reply(damaged=[barn]), second=reply(damaged=[trucks]))
+    result = extract_report(both, provider, tmp_path / "both")
+    assert {item.value for item in result.record.damaged} == {"farm buildings", "vehicles"}
     moved = reply(damaged=[shed | {"category": "other"}])
     provider = FakeProvider(reply(damaged=[shed]), second=moved)
     result = extract_report(report, provider, tmp_path / "moved")

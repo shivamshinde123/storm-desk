@@ -437,6 +437,9 @@ def test_rejects_counts_of_something_else(text, field, raw):
         ("None of the injuries were life-threatening.", "injuries", "None"),
         ("The driver said his passengers were injured.", "injuries", "The driver"),
         ("A driver told police that her passenger was injured.", "injuries", "A"),
+        ("The driver said the passenger was injured.", "injuries", "The driver"),
+        ("Two people were uninjured.", "injuries", "Two"),
+        ("Two people were not injured.", "injuries", "Two"),
         ("No serious injuries were reported.", "injuries", "No"),
     ],
 )
@@ -743,6 +746,14 @@ def test_checks_summary_figures_and_falls_back_to_the_source():
         ("a section of road surface was removed by flood water", True),
         ("damage to roads", True),
         ("Stormwater flooded the road and destroyed a barn", False),
+        ("The road was closed after an uprooted tree fell across it", False),
+        ("Flooding covered the road, and a barn was destroyed", False),
+        ("Flooding destroyed a barn and the road was closed", False),
+        ("A damaged house blocked the road", False),
+        ("The road was flooded and washed out near a farm", True),
+        ("The road near Miller's farm was flooded and damaged", True),
+        ("Flooding damaged homes and roads", True),
+        ("The road was closed after it washed out", True),
         ("Floodwater gouged deep ruts in the road", True),
         ("Water covered Road 5 and washed out a section of it", True),
     ],
@@ -797,7 +808,21 @@ def test_counts_casualties_in_other_words(text, field, raw, value):
     [
         "Two people were struck by lightning and walked away unharmed.",
         "Two people were struck by lightning and died.",
+        "Two people were struck by lightning but walked away unharmed.",
+        "Two people were struck by lightning and were uninjured.",
     ],
 )
 def test_a_strike_without_injuries_is_not_counted(text):
     assert count(text, "injuries", (text, "Two")).value is None
+
+
+@pytest.mark.parametrize(
+    ("text", "raw", "value"),
+    [
+        ("A driver carrying passengers was injured.", "A driver", 1),
+        ("Two people were struck by lightning.", "Two", 2),
+        ("Two people were struck by lightning and injured, but nobody was killed.", "Two", 2),
+    ],
+)
+def test_people_who_were_hurt_are_counted(text, raw, value):
+    assert count(text, "injuries", (text, raw)).value == value
