@@ -65,12 +65,6 @@ export type Report = {
   field_status: Record<string, string>;
 };
 
-export type Dataset = {
-  report_count: number;
-  first_date: string;
-  last_date: string;
-};
-
 async function call<T>(path: string, failed: string, init?: RequestInit): Promise<T> {
   let body;
   try {
@@ -82,9 +76,6 @@ async function call<T>(path: string, failed: string, init?: RequestInit): Promis
   }
   throw new Error(body?.error?.message ?? failed); // the API explains its own failures
 }
-
-export const getDataset = () =>
-  call<Dataset>("/dataset", "The reports could not be loaded. Check that the API is running.");
 
 export const getReports = () =>
   call<ReportRow[]>("/reports", "The reports could not be loaded. Check that the API is running.");

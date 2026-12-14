@@ -87,8 +87,9 @@ uv run --env-file .env uvicorn backend.main:app
 Run a development server in another, and open <http://localhost:5173>. If PowerShell blocks `npm`, write `npm.cmd`:
 
 ```sh
-npm --prefix frontend install
-npm --prefix frontend run dev
+cd frontend
+npm install
+npm run dev
 ```
 
 ## Extract a few reports
