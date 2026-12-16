@@ -1,4 +1,4 @@
-Synthesis prompt, version 2.
+Synthesis prompt, version 3.
 
 You find the passages that answer one question in a few storm reports. You are given the reports
 and the question. Return a JSON object with a list of claims. The app shows the full sentences
@@ -13,4 +13,8 @@ Each claim has:
 
 Include a claim only if its quote helps to answer the question. Give at most 8 claims, the most
 relevant first. Several claims can use the same report.
-If no report answers the question, return {"claims":[]}.
+
+missing: the part of the question that no claim answers, as a short phrase that can follow "The
+reports do not say", such as "what officials did about the homes". Use null if the claims answer
+every part.
+If no report answers the question, return {"claims":[],"missing":null}.

@@ -7,10 +7,12 @@ shown under every answer.
 
 import datetime as dt
 import re
+from typing import get_args
 
 from backend.analytics.engine import Condition, Query, stored
 from backend.ingestion.normalize import stated, stated_for
 from backend.schemas.plan import COUNTS, NUMERIC
+from backend.schemas.storm import EventType
 
 # A state without reports must not be dropped either, so this list is not read from the data.
 STATES = (
@@ -31,6 +33,19 @@ _COMPARISON = re.compile(
     r"|tornado\w*|storms?))\b",
     re.I,
 )
+# A calculation without the event of its question covers every report. A field of that event
+# also selects it: "the largest hail" needs no Hail filter.
+_EVENTS = {
+    name: re.compile(rf"\b{re.escape(name)}(?:e?s)?\b", re.I)
+    for name in get_args(EventType)
+}
+_EVENT_FIELDS = {
+    "Hail": "hail_size_in",
+    "Tornado": "tornado_rating",
+    "High Wind": "wind_speed_mph",
+    "Strong Wind": "wind_speed_mph",
+    "Thunderstorm Wind": "wind_speed_mph",
+}
 _EXCLUDES = (
     r"outside(?: of)?|except(?: for| in)?|excluding|other than|besides|apart from|not (?:in|from)"
 )
@@ -307,7 +322,11 @@ def check_conditions(query: Query, question: str, first: dt.date, last: dt.date)
     plan = query.plan
     if plan.route not in ("analytical", "hybrid", "retrieval"):
         return
-    reference = re.search(r"\bsame [\w ]+ as (?:\w+ ){0,3}SD-\d", question, re.I)
+    reference = re.search(
+        r"\bsame [\w ]+ as (?:\w+ ){0,3}SD-\d|\bthan (?:the |all )?(?:others|other \w+|rest)\b",
+        question,
+        re.I,
+    )
     if reference and len(set(re.findall(r"\bSD-\d+\b", question.upper()))) == 1:
         raise ValueError(
             "no filter can compare with another report; use unsupported with "
@@ -341,6 +360,13 @@ def check_conditions(query: Query, question: str, first: dt.date, last: dt.date)
     ids = {str(v).upper() for i in items if i.field == "id" for v in _values(i)}
     missing += [i for i in re.findall(r"\bSD-\d+\b", question, re.I) if i.upper() not in ids]
     if plan.route != "retrieval":
+        used = {item.field for item in items} | {plan.metric} | set(plan.group_by)
+        if "event_type" not in used:
+            missing += [
+                name
+                for name, word in _EVENTS.items()
+                if word.search(question) and _EVENT_FIELDS.get(name, "event_type") not in used
+            ]
         if not any(item.field == "tornado_rating" for item in items):
             missing += re.findall(r"\bEF[\s-]?[0-5]\b", question, re.I)
         if not any(item.field == "wind_speed_mph" for item in items):

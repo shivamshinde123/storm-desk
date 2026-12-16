@@ -38,6 +38,7 @@ PLOTTABLE = "lat BETWEEN -90 AND 90 AND lon BETWEEN -180 AND 180"
 # About 2,000 tokens, so that the reports, one repair and both replies fit the model context.
 # The longest supplied narrative has 4,495 characters.
 MAX_CHARACTERS = 8000
+MAX_MISSING = 150  # characters of the part that the reports leave open
 
 # These need no model, and a search for them would say that the reports lack something.
 _SMALL_TALK = re.compile(
@@ -138,6 +139,7 @@ class Reading(NamedTuple):
     claims: list[Claim]
     dropped: int  # claims that failed the checks
     failure: RuntimeError | None  # why there is no checked reply
+    missing: str | None = None  # the part of the question that no passage answers
 
 
 # A period after one of these does not end the sentence.
@@ -213,15 +215,17 @@ def _read(
             log.warning("the explanation failed: %s", error)
             return Reading(read, [], dropped, error)
         try:
-            claims = Claims.model_validate(json.loads(reply)).claims
+            parsed = Claims.model_validate(json.loads(reply))
         except ValueError as error:
             found = [describe_problem(error)]
         else:
-            valid, found = _checked(claims, narratives)
+            valid, found = _checked(parsed.claims, narratives)
             # An empty list means "not described" only at first. After a failed check it may
             # just be the model giving up on its quotes, which is not evidence of absence.
             if valid or not (found or dropped):
-                return Reading(read, valid, len(found), None)
+                missing = " ".join((parsed.missing or "").split()).rstrip(".")
+                missing = missing if valid and len(missing) <= MAX_MISSING else None
+                return Reading(read, valid, len(found), None, missing or None)
             dropped = len(found)
         messages += [
             {"role": "assistant", "content": reply},
@@ -235,8 +239,12 @@ def _read(
     return Reading(read, [], dropped, EvidenceError("no quote passed the evidence checks"))
 
 
-def _passages(claims: Sequence[Claim]) -> str:
-    return "\n".join(f"- {claim.report_id}: “{' '.join(claim.quote.split())}”" for claim in claims)
+def _passages(reading: Reading, which: str = "reports that were read") -> str:
+    """Return the quoted passages, and what they leave open. Only that sentence is the model's."""
+    text = "\n".join(
+        f"- {claim.report_id}: “{' '.join(claim.quote.split())}”" for claim in reading.claims
+    )
+    return f"{text}\nThe {which} do not say {reading.missing}." if reading.missing else text
 
 
 def _claim_evidence(claims: Sequence[Claim]) -> list[Evidence]:
@@ -321,12 +329,12 @@ def _retrieve(
             f"This uses {len(reading.read)} of {render.reports(len(eligible))}, chosen by a "
             "ranked search. Other relevant reports may exist."
         )
+    which = "eligible reports" if read_all else "reports that were read"
     if reading.claims:
-        status, answer = "answerable", f"The reports say:\n{_passages(reading.claims)}"
+        status, answer = "answerable", f"The reports say:\n{_passages(reading, which)}"
         notes += _dropped_note(reading)
     else:
         status = "unanswerable"
-        which = "eligible reports" if read_all else "reports that were read"
         answer = f"The {which} do not describe this."
     return {
         "status": status,
@@ -395,7 +403,7 @@ def _analyze(
                 f"{render.reports(len(described))} that the result is about."
             )
         if reading.claims:
-            answer += f"\n\nThe reports say:\n{_passages(reading.claims)}"
+            answer += f"\n\nThe reports say:\n{_passages(reading)}"
             sources += _claim_evidence(reading.claims)
             contributing = sorted({*contributing, *(c.report_id for c in reading.claims)})
             notes += _dropped_note(reading)

@@ -155,9 +155,9 @@ def run(prepared, *claims, question="A question?", **plan):
 FIRST = "A tornado with winds of 60 knots destroyed two homes and a barn."
 
 
-def claims(*items):
+def claims(*items, missing=None):
     return {"claims": [dict(zip(("report_id", "quote"), i, strict=True))
-                       for i in items]}
+                       for i in items], "missing": missing}
 
 
 # --- Exact analytics ---------------------------------------------------------------------
@@ -647,6 +647,13 @@ SPRING = [where("date", "gte", "2025-03-01"), where("date", "lt", "2025-05-01")]
          False),
         ("Which of the top 3 reports had deaths?", [where("deaths", "gte", 1)], True),
         ("Which 2025 reports had deaths?", [where("deaths", "gt", 0)], True),
+        # Without its event, a count covers every report.
+        ("How many reports mention lightning?", [], False),
+        ("How many tornado reports are there?", [where("event_type", "eq", "Tornado")], True),
+        ("How many tornadoes were there?", [where("damaged", "eq", "homes")], False),
+        ("How many reports had hail over 1 inch?", [where("hail_size_in", "gt", "1 inch")], True),
+        ("How many reports mention flooded roads?", [], True),
+        ("Was SD-0001 worse than the other reports?", [where("id", "eq", "SD-0001")], False),
     ],
 )
 def test_filters_must_fit_the_conditions_in_the_question(prepared, question, filters, accepted):
@@ -842,6 +849,20 @@ def test_ranked_sample_is_labeled(prepared, monkeypatch):
     answer = run(prepared, reply, route="retrieval", retrieval_query="rescued by boat")
     assert answer.matching_report_ids == ["T-5"]
     assert "1 of 5 reports" in answer.limitations[0]
+
+
+def test_an_answer_says_what_the_passages_leave_open(prepared):
+    gap = "what officials did about the homes."
+    reply = claims(("T-1", "destroyed two homes"), missing=gap)
+    found = run(prepared, reply, route="retrieval", retrieval_query="homes")
+    assert found.answer.split("\n")[2] == (
+        "The eligible reports do not say what officials did about the homes."
+    )
+    hybrid = run(prepared, claims(("T-3", "hail broke windows"), missing=gap), **HYBRID)
+    assert "The reports that were read do not say what officials" in hybrid.answer
+    long = run(prepared, claims(("T-1", "destroyed two homes"), missing="x" * 151),
+               route="retrieval", retrieval_query="homes")
+    assert "do not say" not in long.answer
 
 
 def test_search_miss_still_reads_reports_before_abstaining(prepared):
