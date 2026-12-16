@@ -694,6 +694,17 @@ SPRING = [where("date", "gte", "2025-03-01"), where("date", "lt", "2025-05-01")]
         ("How many reports had more than 2 injuries?",
          [where("injuries", "gt", 2), where("id", "eq", "SD-0002")], False),
         ("Was report 1 deadlier than any other report?", [where("id", "eq", "SD-0001")], False),
+        ("How many deaths were there in report number 12?", [where("id", "eq", "SD-0012")], True),
+        ("How many deaths were there in reports 12 & 14?",
+         [where("id", "in", ["SD-0012", "SD-0014"])], True),
+        ("How many deaths were there in reports 12 and 14?", [where("id", "eq", "SD-0012")], False),
+        ("Was SD-0012 a Hail event?", [where("id", "eq", "SD-0012")], True),
+        ("How many reports were there excluding tornadoes?",
+         [where("event_type", "ne", "Tornado"), where("event_type", "ne", "Hail")], False),
+        ("How many reports weren't tornadoes?", [where("event_type", "ne", "Tornado")], True),
+        ("How many tornado and hail reports were there?",
+         [where("event_type", "in", ["Tornado"]), where("event_type", "in", ["Hail"])], False),
+        ("How many reports mention damage along I-57?", [], True),
     ],
 )
 def test_filters_must_fit_the_conditions_in_the_question(prepared, question, filters, accepted):
@@ -924,6 +935,20 @@ def test_a_measure_or_group_covers_an_event_only_where_the_question_allows(
             ask(question, prepared, Script(plan, plan))
 
 
+@pytest.mark.parametrize(
+    ("question", "ids"),
+    [
+        ("Was report 12 deadlier than any other report?", ["SD-0012"]),
+        ("How many injuries did reports 12 and 14 record?", ["SD-0012", "SD-0014"]),
+    ],
+)
+def test_a_text_search_of_named_reports_cannot_compare_or_count(prepared, question, ids):
+    plan = PLAN | {"route": "retrieval", "retrieval_query": "injuries",
+                   "filters": [where("id", "in", ids)]}
+    with pytest.raises(PlanError):
+        ask(question, prepared, Script(plan, plan))
+
+
 def test_the_description_of_a_hybrid_question_names_no_event_to_filter(prepared):
     plan = PLAN | HYBRID | {"operation": "count_reports", "metric": None,
                             "filters": [where("damaged", "eq", "homes")]}
@@ -970,6 +995,7 @@ def test_an_answer_says_which_words_of_the_question_the_passages_leave_open(prep
         ("what about the evacuation", "And what else?", None),  # words of a rewritten follow-up
         ("WHO PAID", "What broke, and who paid?", "who paid"),
         ("t the bridge reopen", "What broke, and why didn’t the bridge reopen?", None),
+        ("flooding causes", "Was the damage from flooding or non-flooding causes?", None),
     ],
 )
 def test_only_whole_words_that_the_user_typed_are_shown_as_left_open(missing, typed, shown):
