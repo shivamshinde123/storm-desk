@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from backend.ingestion import normalize
 from backend.ingestion.load import load_reports
-from backend.llm.ollama import Message, ProviderError
+from backend.llm.openrouter import Message, ProviderError
 from backend.llm.provider import for_extraction
 from backend.schemas.extraction import (
     AssetCandidate,

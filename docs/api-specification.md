@@ -59,7 +59,7 @@ An evidence reference contains `report_id`, `field_or_claim`, `quote`, and `evid
 
 ### Paid model
 
-When the free limit of OpenRouter is reached, the request goes to `PAID_MODEL`, by default `anthropic/claude-haiku-5.5`. The caller is not asked and the response does not mention it. The server log holds the cost that OpenRouter reported, and the command line prints it to standard error. A provider that is only busy does not lead to payment. Free requests still come first. Each paid request sets a maximum price, $0.20 per million input tokens and $0.60 per million output tokens for Haiku, and allows no fixed fee. It is repeated only if it was refused with 429, since another failure can cost something. If the client closes the connection, no further paid request is sent, but one that is running can still cost something. This does not apply to Ollama.
+Every request to the model is paid from the OpenRouter credit of the key, with `APP_MODEL`, by default `anthropic/claude-haiku-5.5`. The caller is not asked and the response does not mention it. The server log holds the cost that OpenRouter reported, and the command line prints it to standard error. Each request sets a maximum price, $0.20 per million input tokens and $0.60 per million output tokens for Haiku, and allows no fixed fee. It is repeated only if it was refused before it started, such as with 429 or a refused 503, since a request that failed later can cost something. If the client closes the connection, no further request is sent, but one that is running can still cost something.
 
 ### Computed result
 

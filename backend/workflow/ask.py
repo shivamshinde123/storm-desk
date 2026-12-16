@@ -21,7 +21,7 @@ from backend.analytics import engine
 from backend.analytics.engine import NeedsClarification, Query, Result
 from backend.ingestion.extract import Provider
 from backend.ingestion.normalize import quote_problem
-from backend.llm.ollama import ProviderError
+from backend.llm.openrouter import ProviderError
 from backend.llm.provider import from_env
 from backend.retrieval import semantic
 from backend.schemas.answer import Answer, Evidence, MapPoint
@@ -524,7 +524,7 @@ def ask(
 
 
 def paid(provider: Provider) -> str:
-    """Say what a question cost, or nothing if it was free."""
+    """Say what a question cost, or nothing if it cost nothing."""
     if not provider.spent and provider.settled:
         return ""
     return f"paid {'' if provider.settled else 'at least '}${provider.spent:.5f}"
@@ -542,7 +542,6 @@ def main(argv: list[str] | None = None) -> int:
     try:
         with store.open_prepared(args.prepared, args.source, args.export) as prepared:
             provider = from_env()
-            provider.may_pay = lambda: True  # like the page, at the free limit
             for number, question in enumerate(args.question, 1):
                 provider.spent, provider.settled = 0.0, True
                 try:

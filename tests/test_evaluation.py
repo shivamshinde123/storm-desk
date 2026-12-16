@@ -7,7 +7,7 @@ from decimal import Decimal
 
 import pytest
 
-from backend.llm.ollama import LimitReached, NoCredit, ProviderError
+from backend.llm.openrouter import LimitReached, NoCredit, ProviderError
 from backend.schemas.storm import SourceReport, StormRecord
 from evaluation import benchmark, evaluate, hand_check, models, reference
 from evaluation.models import Intent, LabelBatch, Labels, Meaning, Model, Proposal, Reply, _bare

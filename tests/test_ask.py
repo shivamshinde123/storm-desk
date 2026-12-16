@@ -11,7 +11,7 @@ from pydantic import ValidationError
 from backend import store
 from backend.analytics.engine import resolve
 from backend.ingestion.normalize import question_value
-from backend.llm.ollama import ProviderError
+from backend.llm.openrouter import ProviderError
 from backend.schemas.extraction import ExtractionResult, FieldResult, Identity
 from backend.schemas.plan import Claim, Plan
 from backend.schemas.storm import SourceReport, StormRecord

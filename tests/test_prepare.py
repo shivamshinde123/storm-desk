@@ -16,7 +16,7 @@ from backend.ingestion import prepare as module
 from backend.ingestion.extract import Run
 from backend.ingestion.load import load_reports
 from backend.ingestion.prepare import main, prepare, read_export
-from backend.llm.ollama import ProviderError
+from backend.llm.openrouter import ProviderError
 from backend.schemas.extraction import ExtractionResult
 from backend.store import ArtifactError, open_prepared
 

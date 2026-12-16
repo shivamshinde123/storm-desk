@@ -16,8 +16,14 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from backend.llm.ollama import LimitReached, Message, NoCredit, ProviderError
-from backend.llm.openrouter import PAID_MODELS, OpenRouterProvider
+from backend.llm.openrouter import (
+    MODELS,
+    LimitReached,
+    Message,
+    NoCredit,
+    OpenRouterProvider,
+    ProviderError,
+)
 from backend.schemas.storm import DamagedAsset, EventType, TornadoRating
 
 log = logging.getLogger(__name__)
@@ -166,7 +172,6 @@ class Model(OpenRouterProvider):
     """A reference model. Its replies are kept, so a rerun asks only what is new."""
 
     needs = "response_format"
-    free_only = False  # but without --credits, a paid request is refused
     options = {"max_tokens": 16384, "reasoning": {"effort": "low"}}  # Sonnet always thinks
     max_price = {"prompt": 2.5, "completion": 12, "request": 0}
     # Each thread runs one request at a time, and must not read the state of another one.
@@ -182,17 +187,14 @@ class Model(OpenRouterProvider):
         others = {"APP_MODEL", "BENCHMARK_MODEL", "EVALUATOR_MODEL"} - {variable}
         if not model or model in {os.environ.get(name, "").strip() for name in others}:
             raise ProviderError(f"set {variable} to a model that has no other role")
-        if not model.endswith(":free") and not PAID_MODELS.fullmatch(model):
-            raise ProviderError(f"{variable} must be free, or a Claude Haiku or Sonnet model")
-        return cls(model, key.strip(), 300, paid_model="")
+        if not MODELS.fullmatch(model):
+            raise ProviderError(f"{variable} must be a Claude Haiku or Sonnet model")
+        return cls(model, key.strip(), 300)  # without --credits, it sends nothing
 
-    def _post(self, path: str, body: dict[str, Any], paid: Any, prices: Any) -> dict[str, Any]:
-        if self._model.endswith(":free"):
-            return super()._post(path, body, paid, prices)
+    def _post(self, path: str, body: dict[str, Any], prices: Any) -> dict[str, Any]:
         if not self.may_pay():
             raise LimitReached("the dollars given with --credits are spent", None)
-        provider = body["provider"] | {"max_price": self.max_price}
-        return self._request(path, body | {"provider": provider}, True)
+        return super()._post(path, body, self.max_price)
 
     def ask[T: Reply](self, system: str, user: str, form: type[T]) -> T:
         """Return a checked reply. Invalid ones are sent back, at most twice."""

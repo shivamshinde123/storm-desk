@@ -1,7 +1,6 @@
-"""Chat and embed with free models hosted by OpenRouter. Prompts leave this machine.
+"""Chat with a paid Claude Haiku or Sonnet model, and embed, at OpenRouter.
 
-While the free limit is used up, questions go to a paid Claude Haiku or Sonnet model instead.
-The extraction can use such a paid model from the start.
+Prompts leave this machine, and every request is paid from the owner's OpenRouter credit.
 """
 
 import http.client
@@ -14,27 +13,17 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Sequence
-from copy import copy
 from email.utils import parsedate_to_datetime
 from typing import Any
 
-from backend.llm.ollama import (
-    LimitReached,
-    Message,
-    NoCredit,
-    NoRedirects,
-    ProviderError,
-    checked_vectors,
-)
-
 URL = "https://openrouter.ai/api/v1"
-# Part of the model identity, like the Ollama options. A reply that reasons first is slower,
-# and its reasoning would use up the token limit.
-OPTIONS = {"temperature": 0, "seed": 0, "max_tokens": 8192, "reasoning": {"enabled": False}}
+# Part of the model identity. A reply that reasons first is slower, and its reasoning would use
+# up the token limit. Claude models accept no temperature or seed.
+OPTIONS = {"max_tokens": 8192, "reasoning": {"enabled": False}}
 ATTEMPTS = 5
-PAID_MODEL = "anthropic/claude-haiku-5.5"
-PAID_MODELS = re.compile(r"anthropic/claude-(haiku|sonnet)-[\d.]+")  # the owner allows no other
-# Dollars per million tokens, if paid, and no fixed fee.
+MODEL = "anthropic/claude-haiku-5.5"
+MODELS = re.compile(r"anthropic/claude-(haiku|sonnet)-[\d.]+")  # the owner allows no other
+# Dollars per million tokens, and no fixed fee.
 MAX_PRICE = {
     "haiku": {"prompt": 0.2, "completion": 0.6, "request": 0},
     "sonnet": {"prompt": 2.5, "completion": 12, "request": 0},
@@ -47,41 +36,69 @@ A_WEEK = 7 * 86400.0  # a hint beyond this is taken as malformed
 _TEMPORARY = (408, 429, 500, 502, 503, 504, 529)
 _DROPPED = (ConnectionError, http.client.IncompleteRead)
 
+type Message = dict[str, str]
+
+
+class ProviderError(RuntimeError):
+    """Inference could not run. This says nothing about the report."""
+
+
+class LimitReached(ProviderError):
+    """The provider refuses requests for a while."""
+
+    def __init__(self, message: str, until: float | None) -> None:
+        super().__init__(message)
+        self.until = until  # seconds since 1970, if the provider named a time
+
+
+class NoCredit(ProviderError):
+    """The provider's account has no credit left."""
+
+
+class NoRedirects(urllib.request.HTTPRedirectHandler):
+    """Keep every request at the configured address."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def checked_vectors(vectors: Any, count: int) -> list[list[float]]:
+    """Return the vectors at length 1, or raise ProviderError unless all can be compared."""
+    try:
+        lengths = [math.hypot(*vector) for vector in vectors]
+        usable = len(vectors) == count and len({len(vector) for vector in vectors}) == 1
+    except (OverflowError, TypeError):
+        usable = False
+    # A zero vector has no direction. Length 1 keeps tiny and huge numbers exact in the store.
+    if not usable or not all(length and math.isfinite(length) for length in lengths):
+        raise ProviderError("the provider returned no usable embeddings")
+    return [[x / n for x in vector] for vector, n in zip(vectors, lengths, strict=True)]
+
 
 class OpenRouterProvider:
-    """One free model, with no tools, plugins or web search.
+    """One Claude Haiku or Sonnet model, with no tools, plugins or web search.
 
-    Only `:free` models are accepted, and each request sets a maximum token price of zero and
-    turns off web search, which an account can enable by default and which costs extra.
-    While `may_pay` agrees, a request that meets the free limit is sent to `paid_model`.
+    Each request sets a maximum token price and turns off web search, which an account can
+    enable by default and which costs extra. Nothing is sent unless `may_pay` agrees.
     """
 
     needs = "structured_outputs"  # the model must support this parameter
     options: dict[str, Any] = OPTIONS
-    free_only = True  # refuse a model without a free version
-    variable = "APP_MODEL"
 
     def __init__(
-        self,
-        model: str,
-        key: str,
-        timeout: float,
-        url: str = URL,
-        embedding_model: str = "",
-        paid_model: str = PAID_MODEL,
+        self, model: str, key: str, timeout: float, url: str = URL, embedding_model: str = ""
     ) -> None:
-        if self.free_only and not model.endswith(":free"):
-            raise ProviderError(f"model {model!r} is not free; use an ID that ends in :free")
-        family = PAID_MODELS.fullmatch(paid_model)
-        if paid_model and not family:
-            raise ProviderError(f"PAID_MODEL must be a Claude Haiku or Sonnet, not {paid_model!r}")
-        self.paid_model = paid_model  # empty to never pay
-        self._paid_price = MAX_PRICE[family[1]] if family else {}
+        family = MODELS.fullmatch(model)
+        if not family:
+            raise ProviderError(f"the model must be a Claude Haiku or Sonnet, not {model!r}")
+        if embedding_model.endswith(":free"):
+            raise ProviderError("EMBED_MODEL must be a paid model; leave out :free")
+        self._price = MAX_PRICE[family[1]]
         self._url = url
         self._key = key
         self._timeout = timeout
         # These three are set on a copy for one question.
-        self.may_pay: Callable[[], bool] = lambda: False  # asked before each paid request
+        self.may_pay: Callable[[], bool] = lambda: False  # asked before each request that pays
         self.spent = 0.0  # dollars that OpenRouter reported
         self._lock = threading.Lock()
         self.settled = True  # whether it reported the cost of every paid request
@@ -102,28 +119,24 @@ class OpenRouterProvider:
             needs = self.needs.replace("_", " ")
             raise ProviderError(f"model {model!r} does not support {needs}")
         self._model = model
-        self.embedding_model = embedding_model
-        free = embedding_model.endswith(":free")  # questions can be answered without it
-        self.embedding = f"openrouter/{embedding_model}" if free else None
+        self.embedding_model = embedding_model  # questions can be answered without it
+        self.embedding = f"openrouter/{embedding_model}" if embedding_model else None
         # The dated name shows when OpenRouter starts serving another version.
         version = entry.get("canonical_slug") or model
         self.identity = f"openrouter/{version} {json.dumps(self.options, sort_keys=True)}"
 
     @classmethod
-    def from_env(cls) -> "OpenRouterProvider":
-        model = os.environ.get(cls.variable, "").strip()
+    def from_env(cls, variable: str = "APP_MODEL") -> "OpenRouterProvider":
+        """Return the model in `variable`, else in APP_MODEL, else Claude Haiku 5.5."""
+        model = os.environ.get(variable, "").strip() or os.environ.get("APP_MODEL", "").strip()
         key = os.environ.get("OPENROUTER_API_KEY", "").strip()
-        if not model or len(key.split()) != 1:  # a broken header error would show the key
-            raise ProviderError(
-                f"set OPENROUTER_API_KEY, and {cls.variable} to a free OpenRouter model"
-            )
-        paid = os.environ.get("PAID_MODEL", "").strip() or PAID_MODEL
+        if len(key.split()) != 1:  # a broken header error would show the key
+            raise ProviderError("set OPENROUTER_API_KEY")
         return cls(
-            model,
+            model or MODEL,
             key,
             float(os.environ.get("OPENROUTER_TIMEOUT_SECONDS", "120")),
             embedding_model=os.environ.get("EMBED_MODEL", "").strip(),
-            paid_model="" if paid.lower() == "none" else paid,
         )
 
     def chat(self, messages: list[Message], schema: dict[str, Any]) -> str:
@@ -138,9 +151,7 @@ class OpenRouterProvider:
                 "plugins": [{"id": "web", "enabled": False}],
                 "provider": {"require_parameters": True},  # never drop the schema silently
             },
-            # Claude models do not accept these two.
-            {"model": self.paid_model, "temperature": None, "seed": None},
-            self._paid_price,
+            self._price,
         )
         try:
             choice = reply["choices"][0]
@@ -159,20 +170,19 @@ class OpenRouterProvider:
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
         """Return one vector per text, in order."""
         if not self.embedding:
-            raise ProviderError("set EMBED_MODEL to an OpenRouter embedding ID that ends in :free")
+            raise ProviderError("set EMBED_MODEL to an OpenRouter embedding model")
         vectors = []
         for start in range(0, len(texts), EMBEDDING_BATCH):
             batch = [*texts[start : start + EMBEDDING_BATCH]]
-            # The free and the paid endpoint of one model can differ in what they assume without
-            # an input type, and then their vectors cannot be compared. Reports are embedded like
-            # questions, which ranked the text questions of the evaluation equally well.
+            # Endpoints of one model can differ in what they assume without an input type, and
+            # then their vectors cannot be compared. Reports are embedded like questions, which
+            # ranked the text questions of the evaluation equally well.
             body = {
                 "model": self.embedding_model,
                 "input": batch,
                 "input_type": "search_query",
             }
-            paid = {"model": self.embedding_model.removesuffix(":free")}
-            items = self._post("/embeddings", body, paid, MAX_EMBEDDING_PRICE).get("data")
+            items = self._post("/embeddings", body, MAX_EMBEDDING_PRICE).get("data")
             try:
                 found = {item["index"]: item["embedding"] for item in items}
                 vectors += [found[number] for number in range(len(batch))]
@@ -183,28 +193,15 @@ class OpenRouterProvider:
                 raise ProviderError("OpenRouter returned incomplete embeddings")
         return checked_vectors(vectors, len(texts))
 
-    def _post(
-        self, path: str, body: dict[str, Any], paid: dict[str, Any], prices: dict[str, float]
-    ) -> dict[str, Any]:
-        """Send to the free model. At its limit, send with the changes in `paid` if allowed."""
-        free = dict.fromkeys(prices or MAX_PRICE["haiku"], 0)
-        try:
-            return self._request(path, self._priced(body, free))
-        except LimitReached:
-            if not self.paid_model or not self.may_pay():
-                raise
-        return self._request(path, self._priced(body | paid, prices), True)
-
-    @staticmethod
-    def _priced(body: dict[str, Any], prices: dict[str, float]) -> dict[str, Any]:
-        """Set the highest price, and leave out what the model does not accept."""
+    def _post(self, path: str, body: dict[str, Any], prices: dict[str, float]) -> dict[str, Any]:
+        """Send one paid request with the highest price that it may cost."""
         body = body | {"provider": body.get("provider", {}) | {"max_price": prices}}
-        return {name: value for name, value in body.items() if value is not None}
+        return self._request(path, body, True)
 
     def _pay(self, path: str, body: dict[str, Any]) -> tuple[int, Any, dict[str, Any]]:
         """Send one paid request and note its cost. A request that fails late can cost too."""
         if not self.may_pay():
-            raise ProviderError("the question was stopped before a paid request")
+            raise ProviderError("the question was stopped before a request that pays")
         settled, self.settled = self.settled, False  # until the reply tells the cost
         status, headers, reply = self._send(path, body)
         usage = reply.get("usage")
@@ -231,16 +228,15 @@ class OpenRouterProvider:
                 return reply
             hint = _hint(headers)
             wait = hint or 2.0**attempt
-            # Another failure of a paid request can have cost something, so do not repeat it.
-            repeatable = status == 429 if paid else status in _TEMPORARY
+            # A request that was accepted and failed later can have cost something, so only a
+            # refusal before it started is repeated.
+            repeatable = status in _TEMPORARY and not (paid and "usage" in reply)
             if not repeatable or attempt == ATTEMPTS or wait > LONGEST_WAIT:
                 break
             time.sleep(wait)
         detail = str(reply.get("error", reply)).replace(self._key, "[key]")[:500]
         message = f"OpenRouter returned HTTP {status}: {detail}"
-        # A provider that is busy says nothing about the limit of this account. Only that one
-        # is remembered, and may lead to payment.
-        if status == 429 and (body is None or _free_limit(reply)):
+        if status == 429:
             until = hint and time.time() + hint
             if until and wait > LONGEST_WAIT:
                 self._blocked_until[target] = until
@@ -284,32 +280,6 @@ class OpenRouterProvider:
         return status, headers, reply
 
 
-class ExtractionProvider(OpenRouterProvider):
-    """The model in EXTRACTION_MODEL: free, or a Claude Haiku or Sonnet that is paid at once."""
-
-    free_only = False
-    variable = "EXTRACTION_MODEL"
-
-    def __init__(self, model: str, *args: Any, paid_model: str = "", **more: Any) -> None:
-        paid = not model.endswith(":free")
-        if paid and not PAID_MODELS.fullmatch(model):
-            raise ProviderError(
-                f"{self.variable} must end in :free, or be a Claude Haiku or Sonnet, not {model!r}"
-            )
-        # A free model stays free: at its limit, the report waits for the next run.
-        super().__init__(model, *args, paid_model=model if paid else "", **more)
-        self.may_pay = lambda: paid  # naming a paid model is the consent
-
-    def _post(
-        self, path: str, body: dict[str, Any], paid: dict[str, Any], prices: dict[str, float]
-    ) -> dict[str, Any]:
-        if body["model"] != self.paid_model:  # a free model, or embeddings, which stay free
-            free = copy(self)
-            free.paid_model = ""
-            return super(ExtractionProvider, free)._post(path, body, paid, prices)
-        return self._request(path, self._priced(body | paid, prices), True)
-
-
 def _failure(error: urllib.error.HTTPError) -> dict[str, Any]:
     text = error.read(20_000).decode(errors="replace")
     try:
@@ -317,18 +287,6 @@ def _failure(error: urllib.error.HTTPError) -> dict[str, Any]:
     except ValueError:
         reply = None
     return reply if isinstance(reply, dict) else {"error": text}
-
-
-def _free_limit(reply: dict[str, Any]) -> bool:
-    """Tell whether OpenRouter refused because the free requests of this account are used up."""
-    error = reply.get("error")
-    if not isinstance(error, dict):
-        return False
-    metadata = error.get("metadata")
-    source = metadata.get("limit_source") if isinstance(metadata, dict) else None
-    return str(source).startswith("openrouter_free_tier") or "free-models-per-" in str(
-        error.get("message")
-    )
 
 
 def _hint(headers: Any) -> float | None:

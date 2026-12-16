@@ -21,9 +21,13 @@ from backend import store
 from backend.ingestion.extract import Provider
 from backend.ingestion.load import load_reports
 from backend.ingestion.prepare import read_export
-from backend.llm.ollama import LimitReached, Message, NoCredit, ProviderError
-from backend.llm.openrouter import OpenRouterProvider
-from backend.llm.provider import from_env
+from backend.llm.openrouter import (
+    LimitReached,
+    Message,
+    NoCredit,
+    OpenRouterProvider,
+    ProviderError,
+)
 from backend.retrieval import semantic
 from backend.schemas.api import Turn
 from backend.schemas.storm import StormRecord
@@ -99,7 +103,7 @@ class Noted:
 
 
 def _ask(case: Case, done: dict[str, Case], prepared: store.Prepared, provider: Provider) -> Case:
-    """Return the app's answer, or why there is none. A used-up free limit stops the run."""
+    """Return the app's answer, or why there is none. Spent credits or a rate limit stop the run."""
     result: Case = {"id": case["id"], "answer": None, "error": None}
     history = []
     if "first" in case:
@@ -640,15 +644,15 @@ def main(argv: list[str] | None = None) -> int:
         directory.mkdir(parents=True, exist_ok=True)
         reports = load_reports(store.SOURCE)
         records = read_export(store.EXPORT.read_bytes(), reports)
-        provider, judge = from_env(), Model.named("EVALUATOR_MODEL")
+        # Unlike the page, this provider pays only within --credits.
+        provider, judge = OpenRouterProvider.from_env(), Model.named("EVALUATOR_MODEL")
         different(provider, judge, Model.named("BENCHMARK_MODEL"))
-        if args.credits:  # only OpenRouter can be paid
-            paid = [m for m in (provider, judge) if isinstance(m, OpenRouterProvider)]
+        if args.credits:
+            paid = [provider, judge]
             allow(args.credits, *paid)
             atexit.register(lambda: print(f"Spent: ${spent(*paid):.4f}", file=sys.stderr))
         setup = {
             "app": provider.identity,
-            "paid": getattr(provider, "paid_model", ""),
             "embedding": provider.embedding,
             "judge": judge.identity,
             "code": app_code(),
@@ -683,9 +687,7 @@ def main(argv: list[str] | None = None) -> int:
     text = "\n\n".join(
         [
             f"App: {provider.identity}\n\n"
-            f"Paid model at the free limit: {setup['paid'] or 'none'}, used for "
-            f"{ratio(sum(d.get('paid_chat', 0) > 0 for d in done.values()), len(done))} of the "
-            f"questions. Paid with the search: "
+            f"Paid for the questions, with the search: "
             f"${sum(d.get('paid', 0) for d in done.values()):.4f}\n\n"
             f"B: {frozen['benchmark_model']}\n\n"
             f"C: {frozen['evaluator_model']}\n\nJudge: {judge.identity}\n\n"

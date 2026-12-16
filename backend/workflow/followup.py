@@ -27,8 +27,7 @@ from backend.workflow.checks import MONTHS, MORE_DAYS, PERIOD, RELATIVE, STATES,
 from backend.workflow.planner import describe_problem
 
 PROMPT = (Path(__file__).resolve().parents[2] / "prompts" / "followup.md").read_text("utf-8")
-# An answer can list 300 reports. Its start has the result, and five turns then fit the context
-# of a small local model.
+# An answer can list 300 reports. Its start has the result, and five turns then stay short.
 MAX_ANSWER = 1500  # characters
 MAX_PLACES = 10  # reports per answer whose place and date are added
 MAX_CLARIFICATION = 300  # characters

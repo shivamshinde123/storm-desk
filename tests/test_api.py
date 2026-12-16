@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from test_ask import FIRST, PLAN, Script, claims, prepared, where  # noqa: F401
 
 from backend import main
-from backend.llm.ollama import LimitReached, NoCredit, ProviderError
+from backend.llm.openrouter import LimitReached, NoCredit, ProviderError
 from backend.store import ArtifactError
 
 COUNT = PLAN | {"operation": "count_reports", "filters": [where("state", "eq", "Kansas")]}

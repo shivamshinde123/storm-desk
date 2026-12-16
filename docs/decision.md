@@ -263,6 +263,18 @@ These replace the decisions of issue #28 about the question, the notice and the 
 | Leave "the other ones" to the model. | A rule to ask back changed nothing, and after "winter storm reports" it can fairly mean all other reports. | Users get such guesses wrong. |
 | Not yet: tornado ratings, single people and event types in the records. | They wait for the manual check of the records, which must not change under the checker. | The check is done. |
 
+## 2026-12-16 paid credits only (issue #50)
+
+These decisions replace the ones above that keep Ollama as the default, offer free OpenRouter models, switch to a paid model only at the free limit, and offer `PAID_MODEL=none`.
+
+| Decision | Reasoning | Revisit if |
+| --- | --- | --- |
+| Pay for every model request from the owner's OpenRouter credit: Claude Haiku 5.5 for questions, and the paid version of the embedding model. | The project owner asked for it, and checked with the company that the free-tools rule of the assignment allows it. Claude Haiku answered better than the free model in the evaluation, and paid requests have no daily limit. A question costs about $0.0005. | The company or the assessor forbids paid tools. |
+| Remove Ollama and the free models, instead of keeping them as options. | The owner does not want them. One path is simpler to test, and the free path had its own rules for limits and payment. | Someone must run the app without credit. |
+| Repeat a request only if it was refused before it started. | Every request now pays. A busy provider refuses with 429 or 503 before it charges, so such a request is repeated as before. One that was accepted and failed later can have cost something. | OpenRouter charges refused requests. |
+| The page and the command line pay without asking, and the evaluation only within `--credits`. | The page is the owner's own app. Test runs have a limit that the owner sets. | Other people run the app with a key that they pay for. |
+| Rebuild the search data once with `--from-export`. | The stored vectors carry the name of the free embedding model, so the app would search by words alone until then. It costs about $0.01 and does not change `records.jsonl`. | Never. |
+
 ## Open questions for discussion
 
 | ID | Ambiguity or tension | Working interpretation and confirmation needed |

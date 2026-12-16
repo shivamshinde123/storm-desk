@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, get_args
 
 from backend.ingestion.load import load_reports
-from backend.llm.ollama import ProviderError
+from backend.llm.openrouter import ProviderError
 from backend.schemas.storm import DamagedAsset, EventType, SourceReport
 from backend.store import SOURCE, bytes_hash, file_hash
 from evaluation import reference

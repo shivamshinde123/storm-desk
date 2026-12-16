@@ -3,7 +3,7 @@
 Source-grounded storm report search and deterministic analytics.
 
 **Status: extraction, prepared local data, question answering, the HTTP API, the web page and the evaluation.**
-Reports can be extracted with a hosted or local model, exported, and loaded into DuckDB and a search
+Reports can be extracted with a hosted model, exported, and loaded into DuckDB and a search
 index. Questions, including follow-ups, are answered over that data. All 300 reports have been extracted with Claude Haiku 5.5.
 See [PLAN.md](PLAN.md) for the plan, [docs/](docs/) for the design, and
 [docs/submission.md](docs/submission.md) for the demo and the known limits.
@@ -12,37 +12,27 @@ See [PLAN.md](PLAN.md) for the plan, [docs/](docs/) for the design, and
 
 - [uv](https://docs.astral.sh/uv/) (Python 3.12 or later)
 - Node.js 22.12 or later, with npm
-- A model for extraction and questions, either a free one on [OpenRouter](https://openrouter.ai/)
-  or a local one in [Ollama](https://ollama.com/)
+- An [OpenRouter](https://openrouter.ai/) account with credit, and an
+  [API key](https://openrouter.ai/settings/keys)
 
-## Choose a model
+## Set up the model
 
-Copy `.env.example` to `.env`, which Git ignores, and fill in one of the two options. The
-commands below read it with `uv run --env-file .env`.
+Copy `.env.example` to `.env`, which Git ignores, and put your key in it. The commands below read it
+with `uv run --env-file .env`.
 
-| | OpenRouter free model | Local Ollama (default) |
-| --- | --- | --- |
-| Setup | An [API key](https://openrouter.ai/settings/keys) | `ollama pull qwen2.5:7b`, and Ollama running |
-| One report, on a 16 GB laptop | About 4 seconds | About a minute or more |
-| One question | 3 to 14 seconds, or 1 to 6 with Claude Haiku | 15 to 130 seconds |
-| Report text and questions | Sent to OpenRouter and the model's provider, which may keep them or train on them | Stay on this machine |
-| Limits | 20 requests a minute, and 50 a day, or 1,000 a day after buying $10 of credit once | None |
+**Every question is paid from your OpenRouter credit.** Questions use Claude Haiku 5.5 unless
+`APP_MODEL` names another Claude Haiku or Sonnet model. Other models are refused. A question costs
+about $0.0005 and takes 1 to 6 seconds, and the server log or the command line shows what each one
+cost. The page does not show it. Every request has a price cap, and you can also set a spending
+limit for the key at OpenRouter. Report text and questions are sent to OpenRouter and the model's
+provider.
 
-`APP_MODEL` must be a free OpenRouter model, with an ID ending in `:free` and support for structured
-outputs. Free models need the free-model training option in your
-[privacy settings](https://openrouter.ai/settings/privacy). Free requests set a maximum price of zero.
-
-**When the free limit is reached, questions switch to paid Claude Haiku 5.5 by themselves.** This
-spends the credit of your OpenRouter account, and the page does not show it. A test question cost
-about $0.0005, and the server log or the command line shows the cost of each one. Set `PAID_MODEL=none` in `.env` to
-never pay, or name another Claude Haiku or Sonnet model. Other models are refused. You can also set
-a spending limit for the key at OpenRouter. Extracting reports uses credits only if
-you set `EXTRACTION_MODEL`, see [below](#export-all-reports-and-prepare-the-app-data).
+The assignment asks for free tools. The project owner checked with the company that paid credits
+are fine, and chose them for speed and quality, so the app has no free or local option any more.
 
 Web search is turned off for every request, which costs extra if an account enables it by default.
 Do not use an account that enforces the web plugin with "Prevent overrides", since that setting wins
 over the request.
-Models that Ollama runs in the cloud are refused.
 
 ## Run locally
 
@@ -54,10 +44,8 @@ uv run --env-file .env python -m backend
 
 Open <http://127.0.0.1:8000>. The command installs what is missing, prepares the data if needed and builds the
 page. The first start takes up to a minute, and later ones a few seconds. It never starts an extraction. If
-`EMBED_MODEL` names an OpenRouter model, preparing the data sends all report texts there. Without a `.env` file,
-leave out `--env-file .env`: the reports can be read, but questions need a model.
-
-To use only free tools, set `PAID_MODEL=none` in `.env`, or use Ollama.
+`EMBED_MODEL` is set, preparing the data sends all report texts to OpenRouter, for about $0.01. Without a `.env`
+file, leave out `--env-file .env`: the reports can be read, but questions need the key.
 
 - Ask a question, or pick one of the examples. Then ask follow-ups, such as "What about Texas?".
 - The table and map show every report that matches the latest question. Before the first
@@ -118,18 +106,12 @@ for observed coverage and timing.
 uv run --env-file .env python -m backend.ingestion.prepare
 ```
 
-This extracts all 300 reports with `APP_MODEL`. Each report is read twice, which takes about 700
-requests: under an hour with OpenRouter, many hours with Ollama on a CPU, and two weeks
-within the free limit of 50 a day without credit.
+This extracts all 300 reports with `EXTRACTION_MODEL`, or with the model of the questions if it is not set. Each
+report is read twice, which takes about 700 requests and under an hour.
 
-The records of this project come from a better model. To use it, set this in `.env`:
-
-```sh
-EXTRACTION_MODEL=anthropic/claude-haiku-5.5
-```
-
-**This spends your OpenRouter credit**, about $0.55 for all reports, without a limit in the app. The last lines show the
-cost. Only Claude Haiku and Sonnet models are accepted, or a free model. Sonnet costs about 20 times as much.
+**This spends your OpenRouter credit**, about $0.55 for all reports with Claude Haiku 5.5, without a limit in the
+app. The last lines show the cost. Only Claude Haiku and Sonnet models are accepted. Sonnet costs about 20 times as
+much.
 
 The command reuses finished
 checkpoints, so stop it at any time and run it again. It publishes `data/records.jsonl` and
@@ -140,7 +122,7 @@ unresolved fields.
 If you already have the CSV and `data/records.jsonl`, no extraction is needed:
 
 ```sh
-uv run python -m backend.ingestion.prepare --from-export
+uv run --env-file .env python -m backend.ingestion.prepare --from-export
 uv run python -m backend.ingestion.prepare --check
 ```
 
@@ -152,14 +134,13 @@ published. Run `--from-export` again after changing the CSV, the export, `backen
 
 Text search matches words. Set `EMBED_MODEL` in `.env` to also find reports that say the same
 thing in other words, then rebuild the data. 300 reports take about 5
-seconds with OpenRouter and a minute with Ollama.
+seconds and cost about $0.01.
 
 ```sh
 uv run --env-file .env python -m backend.ingestion.prepare --from-export
 ```
 
-- OpenRouter: `nvidia/nemotron-3.5-embed-1b:free`
-- Ollama: `nomic-embed-text`, after `ollama pull nomic-embed-text`
+- `EMBED_MODEL=nvidia/nemotron-3.5-embed-1b`, the paid version of the model used so far
 
 Questions need the same `EMBED_MODEL`. Without it, or if it fails, the app picks reports by
 words alone and says so in the answer, unless it read every eligible report anyway. On four reworded test queries, word search found 12 of 37
@@ -196,8 +177,8 @@ uv run --env-file .env python -m evaluation.evaluate --run mine --credits 0.75
 
 The first command makes and freezes the test set, which cost about $3.20. The second one cost about $0.50 for the
 first run or after new records, and less than $0.10 for later ones. Requests that already run
-finish, so the limit can be passed by a few cents. Without `--credits` nothing is paid, and only models that end
-in `:free` work. Everything stays in `data/evaluation/`, and a stopped run continues.
+finish, so the limit can be passed by a few cents. Without `--credits` nothing is sent, so the run cannot start.
+Only Claude Haiku and Sonnet models are accepted. Everything stays in `data/evaluation/`, and a stopped run continues.
 
 To check records yourself, run `uv run python -m evaluation.hand_check`. It writes
 `data/evaluation/hand-check.html`, a page that shows each report next to its record. It keeps your marks in the
