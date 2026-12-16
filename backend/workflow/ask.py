@@ -38,7 +38,7 @@ PLOTTABLE = "lat BETWEEN -90 AND 90 AND lon BETWEEN -180 AND 180"
 # About 2,000 tokens, so that the reports, one repair and both replies fit the model context.
 # The longest supplied narrative has 4,495 characters.
 MAX_CHARACTERS = 8000
-MAX_MISSING = 150  # characters of the part that the reports leave open
+MAX_MISSING = 150  # characters of the part of the question that the passages leave open
 
 # These need no model, and a search for them would say that the reports lack something.
 _SMALL_TALK = re.compile(
@@ -139,7 +139,7 @@ class Reading(NamedTuple):
     claims: list[Claim]
     dropped: int  # claims that failed the checks
     failure: RuntimeError | None  # why there is no checked reply
-    missing: str | None = None  # the part of the question that no passage answers
+    missing: str | None = None  # words of the question that no passage answers
 
 
 # A period after one of these does not end the sentence.
@@ -152,8 +152,9 @@ _SENTENCE_END = re.compile(
 def passage(claim: Claim, narratives: dict[str, str]) -> str:
     """Return the full sentences around the quote, or raise ValueError if it is not in the report.
 
-    The answer shows these sentences and no words of the model. Text checks cannot prove that a
-    paraphrase keeps the meaning, and a part of a sentence can lose its "no".
+    The answer shows these sentences and no words of the model, only words of the question. Text
+    checks cannot prove that a paraphrase keeps the meaning, and a part of a sentence can lose its
+    "no".
     """
     if claim.report_id not in narratives:
         raise ValueError(f"{claim.report_id!r} is not one of the given reports")
@@ -215,7 +216,10 @@ def _read(
             log.warning("the explanation failed: %s", error)
             return Reading(read, [], dropped, error)
         try:
-            parsed = Claims.model_validate(json.loads(reply))
+            data = json.loads(reply)
+            if isinstance(data, dict):
+                data.setdefault("missing", None)  # the quotes are still good without it
+            parsed = Claims.model_validate(data)
         except ValueError as error:
             found = [describe_problem(error)]
         else:
@@ -223,11 +227,8 @@ def _read(
             # An empty list means "not described" only at first. After a failed check it may
             # just be the model giving up on its quotes, which is not evidence of absence.
             if valid or not (found or dropped):
-                missing = " ".join((parsed.missing or "").split()).rstrip(".")
-                # A number or an ID would be a fact in the model's own words.
-                plain = len(missing) <= MAX_MISSING and not re.search(r"\d", missing)
-                missing = missing if valid and plain else None
-                return Reading(read, valid, len(found), None, missing or None)
+                missing = _gap(parsed.missing, question) if valid else None
+                return Reading(read, valid, len(found), None, missing)
             dropped = len(found)
         messages += [
             {"role": "assistant", "content": reply},
@@ -241,12 +242,27 @@ def _read(
     return Reading(read, [], dropped, EvidenceError("no quote passed the evidence checks"))
 
 
-def _passages(reading: Reading, which: str = "reports that were read") -> str:
-    """Return the quoted passages, and what they leave open. Only that sentence is the model's."""
+def _gap(missing: str | None, question: str) -> str | None:
+    """Return the words of the question that the passages leave open, as the user wrote them.
+
+    Anything else would be the model's own words, which can state a fact that no quote shows.
+    """
+    words = " ".join((missing or "").split()).strip(" .,;:!?\"'“”")
+    plain = " ".join(question.split())
+    at = plain.lower().find(words.lower())
+    if not words or at < 0 or len(words) > MAX_MISSING or len(words) >= len(plain.rstrip("?.! ")):
+        return None
+    return plain[at : at + len(words)]
+
+
+def _passages(reading: Reading) -> str:
+    """Return the quoted passages, and the part of the question that they leave open."""
     text = "\n".join(
         f"- {claim.report_id}: “{' '.join(claim.quote.split())}”" for claim in reading.claims
     )
-    return f"{text}\nThe {which} do not say {reading.missing}." if reading.missing else text
+    if reading.missing:
+        text += f"\nThe passages above do not answer: “{reading.missing}”."
+    return text
 
 
 def _claim_evidence(claims: Sequence[Claim]) -> list[Evidence]:
@@ -331,12 +347,13 @@ def _retrieve(
             f"This uses {len(reading.read)} of {render.reports(len(eligible))}, chosen by a "
             "ranked search. Other relevant reports may exist."
         )
-    which = "eligible reports" if read_all else "reports that were read"
     if reading.claims:
-        status, answer = "answerable", f"The reports say:\n{_passages(reading, which)}"
+        status = "partially_answerable" if reading.missing else "answerable"
+        answer = f"The reports say:\n{_passages(reading)}"
         notes += _dropped_note(reading)
     else:
         status = "unanswerable"
+        which = "eligible reports" if read_all else "reports that were read"
         answer = f"The {which} do not describe this."
     return {
         "status": status,

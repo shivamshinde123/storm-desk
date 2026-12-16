@@ -33,12 +33,12 @@ _COMPARISON = re.compile(
     r"|tornado\w*|storms?))\b",
     re.I,
 )
-# A calculation without the event of its question covers every report. A field of that event
-# also selects it: "the largest hail" needs no Hail filter.
+# A calculation without the event of its question covers every report.
 _EVENTS = {
-    name: re.compile(rf"\b{re.escape(name)}(?:e?s)?\b", re.I)
+    name: re.compile(rf"\b{r'[\s-]+'.join(map(re.escape, name.split()))}(?:e?s)?\b", re.I)
     for name in get_args(EventType)
 }
+# "The largest hail" is a measure, which other events report too, but "hail reports" selects them.
 _EVENT_FIELDS = {
     "Hail": "hail_size_in",
     "Tornado": "tornado_rating",
@@ -46,6 +46,13 @@ _EVENT_FIELDS = {
     "Strong Wind": "wind_speed_mph",
     "Thunderstorm Wind": "wind_speed_mph",
 }
+_COHORT = re.compile(r"\s*(?:reports?|events?)\b", re.I)
+# The description of a hybrid question, as in "and what role did flood water play?"
+_DESCRIPTION = re.compile(r",?\s+and\s+(?:what|how|why|who|where|which|describe)\b", re.I)
+_OTHERS = re.compile(
+    r"\bthan (?:all )?(?:the )?(?:others|rest|other (?:\w+ )?(?:reports|ones|storms|events))\b",
+    re.I,
+)
 _EXCLUDES = (
     r"outside(?: of)?|except(?: for| in)?|excluding|other than|besides|apart from|not (?:in|from)"
 )
@@ -322,10 +329,8 @@ def check_conditions(query: Query, question: str, first: dt.date, last: dt.date)
     plan = query.plan
     if plan.route not in ("analytical", "hybrid", "retrieval"):
         return
-    reference = re.search(
-        r"\bsame [\w ]+ as (?:\w+ ){0,3}SD-\d|\bthan (?:the |all )?(?:others|other \w+|rest)\b",
-        question,
-        re.I,
+    reference = re.search(r"\bsame [\w ]+ as (?:\w+ ){0,3}SD-\d", question, re.I) or (
+        plan.route != "retrieval" and _OTHERS.search(question)
     )
     if reference and len(set(re.findall(r"\bSD-\d+\b", question.upper()))) == 1:
         raise ValueError(
@@ -360,13 +365,7 @@ def check_conditions(query: Query, question: str, first: dt.date, last: dt.date)
     ids = {str(v).upper() for i in items if i.field == "id" for v in _values(i)}
     missing += [i for i in re.findall(r"\bSD-\d+\b", question, re.I) if i.upper() not in ids]
     if plan.route != "retrieval":
-        used = {item.field for item in items} | {plan.metric} | set(plan.group_by)
-        if "event_type" not in used:
-            missing += [
-                name
-                for name, word in _EVENTS.items()
-                if word.search(question) and _EVENT_FIELDS.get(name, "event_type") not in used
-            ]
+        missing += _check_events(query, question)
         if not any(item.field == "tornado_rating" for item in items):
             missing += re.findall(r"\bEF[\s-]?[0-5]\b", question, re.I)
         if not any(item.field == "wind_speed_mph" for item in items):
@@ -384,6 +383,29 @@ def check_conditions(query: Query, question: str, first: dt.date, last: dt.date)
             f"the question states {', '.join(missing)}, but no filter uses it that way; "
             "correct the filters"
         )
+
+
+def _check_events(query: Query, question: str) -> list[str]:
+    """Return the events that a calculation names and that its plan neither selects nor excludes."""
+    items = [*query.filters, *query.percentage_of]
+    if any(item.field == "id" for item in items) or "event_type" in query.plan.group_by:
+        return []  # the reports are already chosen, or every event is shown
+    calculation = _DESCRIPTION.split(question, maxsplit=1)[0]
+    found = [(m, name) for name, word in _EVENTS.items() for m in word.finditer(calculation)]
+    # "Flood" in "flash flood" is not named on its own.
+    named = {
+        name: m
+        for m, name in found
+        if not any(o.start() <= m.start() and m.end() <= o.end() and o[0] != m[0] for o, _ in found)
+    }
+    chosen = {v for item in items if item.field == "event_type" for v in _values(item)}
+    used = {item.field for item in items} | {query.plan.metric, *query.plan.group_by} - {None}
+    return [
+        name
+        for name, m in named.items()
+        if name not in chosen
+        and not (_EVENT_FIELDS.get(name) in used and not _COHORT.match(calculation, m.end()))
+    ]
 
 
 def _values(item: Condition) -> list:

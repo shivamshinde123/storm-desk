@@ -653,7 +653,21 @@ SPRING = [where("date", "gte", "2025-03-01"), where("date", "lt", "2025-05-01")]
         ("How many tornadoes were there?", [where("damaged", "eq", "homes")], False),
         ("How many reports had hail over 1 inch?", [where("hail_size_in", "gt", "1 inch")], True),
         ("How many reports mention flooded roads?", [], True),
+        ("How many tornado reports are there?", [where("event_type", "eq", "Hail")], False),
+        ("How many thunderstorm-wind reports are there?", [], False),
+        ("How many flash flood reports are there?", [where("event_type", "eq", "Flash Flood")],
+         True),
+        ("How many reports were not tornadoes?", [where("event_type", "ne", "Tornado")], True),
+        ("How many reports had hail in tornado reports?", [where("hail_size_in", "known", None)],
+         False),
+        ("How many deaths were recorded in tornado report SD-0001?",
+         [where("id", "eq", "SD-0001")], True),
+        ("How many reports record damaged roads, and what role did flood water play?",
+         [where("damaged", "eq", "roads")], True),
         ("Was SD-0001 worse than the other reports?", [where("id", "eq", "SD-0001")], False),
+        ("Was SD-0001 worse than all the others?", [where("id", "eq", "SD-0001")], False),
+        ("Were roads in SD-0001 hit harder than other infrastructure?",
+         [where("id", "eq", "SD-0001")], True),
     ],
 )
 def test_filters_must_fit_the_conditions_in_the_question(prepared, question, filters, accepted):
@@ -851,19 +865,30 @@ def test_ranked_sample_is_labeled(prepared, monkeypatch):
     assert "1 of 5 reports" in answer.limitations[0]
 
 
-def test_an_answer_says_what_the_passages_leave_open(prepared):
-    gap = "what officials did about the homes."
-    reply = claims(("T-1", "destroyed two homes"), missing=gap)
-    found = run(prepared, reply, route="retrieval", retrieval_query="homes")
+def test_a_group_by_a_field_of_the_event_selects_the_event(prepared):
+    plan = PLAN | {"operation": "sum", "metric": "deaths", "group_by": ["tornado_rating"]}
+    assert ask("Total deaths for each tornado rating?", prepared, Script(plan)).route == "analytical"
+
+
+def test_an_answer_says_which_words_of_the_question_the_passages_leave_open(prepared):
+    question = "What was destroyed, and what did officials do about the homes?"
+    plan = {"route": "retrieval", "retrieval_query": "homes"}
+    reply = claims(("T-1", "destroyed two homes"), missing="What did   officials do about the homes")
+    found = run(prepared, reply, question=question, **plan)
     assert found.answer.split("\n")[2] == (
-        "The eligible reports do not say what officials did about the homes."
+        "The passages above do not answer: “what did officials do about the homes”."
     )
-    hybrid = run(prepared, claims(("T-3", "hail broke windows"), missing=gap), **HYBRID)
-    assert "do not say" not in hybrid.answer  # it may name the calculated part
-    for bad in ("x" * 151, "the cause in T-1"):
+    assert found.status == "partially_answerable"
+    hybrid = run(prepared, claims(("T-3", "hail broke windows"), missing="what broke"),
+                 question="Where was the highest damage, and what broke?", **HYBRID)
+    assert "do not answer" not in hybrid.answer  # it may name the calculated part
+    for bad in ("what officials did next. The governor ordered an evacuation", question,
+                "x" * 151):
         shown = run(prepared, claims(("T-1", "destroyed two homes"), missing=bad),
-                    route="retrieval", retrieval_query="homes")
-        assert "do not say" not in shown.answer
+                    question=question, **plan)
+        assert "do not answer" not in shown.answer and shown.status == "answerable"
+    reply = {"claims": [{"report_id": "T-1", "quote": "destroyed two homes"}]}
+    assert run(prepared, reply, question=question, **plan).status == "answerable"
 
 
 def test_search_miss_still_reads_reports_before_abstaining(prepared):
