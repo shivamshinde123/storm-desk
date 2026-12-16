@@ -9,6 +9,7 @@ import atexit
 import datetime as dt
 import json
 import logging
+import math
 import sys
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
@@ -504,7 +505,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--sample", type=int, help="only the first reports, to try the models")
     parser.add_argument("--credits", type=float, required=True, help="dollars that may be spent")
     args = parser.parse_args(argv)
-    if args.credits <= 0:
+    if not 0 < args.credits < math.inf:  # also refuses nan
         parser.error("--credits must be above 0: every request pays")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     if (WORK / FROZEN).exists():

@@ -241,7 +241,7 @@ class Model(OpenRouterProvider):
         return text, path
 
     def _reply(self, messages: list[Message]) -> str:
-        """Ask again if a reply is empty or a request fails: a long run should survive that."""
+        """Ask again after an empty reply or a refused request: a long run should survive that."""
         for attempt in range(1, ATTEMPTS + 1):
             try:
                 return self.chat(messages, {})
@@ -253,6 +253,7 @@ class Model(OpenRouterProvider):
                 if not self.settled:  # it may have run, so count the most that it can cost
                     self.spent += self.options["max_tokens"] * self.max_price["completion"] / 1e6
                     self.settled = True
+                    raise  # asking again could pay twice; a rerun asks again
                 if attempt == ATTEMPTS or (isinstance(error, NoCredit) and not busy):
                     raise
                 log.warning("%s: %s", self._model, error)

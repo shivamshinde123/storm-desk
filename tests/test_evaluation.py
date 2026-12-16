@@ -1,5 +1,6 @@
 """The rules that decide what a reference is and when the app is right. No model is asked."""
 
+import contextlib
 import datetime as dt
 import json
 from dataclasses import replace
@@ -380,7 +381,9 @@ def test_a_run_is_not_continued_with_another_setup(tmp_path):
     evaluate.same_setup(tmp_path / "setup.json", {"app": "one"})
 
 
-@pytest.mark.parametrize("argv", [[], ["--credits", "0"]])
+@pytest.mark.parametrize(
+    "argv", [[], ["--credits", "0"], ["--credits", "nan"], ["--credits", "1e999"]]
+)
 def test_a_run_needs_credits(argv):
     for command in (evaluate.main, benchmark.main):
         with pytest.raises(SystemExit):
@@ -477,8 +480,50 @@ def test_a_request_with_an_unknown_cost_counts_in_full(tmp_path, monkeypatch):
     monkeypatch.setattr(models, "PAUSE", 0)
     model = Canned(ProviderError("timeout"), '{"reports": []}')
     model.settled = False
-    model.ask("s", "u", LabelBatch)
-    assert (round(model.spent, 3), model.settled) == (0.197, True)
+    with pytest.raises(ProviderError):  # not asked again, since that could pay twice
+        model.ask("s", "u", LabelBatch)
+    assert (round(model.spent, 3), model.settled, len(model.replies)) == (0.197, True, 1)
+
+
+def test_a_question_denied_for_credit_is_not_saved(monkeypatch):
+    def plan_and_pass_on(question, prepared, provider, history):
+        provider.chat([], {})
+
+    monkeypatch.setattr(evaluate, "ask", plan_and_pass_on)
+    model = Canned(ProviderError("the question was stopped before a request that pays"))
+    model.may_pay = lambda: False
+    with pytest.raises(LimitReached):
+        evaluate._ask({"id": "Q1", "question": "q"}, {}, None, model)
+
+
+def test_a_run_stops_after_a_request_with_an_unknown_cost(tmp_path, monkeypatch):
+    monkeypatch.setattr(evaluate.store, "open_prepared", contextlib.nullcontext)
+    monkeypatch.setattr(evaluate, "_ask", lambda case, *_: {"id": case["id"], "error": "x"})
+    model = Canned()
+    model.settled = False
+    with pytest.raises(LimitReached, match="cost is unknown"):
+        evaluate.run_app([{"id": "Q1"}, {"id": "Q2"}], tmp_path / "a.jsonl", model)
+    assert (tmp_path / "a.jsonl").read_text("utf-8").count("\n") == 1  # Q1 is kept
+
+
+def test_rankings_continue_after_the_last_one(tmp_path, monkeypatch):
+    monkeypatch.setattr(evaluate.store, "open_prepared", contextlib.nullcontext)
+    asked = []
+
+    def rank(question, prepared, provider):
+        if question == "stop":
+            raise LimitReached("spent", None)
+        asked.append(question)
+        return {"words": []}
+
+    monkeypatch.setattr(evaluate, "rankings", rank)
+    cases = [{"id": "T1", "category": "text", "question": "a"}, {"id": "T2", "category": "text"}]
+    cases[1]["question"] = "stop"
+    with pytest.raises(LimitReached):
+        evaluate.run_rankings(cases, tmp_path / "r.json", None)
+    cases[1]["question"] = "b"
+    assert set(evaluate.run_rankings(cases, tmp_path / "r.json", None)) == {"T1", "T2"}
+    assert asked == ["a", "b"]
 
 
 def test_only_paid_answers_count_as_the_paid_model():

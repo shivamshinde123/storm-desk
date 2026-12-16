@@ -88,7 +88,7 @@ class OpenRouterProvider:
     def __init__(
         self, model: str, key: str, timeout: float, url: str = URL, embedding_model: str = ""
     ) -> None:
-        if len(key.split()) != 1:  # a broken header error would show the key
+        if not re.fullmatch(r"[!-~]+", key):  # a broken header error would show the key
             raise ProviderError("set OPENROUTER_API_KEY to the key alone")
         family = MODELS.fullmatch(model)
         if not family:
@@ -261,7 +261,7 @@ class OpenRouterProvider:
             if isinstance(getattr(error, "reason", error), _DROPPED):
                 return 502, {}, {"error": "connection lost"}
             detail = str(error).replace(self._key, "[key]")
-            raise ProviderError(f"OpenRouter request failed: {detail}") from error
+            raise ProviderError(f"OpenRouter request failed: {detail}") from None
         if not isinstance(reply, dict):
             raise ProviderError("OpenRouter returned an unexpected reply")
         if status != 200:

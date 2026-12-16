@@ -269,9 +269,10 @@ def test_repeats_only_the_free_listing_after_a_dropped_connection(server, monkey
     assert server.waits == [2] and len(server.keys) == 1  # no paid request was sent again
 
 
-def test_refuses_a_key_with_spaces_before_sending_it(server):
+@pytest.mark.parametrize("key", ["secret\nmore", "secret\n", " secret", "sécret"])
+def test_refuses_a_key_with_spaces_before_sending_it(server, key):
     with pytest.raises(ProviderError, match="the key alone") as raised:
-        OpenRouterProvider(MODEL, "secret\nmore", 5, server.url)
+        OpenRouterProvider(MODEL, key, 5, server.url)
     assert "secret" not in str(raised.value) and not server.keys
 
 

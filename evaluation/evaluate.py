@@ -126,6 +126,8 @@ def _ask(case: Case, done: dict[str, Case], prepared: store.Prepared, provider: 
     except (LimitReached, NoCredit):
         raise
     except (ProviderError, PlanError, EvidenceError, ValueError) as error:
+        if noted.limit:  # the planner can pass on the error itself
+            raise noted.limit from error
         result["error"] = f"{type(error).__name__}: {error}"[:500]
     return result | {
         "seconds": round(time.perf_counter() - start, 2),
@@ -157,20 +159,25 @@ def run_app(cases: Sequence[Case], path: Path, provider: Provider) -> dict[str, 
             file.write(json.dumps(result, ensure_ascii=False) + "\n")
             file.flush()
             log.info("%s %s", case["id"], result["error"] or result["answer"]["status"])
+            if not getattr(provider, "settled", True):  # it would not count against --credits
+                raise LimitReached(
+                    "a request failed and its cost is unknown; check"
+                    " https://openrouter.ai/activity, then run again",
+                    None,
+                )
     return done
 
 
 def run_rankings(cases: Sequence[Case], path: Path, provider: Provider) -> dict[str, Case]:
     """Rank the reports for each text question, apart from the answers of the app."""
-    if path.exists():
-        return json.loads(path.read_text("utf-8"))
+    found = json.loads(path.read_text("utf-8")) if path.exists() else {}
     with store.open_prepared() as prepared:
-        found = {
-            case["id"]: rankings(case["question"], prepared, provider)
-            for case in cases
-            if case["category"] == "text"
-        }
-    path.write_text(json.dumps(found), "utf-8")
+        for case in cases:
+            if case["category"] == "text" and case["id"] not in found:
+                found[case["id"]] = rankings(case["question"], prepared, provider)
+                partial = path.with_suffix(".tmp")
+                partial.write_text(json.dumps(found), "utf-8")
+                partial.replace(path)  # a rerun continues after the last one
     return found
 
 
@@ -645,7 +652,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run", default="first", help="a name; a known one is continued")
     parser.add_argument("--credits", type=float, required=True, help="dollars that may be spent")
     args = parser.parse_args(argv)
-    if args.credits <= 0:
+    if not 0 < args.credits < math.inf:  # also refuses nan
         parser.error("--credits must be above 0: every request pays")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     try:
