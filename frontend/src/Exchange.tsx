@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useState } from "react";
 import type { Answer, Evidence } from "./api";
 import { blocks, label, parts } from "./text";
 
@@ -131,7 +131,6 @@ function Sources({ sources, selected, place, onOpen }: Pick<Props, "selected" | 
   sources: Evidence[];
 }) {
   const [all, setAll] = useState(false);
-  const uid = useId();
   const reports = group(sources, (source) => source.report_id);
   const cards = [...reports].slice(0, all ? undefined : SHOWN);
   const pieces = sources.length > reports.size ? `, ${count(sources.length, "piece")}` : "";
@@ -158,11 +157,8 @@ function Sources({ sources, selected, place, onOpen }: Pick<Props, "selected" | 
               <button
                 type="button"
                 className={id === selected ? "card selected" : "card"}
-                aria-label={`Open report ${id}, with ${count(cited.length, "piece")} of evidence`}
-                aria-describedby={`${uid}-${id}`}
                 onClick={() => onOpen(id, cited)}
               >
-                <span id={`${uid}-${id}`} className="card-body">
                 <span className="head">
                   <b>
                     <i className="dot" />
@@ -178,7 +174,6 @@ function Sources({ sources, selected, place, onOpen }: Pick<Props, "selected" | 
                       {items.length > 1 && ` ×${items.length}`}
                     </span>
                   ))}
-                </span>
                 </span>
               </button>
             </li>

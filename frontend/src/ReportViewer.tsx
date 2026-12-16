@@ -110,6 +110,8 @@ function Detail({ report, cited }: { report: Report; cited: Evidence[] }) {
     found.map(([quote]) => quote),
     found.map(([, name]) => name),
   );
+  // Overlapping marks can hide which words support which field, so list each pair too.
+  const pairs = [...new Map(found.map(([quote, name]) => [`${name}\n${quote}`, [name, quote]])).values()];
   const usedFields = new Set(cited.map((source) => source.field_or_claim));
   const located = report.lat !== null && report.lon !== null;
   const record = {
@@ -186,6 +188,15 @@ function Detail({ report, cited }: { report: Report; cited: Evidence[] }) {
           ),
         )}
       </p>
+      {cited.length > 0 && pairs.length > 0 && (
+        <ul className="supports" aria-label="What each marked quote supports">
+          {pairs.map(([name, quote]) => (
+            <li key={`${name}\n${quote}`}>
+              <span className="tag">{name}</span> <q>{quote}</q>
+            </li>
+          ))}
+        </ul>
+      )}
       <h3>Values found in the text</h3>
       <dl className="values">
         {VALUES.map((field) => {

@@ -336,7 +336,11 @@ export function App() {
                   <span className="count">{total}</span>
                 </>
               }
-              note={matched?.match_scope === "ranked" ? "Ranked matches. Other relevant reports may exist." : undefined}
+              note={
+                matched &&
+                `For “${matched.question}”` +
+                  (matched.match_scope === "ranked" ? " Ranked matches. Other relevant reports may exist." : "")
+              }
               rows={rows}
               used={used}
               cited={cited}

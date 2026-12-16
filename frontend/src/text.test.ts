@@ -34,6 +34,14 @@ test("keeps the edges and labels of overlapping quotes", () => {
   );
 });
 
+test("puts both labels where two quotes end together", () => {
+  const parts = highlight("90 mph winds", ["90 mph winds", "winds"], ["Wind", "Damaged"]);
+  assert.deepEqual(
+    parts.map((part) => [part.text, part.labels]),
+    [["90 mph ", []], ["winds", ["Wind", "Damaged"]]],
+  );
+});
+
 test("splits an answer into lines and lists", () => {
   assert.deepEqual(blocks("Reports by state:\n- Ohio: 6\n- Iowa: 3\n\nFilters: none."), [
     { kind: "line", text: "Reports by state:" },

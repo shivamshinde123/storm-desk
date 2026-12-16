@@ -140,6 +140,7 @@ button.ghost:hover,
 summary:hover {
   background: var(--veil);
   color: var(--ink);
+  --hollow: var(--ash); /* the count stays 4.5:1 on the hover fill */
 }
 
 summary::-webkit-details-marker {
@@ -540,11 +541,6 @@ article h3 {
   font-size: 0.8125rem;
   font-weight: 400;
   text-align: start;
-}
-
-/* Only names the card's text for screen readers; the card lays it out. */
-.card-body {
-  display: contents;
 }
 
 .card:hover {
@@ -1309,4 +1305,19 @@ mark {
   .skeleton {
     animation: none;
   }
+}
+
+/* Each cited quote beside the field it supports, under the original text. */
+.supports {
+  display: grid;
+  gap: 0.375rem;
+  margin: 0 0 1.25rem;
+  padding: 0;
+  list-style: none;
+  font-size: 0.875rem;
+  color: var(--ash);
+}
+
+.supports .tag {
+  margin-left: 0;
 }
