@@ -44,7 +44,7 @@ Implemented entry: `ask(question, prepared, provider, trace_id=None, history=())
 2. `clarification` and `unsupported` return here, without IDs.
 3. `analytical`: `engine.execute` selects the cohort, then runs the aggregate, group or list query. `render.answer` writes the text and `render.limitations` the caveats. `_evidence` loads one reference per contributor and field, and raises `EvidenceError` if a stored quote is not in its report.
 4. `hybrid`: the analytical steps, then `_rank` and `_read` over the reports that the result is about. If reading fails, the calculated part is returned as partial.
-5. `retrieval`: `engine.select_cohort` filters, `_rank` orders, and `_read` asks the model for claims. `passage` checks each quote and extends it to full sentences. Valid passages are kept. If none is valid, there is one repair, and then `EvidenceError`. An empty list counts as "not described" only if no quote failed before.
+5. `retrieval`: `engine.select_cohort` filters, `_rank` orders, and `_read` asks the model for claims. `passage` checks each quote and extends it to full sentences. Valid passages are kept, followed by the words of the question that they leave open, if the model names some and code finds them as whole words in what the user typed. The answer is then `partially_answerable`. If none is valid, there is one repair, and then `EvidenceError`. An empty list counts as "not described" only if no quote failed before.
 6. `_map_points` adds the matching reports with a valid coordinate pair.
 
 `ProviderError`, `PlanError` and `EvidenceError` mean that processing failed. The caller must not present them as missing facts.

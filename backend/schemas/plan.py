@@ -201,3 +201,4 @@ class Claim(Contract):
 
 class Claims(Contract):
     claims: list[Claim]
+    missing: str | None  # the part of the question that no quote answers

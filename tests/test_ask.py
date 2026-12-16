@@ -155,9 +155,9 @@ def run(prepared, *claims, question="A question?", **plan):
 FIRST = "A tornado with winds of 60 knots destroyed two homes and a barn."
 
 
-def claims(*items):
+def claims(*items, missing=None):
     return {"claims": [dict(zip(("report_id", "quote"), i, strict=True))
-                       for i in items]}
+                       for i in items], "missing": missing}
 
 
 # --- Exact analytics ---------------------------------------------------------------------
@@ -647,6 +647,75 @@ SPRING = [where("date", "gte", "2025-03-01"), where("date", "lt", "2025-05-01")]
          False),
         ("Which of the top 3 reports had deaths?", [where("deaths", "gte", 1)], True),
         ("Which 2025 reports had deaths?", [where("deaths", "gt", 0)], True),
+        # Without its event, a count covers every report.
+        ("How many reports mention lightning?", [], False),
+        ("How many tornado reports are there?", [where("event_type", "eq", "Tornado")], True),
+        ("How many tornadoes were there?", [where("damaged", "eq", "homes")], False),
+        ("How many reports had hail over 1 inch?", [where("hail_size_in", "gt", "1 inch")], True),
+        ("How many reports mention flooded roads?", [], True),
+        ("How many tornado reports are there?", [where("event_type", "eq", "Hail")], False),
+        ("How many thunderstorm-wind reports are there?", [], False),
+        ("How many flash flood reports are there?", [where("event_type", "eq", "Flash Flood")],
+         True),
+        ("How many reports were not tornadoes?", [where("event_type", "ne", "Tornado")], True),
+        ("How many reports had hail in tornado reports?", [where("hail_size_in", "known", None)],
+         False),
+        ("How many deaths were recorded in tornado report SD-0001?",
+         [where("id", "eq", "SD-0001")], True),
+        # Only a hybrid plan can describe the second part, so here "flood" limits the count.
+        ("How many reports record damaged roads, and what role did flood water play?",
+         [where("damaged", "eq", "roads")], False),
+        ("Was SD-0001 worse than the other reports?", [where("id", "eq", "SD-0001")], False),
+        ("Was SD-0001 worse than all the others?", [where("id", "eq", "SD-0001")], False),
+        ("Was report 1 deadlier than all of the other reports?", [where("id", "eq", "SD-0001")],
+         False),
+        ("How many tornado reports had no deaths?",
+         [where("event_type", "ne", "Tornado"), where("deaths", "eq", 0)], False),
+        ("How many tornado reports are there?", [where("event_type", "in", ["Tornado", "Hail"])],
+         False),
+        ("How many tornado and hail reports are there?",
+         [where("event_type", "in", ["Tornado", "Hail"])], True),
+        ("How many tornado reports were there excluding SD-0001?", [where("id", "ne", "SD-0001")],
+         False),
+        ("How many reports were not tornadoes?", [where("event_type", "eq", "Tornado")], False),
+        ("How many thunderstorm\u2011wind reports are there?", [], False),
+        ("List each report ID and its event, for tornadoes only. What a list!", [], False),
+        ("Were roads in SD-0001 hit harder than other infrastructure?",
+         [where("id", "eq", "SD-0001")], True),
+        ("How many flash flood reports are there?",
+         [where("event_type", "in", ["Flash Flood", "Flood"])], False),
+        ("How many reports were there excluding tornadoes and hail?",
+         [where("event_type", "ne", "Tornado"), where("event_type", "ne", "Hail")], True),
+        ("How many reports were there excluding tornadoes and hail?",
+         [where("event_type", "ne", "Tornado"), where("event_type", "eq", "Hail")], False),
+        ("How many tornado reports are there among SD-0001 and SD-0002?",
+         [where("id", "in", ["SD-0001", "SD-0002"])], False),
+        ("Was SD-0001 a tornado?", [where("id", "eq", "SD-0001")], True),
+        ("How many reports had more than 2 injuries?",
+         [where("injuries", "gt", 2), where("id", "eq", "SD-0002")], False),
+        ("Was report 1 deadlier than any other report?", [where("id", "eq", "SD-0001")], False),
+        ("How many deaths were there in report number 12?", [where("id", "eq", "SD-0012")], True),
+        ("How many deaths were there in reports 12 & 14?",
+         [where("id", "in", ["SD-0012", "SD-0014"])], True),
+        ("How many deaths were there in reports 12 and 14?", [where("id", "eq", "SD-0012")], False),
+        ("Was SD-0012 a Hail event?", [where("id", "eq", "SD-0012")], True),
+        ("How many reports were there excluding tornadoes?",
+         [where("event_type", "ne", "Tornado"), where("event_type", "ne", "Hail")], False),
+        ("How many reports weren't tornadoes?", [where("event_type", "ne", "Tornado")], True),
+        ("How many tornado and hail reports were there?",
+         [where("event_type", "in", ["Tornado"]), where("event_type", "in", ["Hail"])], False),
+        ("How many reports mention damage along I-57?", [], True),
+        ("How many hail reports 03/15/2025?",
+         [where("event_type", "eq", "Hail"), where("date", "gte", "2025-03-15"),
+          where("date", "lt", "2025-03-16")], True),
+        ("How many deaths were there in reports 12, 14, and 57?",
+         [where("id", "in", ["SD-0012", "SD-0014"])], False),
+        ("How many deaths were there in SD-0012?", [where("id", "eq", "SD-12")], False),
+        ("Of reports 12 and 14, which was a Hail event?",
+         [where("id", "in", ["SD-0012", "SD-0014"])], False),
+        ("How many hail reports were there excluding tornadoes?",
+         [where("event_type", "eq", "Hail"), where("event_type", "ne", "Tornado"),
+          where("event_type", "ne", "Hail")], False),
     ],
 )
 def test_filters_must_fit_the_conditions_in_the_question(prepared, question, filters, accepted):
@@ -842,6 +911,139 @@ def test_ranked_sample_is_labeled(prepared, monkeypatch):
     answer = run(prepared, reply, route="retrieval", retrieval_query="rescued by boat")
     assert answer.matching_report_ids == ["T-5"]
     assert "1 of 5 reports" in answer.limitations[0]
+
+
+@pytest.mark.parametrize(
+    ("question", "plan", "accepted"),
+    [
+        ("Which event type had the most reports other than tornadoes?",
+         {"operation": "count_reports", "group_by": ["event_type"], "sort": "desc", "limit": 1},
+         False),
+        ("Which event type had the most reports?",
+         {"operation": "count_reports", "group_by": ["event_type"], "sort": "desc", "limit": 1},
+         True),
+        ("What was the largest hail in hail reports?",
+         {"operation": "maximum", "metric": "hail_size_in"}, False),
+        ("What was the largest hail in Texas?",
+         {"operation": "maximum", "metric": "hail_size_in", "filters": [where("state", "eq", "Texas")]},
+         True),
+        ("What was the highest wind speed in the Thunderstorm Wind category?",
+         {"operation": "maximum", "metric": "wind_speed_mph"}, False),
+        ("Which state had the most hail reports?",
+         {"operation": "count_reports", "group_by": ["state", "event_type"], "sort": "desc"}, False),
+        ("What was the highest wind speed for reports of thunderstorm winds?",
+         {"operation": "maximum", "metric": "wind_speed_mph"}, False),
+    ],
+)
+def test_a_measure_or_group_covers_an_event_only_where_the_question_allows(
+    prepared, question, plan, accepted
+):
+    plan = PLAN | plan
+    if accepted:
+        assert ask(question, prepared, Script(plan)).route == "analytical"
+    else:
+        with pytest.raises(PlanError, match="Tornado|Hail|Thunderstorm Wind"):
+            ask(question, prepared, Script(plan, plan))
+
+
+@pytest.mark.parametrize(
+    ("question", "ids"),
+    [
+        ("Was report 12 deadlier than any other report?", ["SD-0012"]),
+        ("How many injuries did reports 12 and 14 record?", ["SD-0012", "SD-0014"]),
+    ],
+)
+def test_a_text_search_of_named_reports_cannot_compare_or_count(prepared, question, ids):
+    plan = PLAN | {"route": "retrieval", "retrieval_query": "injuries",
+                   "filters": [where("id", "in", ids)]}
+    with pytest.raises(PlanError):
+        ask(question, prepared, Script(plan, plan))
+    excluded = plan | {"filters": [where("id", "ne", "SD-0012")]}
+    with pytest.raises(PlanError):
+        ask("How many people died excluding report SD-0012?", prepared, Script(excluded, excluded))
+
+
+def test_a_text_search_may_compare_parts_of_one_report(prepared):
+    plan = PLAN | {"route": "retrieval", "retrieval_query": "roads closed",
+                   "filters": [where("id", "eq", "SD-0001")]}
+    question = "Why were some roads in report 1 closed longer than the others?"
+    assert ask(question, prepared, Script(plan, claims())).route == "retrieval"
+
+
+@pytest.mark.parametrize(
+    ("filters", "percentage_of", "accepted"),
+    [
+        ([where("state", "in", ["Kansas", "Texas"])], [where("state", "eq", "Texas")], True),
+        ([], [where("event_type", "in", ["Tornado"]), where("event_type", "in", ["Hail"])], False),
+    ],
+)
+def test_filters_on_one_field_must_hold_together_within_each_group(
+    prepared, filters, percentage_of, accepted
+):
+    plan = PLAN | {"operation": "percentage", "filters": filters, "percentage_of": percentage_of}
+    question = (
+        "What percentage of reports in Kansas or Texas were in Texas?" if accepted
+        else "What percentage of reports were tornadoes or hail?"
+    )
+    if accepted:
+        assert ask(question, prepared, Script(plan)).route == "analytical"
+    else:
+        with pytest.raises(PlanError):
+            ask(question, prepared, Script(plan, plan))
+
+
+def test_the_description_of_a_hybrid_question_names_no_event_to_filter(prepared):
+    plan = PLAN | HYBRID | {"operation": "count_reports", "metric": None,
+                            "filters": [where("damaged", "eq", "homes")]}
+    for question in ("How many reports recorded damaged homes? What role did flood water play?",
+                     "How many reports recorded damaged homes, and how did floods matter?",
+                     "How many reports recorded damaged homes? Please describe what the flood did.",
+                     "How many reports recorded damaged homes? Can you explain what floods did?"):
+        answer = ask(question, prepared, Script(plan, claims(("T-1", "destroyed two homes"))))
+        assert answer.route == "hybrid"
+
+
+def test_a_group_by_a_field_of_the_event_selects_the_event(prepared):
+    plan = PLAN | {"operation": "sum", "metric": "deaths", "group_by": ["tornado_rating"]}
+    assert ask("Total deaths for each tornado rating?", prepared, Script(plan)).route == "analytical"
+
+
+def test_an_answer_says_which_words_of_the_question_the_passages_leave_open(prepared):
+    question = "What was destroyed, and what did officials do about the homes?"
+    plan = {"route": "retrieval", "retrieval_query": "homes"}
+    reply = claims(("T-1", "destroyed two homes"), missing="What did   officials do about the homes")
+    found = run(prepared, reply, question=question, **plan)
+    assert found.answer.split("\n")[2] == (
+        "The passages above do not answer: “what did officials do about the homes”."
+    )
+    assert found.status == "partially_answerable"
+    hybrid = run(prepared, claims(("T-3", "hail broke windows"), missing="what broke"),
+                 question="Where was the highest damage, and what broke?", **HYBRID)
+    assert "do not answer" not in hybrid.answer  # it may name the calculated part
+    for bad in ("what officials did next. The governor ordered an evacuation", question,
+                "x" * 151):
+        shown = run(prepared, claims(("T-1", "destroyed two homes"), missing=bad),
+                    question=question, **plan)
+        assert "do not answer" not in shown.answer and shown.status == "answerable"
+    for reply in ({"claims": [{"report_id": "T-1", "quote": "destroyed two homes"}]},
+                  claims(("T-1", "destroyed two homes"), missing=[])):
+        assert run(prepared, reply, question=question, **plan).status == "answerable"
+
+
+@pytest.mark.parametrize(
+    ("missing", "typed", "shown"),
+    [
+        ("who paid", "İdaho: who paid?", "who paid"),
+        ("aid", "Who paid?", None),  # only whole words
+        ("what about the evacuation", "And what else?", None),  # words of a rewritten follow-up
+        ("WHO PAID", "What broke, and who paid?", "who paid"),
+        ("t the bridge reopen", "What broke, and why didn’t the bridge reopen?", None),
+        ("flooding causes", "Was the damage from flooding or non-flooding causes?", None),
+        ("flooding causes", "Was the damage from non\u2011flooding causes?", None),
+    ],
+)
+def test_only_whole_words_that_the_user_typed_are_shown_as_left_open(missing, typed, shown):
+    assert ask.__globals__["_gap"](missing, typed) == shown
 
 
 def test_search_miss_still_reads_reports_before_abstaining(prepared):

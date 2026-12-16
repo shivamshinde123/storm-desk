@@ -70,7 +70,7 @@ def search(prepared, provider_type=Provider):
         "limit": None, "complete": False, "retrieval_query": "car damage",
         "clarification": None, "unsupported_reason": None,
     }
-    quote = {"claims": [{"report_id": "T-01", "quote": "A car passed."}]}
+    quote = {"claims": [{"report_id": "T-01", "quote": "A car passed."}], "missing": None}
     provider = provider_type(plan, quote)
     return ask("Describe car damage in Kansas.", prepared, provider), provider
 

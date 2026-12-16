@@ -7,10 +7,12 @@ shown under every answer.
 
 import datetime as dt
 import re
+from typing import get_args
 
 from backend.analytics.engine import Condition, Query, stored
 from backend.ingestion.normalize import stated, stated_for
 from backend.schemas.plan import COUNTS, NUMERIC
+from backend.schemas.storm import EventType
 
 # A state without reports must not be dropped either, so this list is not read from the data.
 STATES = (
@@ -31,9 +33,40 @@ _COMPARISON = re.compile(
     r"|tornado\w*|storms?))\b",
     re.I,
 )
+# A calculation without the event of its question covers every report.
+_EVENTS = {
+    name: re.compile(rf"\b{r'[\s-]+'.join(map(re.escape, name.split()))}(?:e?s)?\b", re.I)
+    for name in get_args(EventType)
+}
+# "The largest hail" is a measure, which other events report too, but "hail reports" selects them.
+_EVENT_FIELDS = {
+    "Hail": "hail_size_in",
+    "Tornado": "tornado_rating",
+    "High Wind": "wind_speed_mph",
+    "Strong Wind": "wind_speed_mph",
+    "Thunderstorm Wind": "wind_speed_mph",
+}
+_COHORT = re.compile(r"[\s-]*(?:reports?|events?|categor(?:y|ies)|types?)\b", re.I)
+_COHORT_BEFORE = re.compile(r"\b(?:reports?|events?) of (?:the )?$", re.I)
+# "Excluding tornadoes and hail" excludes both.
+_AND = re.compile(r"\s*(?:,|,?\s*(?:and|or|nor))\s+(?:the\s+)?", re.I)
+_HYPHENS = re.compile("[\u2010-\u2015\u2212]")
+# The description of a hybrid question, as in "and what role did flood water play?"
+_DESCRIPTION = re.compile(
+    r"(?:,?\s+and\s+|[?.!]\s+)(?:please\s+|(?:can|could|would)\s+you\s+(?:please\s+)?)?"
+    r"(?:what|how|why|who|where|which|describe|explain|tell)\b",
+    re.I,
+)
+_OTHERS = re.compile(
+    r"\bthan (?:any |all |every |each )?(?:of )?(?:the )?"
+    r"(?:others|rest|other (?:\w+ )?(?:reports?|ones|storms?|events?))\b",
+    re.I,
+)
 _EXCLUDES = (
     r"outside(?: of)?|except(?: for| in)?|excluding|other than|besides|apart from|not (?:in|from)"
 )
+# "Other than tornadoes", "excluding the hail" and "non-tornado" exclude the event that follows.
+_EXCLUDED = re.compile(rf"\b(?:{_EXCLUDES}|not|non|\w+n['’]t)[\s-]+(?:the\s+)?$", re.I)
 _NEGATIVE = re.compile(rf"\b(?:{_EXCLUDES}|no|not|non|without|never|else|exclude)\b|n['’]t\b", re.I)
 _GROUP = re.compile(
     r"(?:percent(?:age)?|%|share|proportion|fraction) of (.*?)\b(?:ha[ds]|have|were|was|are|is|did"
@@ -307,22 +340,26 @@ def check_conditions(query: Query, question: str, first: dt.date, last: dt.date)
     plan = query.plan
     if plan.route not in ("analytical", "hybrid", "retrieval"):
         return
-    reference = re.search(r"\bsame [\w ]+ as (?:\w+ ){0,3}SD-\d", question, re.I)
-    if reference and len(set(re.findall(r"\bSD-\d+\b", question.upper()))) == 1:
+    named = _named_ids(question)
+    others = _OTHERS.search(question)
+    # In a text search, "closed longer than the others" can compare the roads of one report.
+    reference = re.search(r"\bsame [\w ]+ as (?:\w+ ){0,3}SD-\d", question, re.I) or (
+        others and (plan.route != "retrieval" or re.search(r"\breports?\b", others[0], re.I))
+    )
+    if reference and len(named) == 1:
         raise ValueError(
             "no filter can compare with another report; use unsupported with "
             "unmodeled_calculation"
         )
     items = [*query.filters, *query.percentage_of]
-    numbers = {int(number) for number in re.findall(r"\d+", question)}
     for item in items:
         # An invented ID would search one report that nobody asked about. "Report 12" is SD-0012.
         if item.field == "id" and item.op in ("eq", "in"):
             for report_id in _values(item):
-                if int(re.sub(r"\D", "", str(report_id)) or -1) not in numbers:
+                if not _named(report_id, question):
                     raise ValueError(f"the question does not name {report_id}; leave out this ID")
-    by_id = any(item.field == "id" for item in query.filters)
-    if plan.route == "retrieval" and not by_id and _COMPARISON.search(question):
+    by_id = any(item.field == "id" and item.op in ("eq", "in") for item in query.filters)
+    if plan.route == "retrieval" and (not by_id or len(named) > 1) and _COMPARISON.search(question):
         raise ValueError(
             "a text search cannot count, total, average or find an extreme; use analytical, or "
             "hybrid to describe the result too, or unsupported if the detail is not a field"
@@ -330,17 +367,22 @@ def check_conditions(query: Query, question: str, first: dt.date, last: dt.date)
     for item in items:
         if item.op == "ne" and item.value != 0 and not _NEGATIVE.search(question):
             raise ValueError(f"the question does not exclude {item.value}; use eq for {item.field}")
-        if item.op == "eq" and item.field != "damaged":
-            others = [i for i in query.filters if i.op == "eq" and i.field == item.field]
-            if any(other.value != item.value for other in others):
+    for group in (query.filters, query.percentage_of):
+        # Two filters of one group on one field must both hold, so Tornado and Hail select nothing.
+        for item in group:
+            if item.op in ("eq", "in") and item.field != "damaged" and any(
+                other.op in ("eq", "in") and other.field == item.field and other.value != item.value
+                for other in group
+            ):
                 raise ValueError(f"one report has one {item.field}; use in with a list of values")
     _check_percentage(query, question)
     _check_periods(query, question, first, last)
 
     missing = _check_states(items, question)
-    ids = {str(v).upper() for i in items if i.field == "id" for v in _values(i)}
-    missing += [i for i in re.findall(r"\bSD-\d+\b", question, re.I) if i.upper() not in ids]
+    ids = {_number(v) for i in items if i.field == "id" for v in _values(i)}
+    missing += [f"SD-{n:04d}" for n in sorted(named - ids)]
     if plan.route != "retrieval":
+        missing += _check_events(query, question)
         if not any(item.field == "tornado_rating" for item in items):
             missing += re.findall(r"\bEF[\s-]?[0-5]\b", question, re.I)
         if not any(item.field == "wind_speed_mph" for item in items):
@@ -358,6 +400,82 @@ def check_conditions(query: Query, question: str, first: dt.date, last: dt.date)
             f"the question states {', '.join(missing)}, but no filter uses it that way; "
             "correct the filters"
         )
+
+
+def _check_events(query: Query, question: str) -> list[str]:
+    """Return the events that a calculation names and its plan leaves out or turns around.
+
+    Raise ValueError for an event value that the question does not name.
+    """
+    plan, items = query.plan, [*query.filters, *query.percentage_of]
+    chosen = [
+        v for i in query.filters if i.field == "id" and i.op in ("eq", "in") for v in _values(i)
+    ]
+    # "Was SD-0001 a tornado?" names its report, but "tornado reports among them" is a cohort.
+    by_id = len(chosen) == 1 and _named(chosen[0], question)
+    text = _HYPHENS.sub("-", question)
+    if plan.route == "hybrid":
+        text = _DESCRIPTION.split(text, maxsplit=1)[0]
+    found = [(m, name) for name, word in _EVENTS.items() for m in word.finditer(text)]
+    events = [item for item in items if item.field == "event_type"]
+    kept = {v for item in events if item.op in ("eq", "in") for v in _values(item)}
+    dropped = {v for item in events if item.op == "ne" for v in _values(item)}
+    used = {item.field for item in items} | {plan.metric, *plan.group_by} - {None}
+    missing, named, rest, last, excluding = [], set(), text, None, set()
+    for m, name in sorted(found, key=lambda pair: pair[0].start()):
+        if any(o.start() <= m.start() and m.end() <= o.end() and o[0] != m[0] for o, _ in found):
+            continue  # "Flood" in "flash flood" is not named on its own
+        named.add(name)
+        rest = rest[: m.start()] + " " * len(m[0]) + rest[m.end() :]
+        excluded = _EXCLUDED.search(text[: m.start()]) or (
+            last and last[1] and _AND.fullmatch(text, last[0], m.start())
+        )
+        last = (m.end(), excluded)
+        after = _COHORT.match(text, m.end())
+        cohort = after or _COHORT_BEFORE.search(text[: m.start()])
+        if excluded:
+            excluding.add(name)
+            ok = name in dropped
+        elif cohort and not (by_id and after and not after[0].strip(" -").lower().endswith("s")):
+            ok = name in kept  # but "tornado report SD-0001" and "a Hail event?" name one report
+        else:
+            measure = _EVENT_FIELDS.get(name) in used
+            ok = name in kept or "event_type" in plan.group_by or measure or by_id
+        if not ok and name not in missing:
+            missing.append(name)
+    # "Tornado reports" with Tornado and Hail counts hail reports too, and "flash flood" is not
+    # Flood: the words of a value must stand outside the events that the question names.
+    for value in sorted(dropped & named - excluding):
+        raise ValueError(f"the question does not exclude {value}; leave it out of event_type")
+    for value in sorted((kept | dropped) - named) if named else []:
+        words = re.findall(r"[a-z]{4,}", value.lower())
+        if not any(re.search(rf"\b{word}", rest, re.I) for word in words):
+            raise ValueError(f"the question does not name {value}; leave it out of event_type")
+    return missing
+
+
+def _named_ids(question: str) -> set[int]:
+    """Return the numbers of the reports that a question names: SD-0012, "reports 12 and 14"."""
+    named = {int(n) for n in re.findall(r"\bSD-(\d+)\b", question, re.I)}
+    pattern = (
+        r"\breports?\s+(?:ids?\s+|numbers?\s+|no\.\s*)?"
+        r"((?:#?\d+(?![\d/:]|[.-]\d)(?:\s*,\s*(?:(?:and|or)\s+)?|\s*&\s*|\s+(?:and|or)\s+)?)+)"
+    )
+    for group in re.findall(pattern, question, re.I):
+        named |= {int(n) for n in re.findall(r"\d+", group)}
+    return named
+
+
+def _named(report_id: object, question: str) -> bool:
+    """Whether the question names the report, as SD-0012, "report 12" or its own ID."""
+    value = str(report_id).upper()
+    if re.fullmatch(r"SD-\d{4}", value):
+        return _number(value) in _named_ids(question)
+    return re.search(rf"(?<![\w-]){re.escape(value)}(?![\w-])", question, re.I) is not None
+
+
+def _number(report_id: object) -> int:
+    return int(re.sub(r"\D", "", str(report_id)) or -1)
 
 
 def _values(item: Condition) -> list:

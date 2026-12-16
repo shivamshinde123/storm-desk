@@ -38,6 +38,7 @@ PLOTTABLE = "lat BETWEEN -90 AND 90 AND lon BETWEEN -180 AND 180"
 # About 2,000 tokens, so that the reports, one repair and both replies fit the model context.
 # The longest supplied narrative has 4,495 characters.
 MAX_CHARACTERS = 8000
+MAX_MISSING = 150  # characters of the part of the question that the passages leave open
 
 # These need no model, and a search for them would say that the reports lack something.
 _SMALL_TALK = re.compile(
@@ -138,6 +139,7 @@ class Reading(NamedTuple):
     claims: list[Claim]
     dropped: int  # claims that failed the checks
     failure: RuntimeError | None  # why there is no checked reply
+    missing: str | None = None  # words of the question that no passage answers
 
 
 # A period after one of these does not end the sentence.
@@ -150,8 +152,9 @@ _SENTENCE_END = re.compile(
 def passage(claim: Claim, narratives: dict[str, str]) -> str:
     """Return the full sentences around the quote, or raise ValueError if it is not in the report.
 
-    The answer shows these sentences and no words of the model. Text checks cannot prove that a
-    paraphrase keeps the meaning, and a part of a sentence can lose its "no".
+    The answer shows these sentences and no words of the model, only words of the question. Text
+    checks cannot prove that a paraphrase keeps the meaning, and a part of a sentence can lose its
+    "no".
     """
     if claim.report_id not in narratives:
         raise ValueError(f"{claim.report_id!r} is not one of the given reports")
@@ -213,15 +216,18 @@ def _read(
             log.warning("the explanation failed: %s", error)
             return Reading(read, [], dropped, error)
         try:
-            claims = Claims.model_validate(json.loads(reply)).claims
+            data = json.loads(reply)
+            if isinstance(data, dict) and not isinstance(data.get("missing"), str):
+                data["missing"] = None  # the quotes are still good without it
+            parsed = Claims.model_validate(data)
         except ValueError as error:
             found = [describe_problem(error)]
         else:
-            valid, found = _checked(claims, narratives)
+            valid, found = _checked(parsed.claims, narratives)
             # An empty list means "not described" only at first. After a failed check it may
             # just be the model giving up on its quotes, which is not evidence of absence.
             if valid or not (found or dropped):
-                return Reading(read, valid, len(found), None)
+                return Reading(read, valid, len(found), None, parsed.missing)
             dropped = len(found)
         messages += [
             {"role": "assistant", "content": reply},
@@ -235,8 +241,27 @@ def _read(
     return Reading(read, [], dropped, EvidenceError("no quote passed the evidence checks"))
 
 
-def _passages(claims: Sequence[Claim]) -> str:
-    return "\n".join(f"- {claim.report_id}: “{' '.join(claim.quote.split())}”" for claim in claims)
+def _gap(missing: str | None, typed: str) -> str | None:
+    """Return the whole words that the user typed and the passages leave open, or None.
+
+    Anything else would be words of the model, or of a rewritten follow-up, which can state a
+    fact that no quote shows.
+    """
+    words = " ".join((missing or "").split()).strip(" .,;:!?\"'“”")
+    plain = " ".join(typed.split())
+    if not words or len(words) > MAX_MISSING or len(words) >= len(plain.rstrip("?.! ")):
+        return None
+    # "t the bridge" is not a whole word of "didn't the bridge", nor "flooding" of "non-flooding".
+    pattern = r"(?<![\w'’\u2010\u2011-])" + r"\s+".join(map(re.escape, words.split()))
+    pattern += r"(?![\w'’\u2010\u2011-])"
+    match = re.search(pattern, plain, re.I)
+    return match[0] if match else None
+
+
+def _passages(claims: Sequence[Claim], gap: str | None = None) -> str:
+    """Return the quoted passages, and the words of the question that they leave open."""
+    text = "\n".join(f"- {claim.report_id}: “{' '.join(claim.quote.split())}”" for claim in claims)
+    return f"{text}\nThe passages above do not answer: “{gap}”." if gap else text
 
 
 def _claim_evidence(claims: Sequence[Claim]) -> list[Evidence]:
@@ -296,7 +321,9 @@ def _retrieve(
     connection: duckdb.DuckDBPyConnection,
     prepared: store.Prepared,
     provider: Provider,
+    typed: str,
 ) -> dict[str, Any]:
+    """`typed` is what the user wrote, which differs from `question` for a follow-up."""
     cohort = engine.select_cohort(connection, query.filters)
     # Reading the text can settle what extraction left open, so keep those reports in.
     eligible = sorted([*cohort.matching, *cohort.undetermined])
@@ -322,7 +349,9 @@ def _retrieve(
             "ranked search. Other relevant reports may exist."
         )
     if reading.claims:
-        status, answer = "answerable", f"The reports say:\n{_passages(reading.claims)}"
+        gap = _gap(reading.missing, typed)
+        status = "partially_answerable" if gap else "answerable"
+        answer = f"The reports say:\n{_passages(reading.claims, gap)}"
         notes += _dropped_note(reading)
     else:
         status = "unanswerable"
@@ -395,6 +424,7 @@ def _analyze(
                 f"{render.reports(len(described))} that the result is about."
             )
         if reading.claims:
+            # The model sees no result, so what it misses can be the calculated part.
             answer += f"\n\nThe reports say:\n{_passages(reading.claims)}"
             sources += _claim_evidence(reading.claims)
             contributing = sorted({*contributing, *(c.report_id for c in reading.claims)})
@@ -425,6 +455,7 @@ def _run(
     connection: duckdb.DuckDBPyConnection,
     prepared: store.Prepared,
     provider: Provider,
+    typed: str,
 ) -> dict[str, Any]:
     query = make_query(question, connection, provider)
     plan = query.plan
@@ -436,8 +467,10 @@ def _run(
             "answer": render.UNSUPPORTED[plan.unsupported_reason],
         }
     else:
-        run = _retrieve if plan.route == "retrieval" else _analyze
-        outcome = run(question, query, connection, prepared, provider)
+        if plan.route == "retrieval":
+            outcome = _retrieve(question, query, connection, prepared, provider, typed)
+        else:
+            outcome = _analyze(question, query, connection, prepared, provider)
         outcome["limitations"] = [*query.notes, *outcome["limitations"]]
     return {"route": plan.route} | outcome
 
@@ -463,9 +496,10 @@ def ask(
         try:
             if _SMALL_TALK.fullmatch(question):
                 raise NeedsClarification(HINT)
+            typed = question
             if history:
                 question = standalone(question, history, connection, provider)
-            outcome = _run(question, connection, prepared, provider)
+            outcome = _run(question, connection, prepared, provider, typed)
         except NeedsClarification as need:
             outcome = {
                 "route": "clarification",
