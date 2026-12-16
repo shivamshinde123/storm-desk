@@ -22,7 +22,7 @@
   font: 400 0.9375rem/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   accent-color: var(--teal);
   caret-color: var(--teal);
-  scrollbar-color: #00000030 transparent;
+  scrollbar-color: var(--ash) transparent; /* 3:1 or more against white */
   scrollbar-width: thin;
 }
 
