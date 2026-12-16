@@ -43,6 +43,10 @@ class ProviderError(RuntimeError):
     """Inference could not run. This says nothing about the report."""
 
 
+class NotSent(ProviderError):
+    """A request that pays was stopped before it was sent, since `may_pay` refused."""
+
+
 class LimitReached(ProviderError):
     """The provider refuses requests for a while."""
 
@@ -201,7 +205,7 @@ class OpenRouterProvider:
     def _pay(self, path: str, body: dict[str, Any]) -> tuple[int, Any, dict[str, Any]]:
         """Send one paid request and note its cost. A request that fails late can cost too."""
         if not self.may_pay():
-            raise ProviderError("the question was stopped before a request that pays")
+            raise NotSent("the question was stopped before a request that pays")
         settled, self.settled = self.settled, False  # until the reply tells the cost
         status, headers, reply = self._send(path, body)
         usage = reply.get("usage")

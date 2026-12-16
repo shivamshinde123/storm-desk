@@ -251,7 +251,9 @@ class Model(OpenRouterProvider):
                 # OpenRouter reserves credit for what is running. That clears in about 2 minutes.
                 busy = "in_flight_budget" in str(error)
                 if not self.settled:  # it may have run, so count the most that it can cost
-                    self.spent += self.options["max_tokens"] * self.max_price["completion"] / 1e6
+                    prompt = len(json.dumps(messages))  # never fewer characters than tokens
+                    most = self.options["max_tokens"] * self.max_price["completion"]
+                    self.spent += (prompt * self.max_price["prompt"] + most) / 1e6
                     self.settled = True
                     raise  # asking again could pay twice; a rerun asks again
                 if attempt == ATTEMPTS or (isinstance(error, NoCredit) and not busy):

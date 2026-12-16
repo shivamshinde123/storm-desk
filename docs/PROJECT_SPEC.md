@@ -1160,7 +1160,7 @@ The final evaluation report should show metric, numerator, denominator, observed
 | Logging | Python logging + JSONL traces | Local, inspectable, reproducible |
 | Startup | `start.sh` / documented single command | Start preprocessed app and frontend with clear prerequisites |
 
-All runtime dependencies should be free/open-source or on verified free tiers; pin tested versions after implementation. Use separate configurable model identities for application, benchmark generation and evaluation, as specified in Section 12.1. Final model selection remains subject to the local pilot; no model quality, hardware fit or free-tier availability has been verified in this revision. Record model setup, context limits, latency and source-only restrictions. Run models sequentially where needed to reduce memory pressure.
+All runtime dependencies should be free/open-source or on verified free tiers, except model inference, which the project owner chose on 2026-12-16 to pay from their OpenRouter credit after checking with the company; pin tested versions after implementation. Use separate configurable model identities for application, benchmark generation and evaluation, as specified in Section 12.1. Final model selection remains subject to the local pilot; no model quality, hardware fit or free-tier availability has been verified in this revision. Record model setup, context limits, latency and source-only restrictions. Run models sequentially where needed to reduce memory pressure.
 
 ### 13.2 Proposed repository layout
 

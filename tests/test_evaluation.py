@@ -8,7 +8,7 @@ from decimal import Decimal
 
 import pytest
 
-from backend.llm.openrouter import LimitReached, NoCredit, ProviderError
+from backend.llm.openrouter import LimitReached, NoCredit, NotSent, ProviderError
 from backend.schemas.storm import SourceReport, StormRecord
 from evaluation import benchmark, evaluate, hand_check, models, reference
 from evaluation.models import Intent, LabelBatch, Labels, Meaning, Model, Proposal, Reply, _bare
@@ -460,8 +460,7 @@ def test_remembers_a_limit_that_a_partial_answer_hides():
     with pytest.raises(LimitReached):
         noted.chat([], {})
     assert isinstance(noted.limit, LimitReached) and noted.identity
-    model = Canned(ProviderError("the question was stopped before a request that pays"))
-    model.may_pay = lambda: False  # the dollars given with --credits are spent
+    model = Canned(NotSent("the question was stopped before a request that pays"))
     noted = evaluate.Noted(model)
     with pytest.raises(ProviderError):
         noted.chat([], {})
@@ -482,7 +481,7 @@ def test_a_request_with_an_unknown_cost_counts_in_full(tmp_path, monkeypatch):
     model.settled = False
     with pytest.raises(ProviderError):  # not asked again, since that could pay twice
         model.ask("s", "u", LabelBatch)
-    assert (round(model.spent, 3), model.settled, len(model.replies)) == (0.197, True, 1)
+    assert (round(model.spent, 3), model.settled, len(model.replies)) == (0.207, True, 1)
 
 
 def test_a_question_denied_for_credit_is_not_saved(monkeypatch):
@@ -490,10 +489,18 @@ def test_a_question_denied_for_credit_is_not_saved(monkeypatch):
         provider.chat([], {})
 
     monkeypatch.setattr(evaluate, "ask", plan_and_pass_on)
-    model = Canned(ProviderError("the question was stopped before a request that pays"))
-    model.may_pay = lambda: False
+    model = Canned(NotSent("the question was stopped before a request that pays"))
     with pytest.raises(LimitReached):
         evaluate._ask({"id": "Q1", "question": "q"}, {}, None, model)
+
+
+def test_a_failure_after_paying_is_no_denial():
+    model = Canned(ProviderError("HTTP 503"))
+    model.may_pay = lambda: False  # its cost crossed --credits
+    noted = evaluate.Noted(model)
+    with pytest.raises(ProviderError):
+        noted.chat([], {})
+    assert noted.limit is None
 
 
 def test_a_run_stops_after_a_request_with_an_unknown_cost(tmp_path, monkeypatch):

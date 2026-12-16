@@ -25,6 +25,7 @@ from backend.llm.openrouter import (
     LimitReached,
     Message,
     NoCredit,
+    NotSent,
     OpenRouterProvider,
     ProviderError,
 )
@@ -66,6 +67,8 @@ STATUSES = (*ANSWERS, "unanswerable", "needs_clarification")
 FAILED = "failed"  # no answer at all, for whatever reason
 COUNTS = {"count_reports", "count_known", "list_reports"}  # a list also states its length
 RECORD_BATCH = 10
+# A cost that OpenRouter did not report would not count against --credits.
+UNKNOWN_COST = "a request's cost is unknown; check https://openrouter.ai/activity, then run again"
 
 type Case = dict[str, Any]
 
@@ -90,10 +93,8 @@ class Noted:
         except (LimitReached, NoCredit) as error:
             self.limit = error
             raise
-        except ProviderError:
-            # Not an answer: a later run with more credits asks again.
-            if not getattr(self._provider, "may_pay", lambda: True)():
-                self.limit = LimitReached("the dollars given with --credits are spent", None)
+        except NotSent:  # not an answer: a later run with more credits asks again
+            self.limit = LimitReached("the dollars given with --credits are spent", None)
             raise
 
     def chat(self, messages: list[Message], schema: dict[str, Any]) -> str:
@@ -159,12 +160,8 @@ def run_app(cases: Sequence[Case], path: Path, provider: Provider) -> dict[str, 
             file.write(json.dumps(result, ensure_ascii=False) + "\n")
             file.flush()
             log.info("%s %s", case["id"], result["error"] or result["answer"]["status"])
-            if not getattr(provider, "settled", True):  # it would not count against --credits
-                raise LimitReached(
-                    "a request failed and its cost is unknown; check"
-                    " https://openrouter.ai/activity, then run again",
-                    None,
-                )
+            if not getattr(provider, "settled", True):
+                raise LimitReached(UNKNOWN_COST, None)
     return done
 
 
@@ -178,6 +175,8 @@ def run_rankings(cases: Sequence[Case], path: Path, provider: Provider) -> dict[
                 partial = path.with_suffix(".tmp")
                 partial.write_text(json.dumps(found), "utf-8")
                 partial.replace(path)  # a rerun continues after the last one
+                if not getattr(provider, "settled", True):
+                    raise LimitReached(UNKNOWN_COST, None)
     return found
 
 
