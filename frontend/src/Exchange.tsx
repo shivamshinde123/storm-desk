@@ -106,7 +106,7 @@ export function Exchange({ asked, answer, leftOut, selected, place, onAlone, onL
           {leftOut && (
             <li>
               <button type="button" className="link" onClick={onLeftOut}>
-                Show the reports that might also match
+                Show the reports left out
               </button>
             </li>
           )}

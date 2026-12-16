@@ -287,6 +287,7 @@ These decisions replace the ones above that keep Ollama as the default, offer fr
 | Close the evidence at first, and show one card per report when it opens. | Several quotes from one report each opened the same panel with one mark. One card now opens the panel with every quote marked and labeled. | Users want single quotes back. |
 | Show the main table columns first, plus the ones the answer cites. | Twenty columns pushed the cited values out of view. Every column is one click away. | A missing column confuses users. |
 | Use the computer's own font and remove Inter. | The new reference uses the system font, and one package less is installed. | The text looks wrong on a common system. |
+| Show `Reports left out` as an open section again, not as a closed `Reports that might also match` (issue #53). | The project owner missed the open section. A closed section hides reports that the answer could not check. | The page grows too long. |
 
 ## Open questions for discussion
 

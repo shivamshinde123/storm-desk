@@ -48,7 +48,8 @@ Then the conversation and the map stand side by side, each in its own box:
 | Matching reports (10)                              [8 more columns]   |
 | ID  State  County  Date  Event  Rating  Wind  Damaged                 |
 | ...                                              Previous 1-25  Next  |
-| > Reports that might also match (7)                                   |
+| Reports left out (7)                                                  |
+| ...                                                                   |
 +-----------------------------------------------------------------------+
 ```
 
@@ -56,7 +57,7 @@ A source, a report ID in an answer, a row or a pin opens the report viewer. From
 
 Every question stays open in the conversation. Under it stands how the app read it: `Understood as` for a reworded follow-up, and `How I read it` with the filter. Then comes the answer, with its status as a small label when it is not a full answer, and the limits of the answer in plain view. Evidence is closed at first and says how many reports and pieces it holds. Opened, it shows one card per report, with its ID, county, first quote and the fields it supports (such as `Damaged ×2`); six at once and the rest on request. A card opens the report panel once, with every quote of that report marked and labeled, and the cited record values tagged `Used`. Below the text, each quote stands beside the field it supports, since overlapping marks can hide that. The table names the question it answers. A question back to the user has no evidence.
 
-If a filter could not be checked for some reports, the limits of the answer link to `Reports that might also match`, a closed section below the table. Matching reports without a value for the requested number stay in the first table, with an empty dot. The map shows only matching reports.
+If a filter could not be checked for some reports, the limits of the answer link to `Reports left out`, an open section below the table. Matching reports without a value for the requested number stay in the first table, with an empty dot. The map shows only matching reports.
 
 On a narrow layout keep the question, answer, sources, and table usable in a single-column flow, with the map below the answer and above the table. Table columns may use horizontal scrolling with clear headers. The source viewer uses the same selected report ID whether the interaction starts from a citation, row or pin. Its placement can adapt to viewport size.
 
