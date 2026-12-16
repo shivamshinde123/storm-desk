@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { type ReactNode, useMemo, useRef, useState } from "react";
 import type { ReportRow } from "./api";
 import { label, missing, show } from "./text";
 
@@ -11,6 +11,10 @@ const COLUMNS: Column[] = [
   "summary", "lat", "lon",
 ];
 const PLACE: Column[] = ["lat", "lon"];
+// Shown without a click, with the columns that the answer cites.
+const FIRST: Column[] = [
+  "id", "state", "county", "date", "event_type", "tornado_rating", "wind_speed_mph", "damaged",
+];
 const isNumber = (column: Column) => [...NUMBERS, ...PLACE].includes(column);
 const look = (column: Column) => (isNumber(column) ? "number" : column);
 
@@ -22,15 +26,24 @@ function valueOf(row: ReportRow, column: Column) {
 const PAGE = 25;
 
 type Props = {
-  name: string; // the ID of the heading
+  name: string; // the ID of the heading, which is the title or stands elsewhere
+  title?: ReactNode;
+  note?: string;
+  cited: string[]; // fields that the answer uses
   rows: ReportRow[]; // in the order of the answer
   used: Set<string>;
   selected: string | undefined;
   onOpen: (id: string) => void;
 };
 
-export function ReportTable({ name, rows, used, selected, onOpen }: Props) {
+export function ReportTable({ name, title, note, rows, used, cited, selected, onOpen }: Props) {
+  const [wide, setWide] = useState(false);
   const [sort, setSort] = useState<{ by: Column; down: boolean }>();
+  // The sorted column stays in view, so the order of the rows is never hidden.
+  const columns = wide
+    ? COLUMNS
+    : COLUMNS.filter((c) => FIRST.includes(c) || cited.includes(c) || c === sort?.by);
+  const hidden = COLUMNS.length - columns.length;
   const [page, setPage] = useState(0);
   const frame = useRef<HTMLDivElement>(null);
 
@@ -69,11 +82,23 @@ export function ReportTable({ name, rows, used, selected, onOpen }: Props) {
 
   return (
     <>
+      <div className="title">
+        {title && <h2 id={name}>{title}</h2>}
+        {(hidden > 0 || wide) && (
+          <button type="button" className="ghost" aria-expanded={wide} onClick={() => setWide(!wide)}>
+            <svg viewBox="0 0 10 10" aria-hidden="true">
+              <path d="m3.5 2 3 3-3 3" />
+            </svg>
+            {wide ? "Fewer columns" : `${hidden} more column${hidden === 1 ? "" : "s"}`}
+          </button>
+        )}
+      </div>
+      {note && <p className="note">{note}</p>}
       <div ref={frame} className="scroll" role="region" aria-labelledby={name} tabIndex={0}>
         <table>
           <thead>
             <tr>
-              {COLUMNS.map((column) => (
+              {columns.map((column) => (
                 <th
                   key={column}
                   scope="col"
@@ -110,7 +135,7 @@ export function ReportTable({ name, rows, used, selected, onOpen }: Props) {
                   </button>
                   {marked && used.has(row.id) && <span className="hidden">Used in the answer</span>}
                 </th>
-                {COLUMNS.slice(1).map((column) => (
+                {columns.slice(1).map((column) => (
                   <td key={column} className={look(column)}>
                     {cell(row, column)}
                   </td>

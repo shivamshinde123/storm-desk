@@ -16,6 +16,32 @@ test("highlights exact quotes and keeps the text unchanged", () => {
   assert.deepEqual(highlight("", ["x"]), []);
 });
 
+test("labels a quote once, where its first copy ends", () => {
+  const parts = highlight("winds of 90 mph, then 90 mph, roof off", ["90 mph", "roof off", "90 mph"], [
+    "Wind", "Damaged", "Wind",
+  ]);
+  assert.deepEqual(
+    parts.filter((part) => part.quoted).map((part) => [part.text, part.labels]),
+    [["90 mph", ["Wind"]], ["90 mph", []], ["roof off", ["Damaged"]]],
+  );
+});
+
+test("keeps the edges and labels of overlapping quotes", () => {
+  const parts = highlight("90 mph winds tore the roof", ["90 mph winds", "winds tore the roof"], ["Wind", "Damaged"]);
+  assert.deepEqual(
+    parts.map((part) => [part.text, part.quoted, part.labels]),
+    [["90 mph ", true, []], ["winds", true, ["Wind"]], [" tore the roof", true, ["Damaged"]]],
+  );
+});
+
+test("puts both labels where two quotes end together", () => {
+  const parts = highlight("90 mph winds", ["90 mph winds", "winds"], ["Wind", "Damaged"]);
+  assert.deepEqual(
+    parts.map((part) => [part.text, part.labels]),
+    [["90 mph ", []], ["winds", ["Wind", "Damaged"]]],
+  );
+});
+
 test("splits an answer into lines and lists", () => {
   assert.deepEqual(blocks("Reports by state:\n- Ohio: 6\n- Iowa: 3\n\nFilters: none."), [
     { kind: "line", text: "Reports by state:" },
