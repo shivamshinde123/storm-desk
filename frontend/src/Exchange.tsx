@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Answer, Evidence } from "./api";
 import { blocks, label, parts } from "./text";
 
@@ -131,6 +131,7 @@ function Sources({ sources, selected, place, onOpen }: Pick<Props, "selected" | 
   sources: Evidence[];
 }) {
   const [all, setAll] = useState(false);
+  const list = useRef<HTMLUListElement>(null);
   const reports = group(sources, (source) => source.report_id);
   const cards = [...reports].slice(0, all ? undefined : SHOWN);
   const pieces = sources.length > reports.size ? `, ${count(sources.length, "piece")}` : "";
@@ -148,7 +149,7 @@ function Sources({ sources, selected, place, onOpen }: Pick<Props, "selected" | 
         </svg>
         Evidence <span className="count">{count(reports.size, "report") + pieces}</span>
       </summary>
-      <ul className="cards">
+      <ul className="cards" ref={list}>
         {cards.map(([id, cited]) => {
           const quote = cited.find((source) => source.quote)?.quote;
           const fields = group(cited, (source) => label(source.field_or_claim));
@@ -181,7 +182,16 @@ function Sources({ sources, selected, place, onOpen }: Pick<Props, "selected" | 
         })}
       </ul>
       {reports.size > SHOWN && (
-        <button type="button" className="link more" onClick={() => setAll(!all)}>
+        <button
+          type="button"
+          className="link more"
+          aria-expanded={all}
+          onClick={() => {
+            setAll(!all);
+            // The new cards appear above this button, so take the focus to the first of them.
+            if (!all) requestAnimationFrame(() => list.current?.querySelectorAll("button")[SHOWN]?.focus());
+          }}
+        >
           {all ? "Show fewer" : `Show ${count(reports.size - SHOWN, "more report")}`}
         </button>
       )}
