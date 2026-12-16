@@ -341,8 +341,10 @@ def check_conditions(query: Query, question: str, first: dt.date, last: dt.date)
     if plan.route not in ("analytical", "hybrid", "retrieval"):
         return
     named = _named_ids(question)
+    others = _OTHERS.search(question)
+    # In a text search, "closed longer than the others" can compare the roads of one report.
     reference = re.search(r"\bsame [\w ]+ as (?:\w+ ){0,3}SD-\d", question, re.I) or (
-        _OTHERS.search(question)
+        others and (plan.route != "retrieval" or re.search(r"\breports?\b", others[0], re.I))
     )
     if reference and len(named) == 1:
         raise ValueError(
@@ -356,7 +358,7 @@ def check_conditions(query: Query, question: str, first: dt.date, last: dt.date)
             for report_id in _values(item):
                 if not _named(report_id, question):
                     raise ValueError(f"the question does not name {report_id}; leave out this ID")
-    by_id = any(item.field == "id" for item in query.filters)
+    by_id = any(item.field == "id" and item.op in ("eq", "in") for item in query.filters)
     if plan.route == "retrieval" and (not by_id or len(named) > 1) and _COMPARISON.search(question):
         raise ValueError(
             "a text search cannot count, total, average or find an extreme; use analytical, or "
@@ -365,10 +367,13 @@ def check_conditions(query: Query, question: str, first: dt.date, last: dt.date)
     for item in items:
         if item.op == "ne" and item.value != 0 and not _NEGATIVE.search(question):
             raise ValueError(f"the question does not exclude {item.value}; use eq for {item.field}")
-        if item.op in ("eq", "in") and item.field != "damaged":
-            # Two filters on one field must both hold, so "Tornado" and "Hail" select nothing.
-            others = [i for i in query.filters if i.op in ("eq", "in") and i.field == item.field]
-            if any(other.value != item.value for other in others):
+    for group in (query.filters, query.percentage_of):
+        # Two filters of one group on one field must both hold, so Tornado and Hail select nothing.
+        for item in group:
+            if item.op in ("eq", "in") and item.field != "damaged" and any(
+                other.op in ("eq", "in") and other.field == item.field and other.value != item.value
+                for other in group
+            ):
                 raise ValueError(f"one report has one {item.field}; use in with a list of values")
     _check_percentage(query, question)
     _check_periods(query, question, first, last)
@@ -407,7 +412,7 @@ def _check_events(query: Query, question: str) -> list[str]:
         v for i in query.filters if i.field == "id" and i.op in ("eq", "in") for v in _values(i)
     ]
     # "Was SD-0001 a tornado?" names its report, but "tornado reports among them" is a cohort.
-    by_id = bool(chosen) and all(_named(v, question) for v in chosen)
+    by_id = len(chosen) == 1 and _named(chosen[0], question)
     text = _HYPHENS.sub("-", question)
     if plan.route == "hybrid":
         text = _DESCRIPTION.split(text, maxsplit=1)[0]
@@ -416,7 +421,7 @@ def _check_events(query: Query, question: str) -> list[str]:
     kept = {v for item in events if item.op in ("eq", "in") for v in _values(item)}
     dropped = {v for item in events if item.op == "ne" for v in _values(item)}
     used = {item.field for item in items} | {plan.metric, *plan.group_by} - {None}
-    missing, named, rest, last = [], set(), text, None
+    missing, named, rest, last, excluding = [], set(), text, None, set()
     for m, name in sorted(found, key=lambda pair: pair[0].start()):
         if any(o.start() <= m.start() and m.end() <= o.end() and o[0] != m[0] for o, _ in found):
             continue  # "Flood" in "flash flood" is not named on its own
@@ -429,6 +434,7 @@ def _check_events(query: Query, question: str) -> list[str]:
         after = _COHORT.match(text, m.end())
         cohort = after or _COHORT_BEFORE.search(text[: m.start()])
         if excluded:
+            excluding.add(name)
             ok = name in dropped
         elif cohort and not (by_id and after and not after[0].strip(" -").lower().endswith("s")):
             ok = name in kept  # but "tornado report SD-0001" and "a Hail event?" name one report
@@ -439,6 +445,8 @@ def _check_events(query: Query, question: str) -> list[str]:
             missing.append(name)
     # "Tornado reports" with Tornado and Hail counts hail reports too, and "flash flood" is not
     # Flood: the words of a value must stand outside the events that the question names.
+    for value in sorted(dropped & named - excluding):
+        raise ValueError(f"the question does not exclude {value}; leave it out of event_type")
     for value in sorted((kept | dropped) - named) if named else []:
         words = re.findall(r"[a-z]{4,}", value.lower())
         if not any(re.search(rf"\b{word}", rest, re.I) for word in words):
@@ -451,7 +459,7 @@ def _named_ids(question: str) -> set[int]:
     named = {int(n) for n in re.findall(r"\bSD-(\d+)\b", question, re.I)}
     pattern = (
         r"\breports?\s+(?:ids?\s+|numbers?\s+|no\.\s*)?"
-        r"((?:#?\d+(?:\s*[,&]\s*|\s+(?:and|or)\s+)?)+)"
+        r"((?:#?\d+(?![\d/:]|[.-]\d)(?:\s*,\s*(?:(?:and|or)\s+)?|\s*&\s*|\s+(?:and|or)\s+)?)+)"
     )
     for group in re.findall(pattern, question, re.I):
         named |= {int(n) for n in re.findall(r"\d+", group)}
@@ -460,7 +468,10 @@ def _named_ids(question: str) -> set[int]:
 
 def _named(report_id: object, question: str) -> bool:
     """Whether the question names the report, as SD-0012, "report 12" or its own ID."""
-    return _number(report_id) in _named_ids(question) or str(report_id).upper() in question.upper()
+    value = str(report_id).upper()
+    if re.fullmatch(r"SD-\d{4}", value):
+        return _number(value) in _named_ids(question)
+    return re.search(rf"(?<![\w-]){re.escape(value)}(?![\w-])", question, re.I) is not None
 
 
 def _number(report_id: object) -> int:

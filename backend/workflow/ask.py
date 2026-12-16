@@ -252,7 +252,8 @@ def _gap(missing: str | None, typed: str) -> str | None:
     if not words or len(words) > MAX_MISSING or len(words) >= len(plain.rstrip("?.! ")):
         return None
     # "t the bridge" is not a whole word of "didn't the bridge", nor "flooding" of "non-flooding".
-    pattern = r"(?<![\w'’-])" + r"\s+".join(map(re.escape, words.split())) + r"(?![\w'’-])"
+    pattern = r"(?<![\w'’\u2010\u2011-])" + r"\s+".join(map(re.escape, words.split()))
+    pattern += r"(?![\w'’\u2010\u2011-])"
     match = re.search(pattern, plain, re.I)
     return match[0] if match else None
 

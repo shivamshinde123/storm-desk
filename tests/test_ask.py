@@ -705,6 +705,17 @@ SPRING = [where("date", "gte", "2025-03-01"), where("date", "lt", "2025-05-01")]
         ("How many tornado and hail reports were there?",
          [where("event_type", "in", ["Tornado"]), where("event_type", "in", ["Hail"])], False),
         ("How many reports mention damage along I-57?", [], True),
+        ("How many hail reports 03/15/2025?",
+         [where("event_type", "eq", "Hail"), where("date", "gte", "2025-03-15"),
+          where("date", "lt", "2025-03-16")], True),
+        ("How many deaths were there in reports 12, 14, and 57?",
+         [where("id", "in", ["SD-0012", "SD-0014"])], False),
+        ("How many deaths were there in SD-0012?", [where("id", "eq", "SD-12")], False),
+        ("Of reports 12 and 14, which was a Hail event?",
+         [where("id", "in", ["SD-0012", "SD-0014"])], False),
+        ("How many hail reports were there excluding tornadoes?",
+         [where("event_type", "eq", "Hail"), where("event_type", "ne", "Tornado"),
+          where("event_type", "ne", "Hail")], False),
     ],
 )
 def test_filters_must_fit_the_conditions_in_the_question(prepared, question, filters, accepted):
@@ -947,6 +958,38 @@ def test_a_text_search_of_named_reports_cannot_compare_or_count(prepared, questi
                    "filters": [where("id", "in", ids)]}
     with pytest.raises(PlanError):
         ask(question, prepared, Script(plan, plan))
+    excluded = plan | {"filters": [where("id", "ne", "SD-0012")]}
+    with pytest.raises(PlanError):
+        ask("How many people died excluding report SD-0012?", prepared, Script(excluded, excluded))
+
+
+def test_a_text_search_may_compare_parts_of_one_report(prepared):
+    plan = PLAN | {"route": "retrieval", "retrieval_query": "roads closed",
+                   "filters": [where("id", "eq", "SD-0001")]}
+    question = "Why were some roads in report 1 closed longer than the others?"
+    assert ask(question, prepared, Script(plan, claims())).route == "retrieval"
+
+
+@pytest.mark.parametrize(
+    ("filters", "percentage_of", "accepted"),
+    [
+        ([where("state", "in", ["Kansas", "Texas"])], [where("state", "eq", "Texas")], True),
+        ([], [where("event_type", "in", ["Tornado"]), where("event_type", "in", ["Hail"])], False),
+    ],
+)
+def test_filters_on_one_field_must_hold_together_within_each_group(
+    prepared, filters, percentage_of, accepted
+):
+    plan = PLAN | {"operation": "percentage", "filters": filters, "percentage_of": percentage_of}
+    question = (
+        "What percentage of reports in Kansas or Texas were in Texas?" if accepted
+        else "What percentage of reports were tornadoes or hail?"
+    )
+    if accepted:
+        assert ask(question, prepared, Script(plan)).route == "analytical"
+    else:
+        with pytest.raises(PlanError):
+            ask(question, prepared, Script(plan, plan))
 
 
 def test_the_description_of_a_hybrid_question_names_no_event_to_filter(prepared):
@@ -996,6 +1039,7 @@ def test_an_answer_says_which_words_of_the_question_the_passages_leave_open(prep
         ("WHO PAID", "What broke, and who paid?", "who paid"),
         ("t the bridge reopen", "What broke, and why didn’t the bridge reopen?", None),
         ("flooding causes", "Was the damage from flooding or non-flooding causes?", None),
+        ("flooding causes", "Was the damage from non\u2011flooding causes?", None),
     ],
 )
 def test_only_whole_words_that_the_user_typed_are_shown_as_left_open(missing, typed, shown):
