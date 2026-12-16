@@ -211,7 +211,9 @@ main {
   padding: 0.5rem 1.5rem 3rem;
 }
 
-section {
+/* Wide tables scroll inside their frame, also in the closed-at-first section. */
+section,
+details.reports {
   min-width: 0;
 }
 
@@ -558,7 +560,7 @@ article h3 {
   display: flex;
   justify-content: space-between;
   gap: 0.5rem;
-  color: var(--hollow);
+  color: var(--ash); /* 4.5:1 also on a selected card */
 }
 
 .card b {
@@ -765,7 +767,7 @@ button[type="submit"]:disabled {
 }
 
 .place {
-  color: var(--hollow);
+  color: var(--ash); /* 4.5:1 also on the land fill */
   font-size: 0.75rem;
   line-height: 1;
 }
@@ -1230,7 +1232,7 @@ mark {
 
 .values q {
   display: block;
-  color: var(--hollow);
+  color: var(--ash); /* 4.5:1 also on a used row */
 }
 
 @media (min-width: 60rem) {
@@ -1320,4 +1322,9 @@ mark {
 
 .supports .tag {
   margin-left: 0;
+}
+
+/* The labels in the text are not part of it, so copying the text leaves them out. */
+.narrative .tag {
+  user-select: none;
 }

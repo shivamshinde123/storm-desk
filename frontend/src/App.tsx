@@ -324,6 +324,7 @@ export function App() {
           ) : total === 0 ? (
             <>
               <h2 id="table-title">Matching reports</h2>
+              {matched && <p className="note">For “{matched.question}”</p>}
               <p className="empty">No reports match the specified filters.</p>
             </>
           ) : (
