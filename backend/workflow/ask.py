@@ -224,7 +224,9 @@ def _read(
             # just be the model giving up on its quotes, which is not evidence of absence.
             if valid or not (found or dropped):
                 missing = " ".join((parsed.missing or "").split()).rstrip(".")
-                missing = missing if valid and len(missing) <= MAX_MISSING else None
+                # A number or an ID would be a fact in the model's own words.
+                plain = len(missing) <= MAX_MISSING and not re.search(r"\d", missing)
+                missing = missing if valid and plain else None
                 return Reading(read, valid, len(found), None, missing or None)
             dropped = len(found)
         messages += [
@@ -403,7 +405,8 @@ def _analyze(
                 f"{render.reports(len(described))} that the result is about."
             )
         if reading.claims:
-            answer += f"\n\nThe reports say:\n{_passages(reading)}"
+            # The model sees no result, so what it misses can be the calculated part.
+            answer += f"\n\nThe reports say:\n{_passages(reading._replace(missing=None))}"
             sources += _claim_evidence(reading.claims)
             contributing = sorted({*contributing, *(c.report_id for c in reading.claims)})
             notes += _dropped_note(reading)

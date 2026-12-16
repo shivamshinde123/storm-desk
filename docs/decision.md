@@ -252,6 +252,17 @@ These replace the decisions of issue #28 about the question, the notice and the 
 | Keep the rule strict and leave the rest to the model. | "What was the highest wind speed?" can mean the last reports or all. | Users often need the button. |
 | Offer "Ask without the earlier questions" beside the reading of the app. | The user knows which meaning is right. Starting a new conversation would hide the earlier answers. | Never. |
 
+## 2026-12-15 fixes from the larger evaluation (issue #48)
+
+| Decision | Reasoning | Revisit if |
+| --- | --- | --- |
+| A text search uses the event type only for "reports of a type". | "During flooding" became the type Flood and left out a flash flood, and "drought conditions" left out a dust storm caused by drought. The type is a model judgment, so it can split what the user sees as one thing. In two other questions the filter helped, so it stays for "tornado reports". | Text questions about a type lose precision. |
+| A road that is only flooded, closed or blocked is not damaged, also in the planner. | The project owner decided this for the records. The planner still turned "roads shut by water" into damaged roads and lost 7 of 9 reports. | Never. |
+| Refuse a calculation that drops the event of its question, and read "reports that mention tornadoes" as the event type. | It counted all 300 reports per state for "mention lightning". With the check alone, the planner declined the question instead. A field of the event, such as hail size, also selects it. | A correct plan gets refused. |
+| Say which part of a text question the passages leave open, in the model's words. | Half of the incomplete answers left a part open without a word. In combined answers the model named the calculated part as missing, such as "the reports do not give a count for each month", so they show no such sentence. A number or an ID drops the sentence, since it would be a fact in the model's words. | It ever states a fact. |
+| Leave "the other ones" to the model. | A rule to ask back changed nothing, and after "winter storm reports" it can fairly mean all other reports. | Users get such guesses wrong. |
+| Not yet: tornado ratings, single people and event types in the records. | They wait for the manual check of the records, which must not change under the checker. | The check is done. |
+
 ## Open questions for discussion
 
 | ID | Ambiguity or tension | Working interpretation and confirmation needed |

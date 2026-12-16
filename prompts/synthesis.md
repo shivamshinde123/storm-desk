@@ -14,7 +14,7 @@ Each claim has:
 Include a claim only if its quote helps to answer the question. Give at most 8 claims, the most
 relevant first. Several claims can use the same report.
 
-missing: the part of the question that no claim answers, as a short phrase that can follow "The
-reports do not say", such as "what officials did about the homes". Use null if the claims answer
-every part.
+missing: the part of the question that no claim answers, as a short phrase in the words of the
+question that can follow "The reports do not say", such as "what officials did about the homes".
+Give no reason and no detail from the reports. Use null if the claims answer every part.
 If no report answers the question, return {"claims":[],"missing":null}.

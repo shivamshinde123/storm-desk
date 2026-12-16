@@ -41,7 +41,8 @@ All filters apply together: {"field", "op", "value"}.
   "$1 million". Never convert. "Golf ball or larger" is hail_size_in gte "golf ball", not a
   number.
 - "with injuries" is injuries gt 0. "or larger" and "at least" are gte. "over" is gt.
-- "Tornado reports" is event_type eq Tornado. "Hail reports" is event_type eq Hail. For damage
+- "Tornado reports" and "reports that mention tornadoes" are event_type eq Tornado. "Hail
+  reports" is event_type eq Hail. For damage
   to an asset use damaged eq, such as "homes". Damaged means broken, destroyed or downed: a road
   or bridge that is only flooded, closed or blocked is not damaged.
 - For the retrieval route, filter only by id, state, county, date, time and event_type. Put

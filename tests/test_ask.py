@@ -859,10 +859,11 @@ def test_an_answer_says_what_the_passages_leave_open(prepared):
         "The eligible reports do not say what officials did about the homes."
     )
     hybrid = run(prepared, claims(("T-3", "hail broke windows"), missing=gap), **HYBRID)
-    assert "The reports that were read do not say what officials" in hybrid.answer
-    long = run(prepared, claims(("T-1", "destroyed two homes"), missing="x" * 151),
-               route="retrieval", retrieval_query="homes")
-    assert "do not say" not in long.answer
+    assert "do not say" not in hybrid.answer  # it may name the calculated part
+    for bad in ("x" * 151, "the cause in T-1"):
+        shown = run(prepared, claims(("T-1", "destroyed two homes"), missing=bad),
+                    route="retrieval", retrieval_query="homes")
+        assert "do not say" not in shown.answer
 
 
 def test_search_miss_still_reads_reports_before_abstaining(prepared):
