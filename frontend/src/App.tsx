@@ -349,6 +349,7 @@ export function App() {
 
         {leftOut.length > 0 && (
           <section
+            key={matched!.trace_id}
             id="left-out"
             className="reports"
             aria-labelledby="left-out-title"
