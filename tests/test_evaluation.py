@@ -1,5 +1,6 @@
 """The rules that decide what a reference is and when the app is right. No model is asked."""
 
+import contextlib
 import datetime as dt
 import json
 from dataclasses import replace
@@ -7,7 +8,7 @@ from decimal import Decimal
 
 import pytest
 
-from backend.llm.ollama import LimitReached, NoCredit, ProviderError
+from backend.llm.openrouter import LimitReached, NoCredit, NotSent, ProviderError
 from backend.schemas.storm import SourceReport, StormRecord
 from evaluation import benchmark, evaluate, hand_check, models, reference
 from evaluation.models import Intent, LabelBatch, Labels, Meaning, Model, Proposal, Reply, _bare
@@ -375,6 +376,25 @@ def test_a_run_is_not_continued_with_another_setup(tmp_path):
     evaluate.same_setup(tmp_path / "setup.json", {"app": "one"})
     with pytest.raises(ValueError, match="changed since this run began: app"):
         evaluate.same_setup(tmp_path / "setup.json", {"app": "two"})
+    # A key that runs before 2026-12-16 wrote is passed over.
+    (tmp_path / "setup.json").write_text('{"app": "one", "paid": "none"}', "utf-8")
+    evaluate.same_setup(tmp_path / "setup.json", {"app": "one"})
+
+
+@pytest.mark.parametrize(
+    "argv", [[], ["--credits", "0"], ["--credits", "nan"], ["--credits", "1e999"]]
+)
+def test_a_run_needs_credits(argv):
+    for command in (evaluate.main, benchmark.main):
+        with pytest.raises(SystemExit):
+            command(argv)
+
+
+def test_a_role_cannot_take_the_default_app_model(monkeypatch):
+    monkeypatch.delenv("APP_MODEL", raising=False)
+    monkeypatch.setenv("BENCHMARK_MODEL", models.MODEL)
+    with pytest.raises(ProviderError, match="no other role"):
+        Model.named("BENCHMARK_MODEL")
 
 
 class Canned(Model):
@@ -388,6 +408,7 @@ class Canned(Model):
     def chat(self, messages, schema):
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
+            self.settled = not getattr(reply, "unknown", False)  # it may have run and cost
             raise reply
         return reply
 
@@ -440,6 +461,11 @@ def test_remembers_a_limit_that_a_partial_answer_hides():
     with pytest.raises(LimitReached):
         noted.chat([], {})
     assert isinstance(noted.limit, LimitReached) and noted.identity
+    model = Canned(NotSent("the question was stopped before a request that pays"))
+    noted = evaluate.Noted(model)
+    with pytest.raises(ProviderError):
+        noted.chat([], {})
+    assert isinstance(noted.limit, LimitReached)  # so the run stops instead of saving an error
 
 
 def test_a_list_needs_the_same_values_from_both_models():
@@ -452,10 +478,122 @@ def test_a_list_needs_the_same_values_from_both_models():
 def test_a_request_with_an_unknown_cost_counts_in_full(tmp_path, monkeypatch):
     monkeypatch.setattr(models, "WORK", tmp_path)
     monkeypatch.setattr(models, "PAUSE", 0)
-    model = Canned(ProviderError("timeout"), '{"reports": []}')
+    timeout = ProviderError("timeout")
+    timeout.unknown = True
+    model = Canned(timeout, '{"reports": []}')
+    with pytest.raises(ProviderError):  # not asked again, since that could pay twice
+        model.ask("s", "u", LabelBatch)
+    assert (round(model.spent, 3), model.settled, len(model.replies)) == (0.207, True, 1)
+
+
+def test_an_earlier_reply_without_a_cost_does_not_stop_a_retry(tmp_path, monkeypatch):
+    monkeypatch.setattr(models, "WORK", tmp_path)
+    monkeypatch.setattr(models, "PAUSE", 0)
+    model = Canned(ProviderError("HTTP 503 with its cost"), '{"reports": []}')
+    model.settled = False  # left by an earlier reply that reported no cost
+    assert model.ask("s", "u", LabelBatch).reports == [] and model.spent == 0
+
+
+def test_a_question_that_paid_before_its_limit_is_kept(monkeypatch):
+    def search_then_explain(question, prepared, provider, history):
+        provider.embed(["q"])
+        provider.chat([], {})
+
+    monkeypatch.setattr(evaluate, "ask", search_then_explain)
+    model = Canned(NotSent("the question was stopped before a request that pays"))
+    model.embed = lambda texts: setattr(model, "spent", 0.01)  # an outage that cost something
+    with pytest.raises(evaluate.Kept) as kept:  # kept, and the run stops
+        evaluate._ask({"id": "Q1", "question": "q"}, {}, None, model)
+    assert kept.value.result["error"].startswith("NotSent") and kept.value.result["paid"] == 0.01
+    assert isinstance(kept.value.limit, LimitReached)
+
+
+def test_a_run_keeps_a_paid_failure_then_stops(tmp_path, monkeypatch):
+    monkeypatch.setattr(evaluate.store, "open_prepared", contextlib.nullcontext)
+
+    def paid_then_limited(case, *_):
+        raise evaluate.Kept({"id": case["id"], "error": "x"}, LimitReached("embedding", None))
+
+    monkeypatch.setattr(evaluate, "_ask", paid_then_limited)
+    with pytest.raises(LimitReached, match="embedding"):
+        evaluate.run_app([{"id": "Q1"}, {"id": "Q2"}], tmp_path / "a.jsonl", Canned())
+    assert (tmp_path / "a.jsonl").read_text("utf-8").count("\n") == 1  # Q1 only
+
+
+def test_nothing_more_is_paid_for_a_question_after_its_limit():
+    model = Canned(LimitReached("limit", None), "{}")
+    noted = evaluate.Noted(model)
+    for error in (LimitReached, NotSent):
+        with pytest.raises(error):
+            noted.chat([], {})
+    assert model.replies == ["{}"]
+
+
+def test_a_run_stops_when_the_credits_are_spent(tmp_path, monkeypatch):
+    monkeypatch.setattr(evaluate.store, "open_prepared", contextlib.nullcontext)
+    monkeypatch.setattr(evaluate, "_ask", lambda case, *_: {"id": case["id"], "error": "x"})
+    model = Canned()
+    model.may_pay = lambda: False
+    with pytest.raises(LimitReached, match="spent"):
+        evaluate.run_app([{"id": "Q1"}, {"id": "Q2"}], tmp_path / "a.jsonl", model)
+
+
+def test_nothing_is_sent_after_an_unknown_cost():
+    model = Canned("{}")
     model.settled = False
-    model.ask("s", "u", LabelBatch)
-    assert (round(model.spent, 3), model.settled) == (0.197, True)
+    noted = evaluate.Noted(model)
+    with pytest.raises(NotSent):
+        noted.chat([], {})
+    assert isinstance(noted.limit, LimitReached) and model.replies == ["{}"]
+
+
+def test_a_question_denied_for_credit_is_not_saved(monkeypatch):
+    def plan_and_pass_on(question, prepared, provider, history):
+        provider.chat([], {})
+
+    monkeypatch.setattr(evaluate, "ask", plan_and_pass_on)
+    model = Canned(NotSent("the question was stopped before a request that pays"))
+    with pytest.raises(LimitReached):
+        evaluate._ask({"id": "Q1", "question": "q"}, {}, None, model)
+
+
+def test_a_failure_after_paying_is_no_denial():
+    model = Canned(ProviderError("HTTP 503"))
+    model.may_pay = lambda: False  # its cost crossed --credits
+    noted = evaluate.Noted(model)
+    with pytest.raises(ProviderError):
+        noted.chat([], {})
+    assert noted.limit is None
+
+
+def test_a_run_stops_after_a_request_with_an_unknown_cost(tmp_path, monkeypatch):
+    monkeypatch.setattr(evaluate.store, "open_prepared", contextlib.nullcontext)
+    monkeypatch.setattr(evaluate, "_ask", lambda case, *_: {"id": case["id"], "error": "x"})
+    model = Canned()
+    model.settled = False
+    with pytest.raises(LimitReached, match="cost is unknown"):
+        evaluate.run_app([{"id": "Q1"}, {"id": "Q2"}], tmp_path / "a.jsonl", model)
+    assert (tmp_path / "a.jsonl").read_text("utf-8").count("\n") == 1  # Q1 is kept
+
+
+def test_rankings_continue_after_the_last_one(tmp_path, monkeypatch):
+    monkeypatch.setattr(evaluate.store, "open_prepared", contextlib.nullcontext)
+    asked = []
+
+    def rank(question, prepared, provider):
+        if question == "stop":
+            raise LimitReached("spent", None)
+        asked.append(question)
+        return {"words": []}
+
+    monkeypatch.setattr(evaluate, "rankings", rank)
+    cases = [{"id": "T1", "category": "text", "question": "a"}, {"id": "T2", "category": "text"}]
+    cases[1]["question"] = "stop"
+    with pytest.raises(LimitReached):
+        evaluate.run_rankings(cases, tmp_path / "r.json", None)
+    cases[1]["question"] = "b"
+    assert set(evaluate.run_rankings(cases, tmp_path / "r.json", None)) == {"T1", "T2"}
+    assert asked == ["a", "b"]
 
 
 def test_only_paid_answers_count_as_the_paid_model():

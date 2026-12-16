@@ -6,7 +6,7 @@ from collections.abc import Collection, Sequence
 import duckdb
 
 from backend.ingestion.extract import Provider
-from backend.llm.ollama import ProviderError
+from backend.llm.openrouter import ProviderError
 
 RRF_K = 60
 

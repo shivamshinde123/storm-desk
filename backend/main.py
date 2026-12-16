@@ -20,7 +20,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from backend import store
 from backend.ingestion.extract import Provider
-from backend.llm.ollama import LimitReached, Message, ProviderError
+from backend.llm.openrouter import LimitReached, Message, NotSent, ProviderError
 from backend.llm.provider import from_env
 from backend.schemas.answer import Answer
 from backend.schemas.api import (
@@ -53,7 +53,7 @@ class Watched:
         return getattr(self._provider, name)
 
     def for_question(self, may_pay: Callable[[], bool]) -> "Watched":
-        """Return a copy with its own costs. A local model has nothing to pay."""
+        """Return a copy with its own costs."""
         provider = copy(self._provider)
         provider.may_pay, provider.spent, provider.settled = may_pay, 0.0, True
         return Watched(provider, self._inference)
@@ -61,6 +61,8 @@ class Watched:
     def chat(self, messages: list[Message], schema: dict[str, Any]) -> str:
         try:
             reply = self._provider.chat(messages, schema)
+        except NotSent:  # never sent, so it says nothing about the model
+            raise
         except ProviderError:
             self._inference.status = "unavailable"
             raise

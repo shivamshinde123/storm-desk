@@ -204,7 +204,7 @@ export function App() {
                     <p>Checking the supplied reports…</p>
                     <div className="skeleton" />
                     <p className="slow">
-                      Still working. A model that runs on this computer can take a few minutes.
+                      Still working. A long question can take up to a minute.
                     </p>
                   </div>
                 )}

@@ -22,7 +22,7 @@ from pydantic import BaseModel, ValidationError
 from backend import store
 from backend.ingestion.extract import CHECKPOINTS, Provider, describe, run_reports, write_atomic
 from backend.ingestion.load import load_reports
-from backend.llm.ollama import ProviderError
+from backend.llm.openrouter import ProviderError
 from backend.llm.provider import for_extraction, from_env
 from backend.schemas.extraction import ExtractionResult
 from backend.schemas.storm import SourceReport, StormRecord, validate_against_source

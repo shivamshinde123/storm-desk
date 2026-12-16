@@ -9,6 +9,7 @@ import atexit
 import datetime as dt
 import json
 import logging
+import math
 import sys
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
@@ -18,7 +19,7 @@ from pathlib import Path
 from typing import Any, get_args
 
 from backend.ingestion.load import load_reports
-from backend.llm.ollama import ProviderError
+from backend.llm.openrouter import ProviderError
 from backend.schemas.storm import DamagedAsset, EventType, SourceReport
 from backend.store import SOURCE, bytes_hash, file_hash
 from evaluation import reference
@@ -502,8 +503,10 @@ def check_frozen() -> dict[str, Any]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--sample", type=int, help="only the first reports, to try the models")
-    parser.add_argument("--credits", type=float, default=0, help="dollars that may be spent")
+    parser.add_argument("--credits", type=float, required=True, help="dollars that may be spent")
     args = parser.parse_args(argv)
+    if not 0 < args.credits < math.inf:  # also refuses nan
+        parser.error("--credits must be above 0: every request pays")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     if (WORK / FROZEN).exists():
         print("The benchmark is frozen. Delete data/evaluation/frozen.json to make another one.")

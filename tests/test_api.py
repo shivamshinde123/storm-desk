@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from test_ask import FIRST, PLAN, Script, claims, prepared, where  # noqa: F401
 
 from backend import main
-from backend.llm.ollama import LimitReached, NoCredit, ProviderError
+from backend.llm.openrouter import LimitReached, NoCredit, NotSent, ProviderError
 from backend.store import ArtifactError
 
 COUNT = PLAN | {"operation": "count_reports", "filters": [where("state", "eq", "Kansas")]}
@@ -226,6 +226,9 @@ def test_status_follows_the_last_model_call_not_the_answer(api):
     assert post(api, "What was the highest wind, and what was damaged?").status_code == 200
     assert main.inference.status == "unavailable"
     assert_failure(post(api), 500, "question_not_understood")  # the model did respond
+    assert main.inference.status == "available"
+    api.model(NotSent("the page closed"))  # never sent, so the status stays
+    post(api)
     assert main.inference.status == "available"
 
 

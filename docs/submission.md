@@ -40,12 +40,11 @@ a model can word an answer differently.
   coastal floods. The answer shows the filter that was used.
 - **Follow-ups.** A new question without the word "report" can still be read as a follow-up. The answer shows how it was
   understood, and a button asks it again on its own.
-- **Free models.** OpenRouter allows 50 free requests a day, or 1,000 after buying $10 of credit once. After that the
-  app uses paid Claude Haiku, about $0.0005 a question. Set `PAID_MODEL=none` to use only free tools. Ollama has no
-  limit and sends nothing out, but is slower.
-- **Paid records and evaluation.** The specification asks for free tools. The records come from Claude Haiku 5.5, for about $0.55, and
-  the benchmark used about $4.70 of paid Claude models. The app can do everything with free models too. With the free model,
-  the new prompt found 88% of the damage in 200 reports instead of 94%.
+- **Paid credits instead of free tools.** The specification asks for free tools. The project owner checked with the
+  company that paid credits are fine, so every question uses paid Claude Haiku 5.5 at OpenRouter, about $0.0005 each,
+  and the app has no free or local option any more. The records come from Claude Haiku 5.5, for about $0.55, and
+  the benchmark used about $4.70 of paid Claude models. With the earlier free model, the new prompt found 88% of the
+  damage in 200 reports instead of 94%.
 - **Local use only.** There are no accounts, and nothing protects a hosted copy.
 
 ## Next steps

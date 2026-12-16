@@ -6,7 +6,7 @@ import json
 import pytest
 
 from backend import store
-from backend.llm.ollama import ProviderError, checked_vectors
+from backend.llm.openrouter import ProviderError, checked_vectors
 from backend.retrieval.semantic import fuse
 from backend.schemas.storm import SourceReport, StormRecord
 from backend.workflow.ask import TOP_K, ask

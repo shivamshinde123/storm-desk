@@ -16,8 +16,15 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from backend.llm.ollama import LimitReached, Message, NoCredit, ProviderError
-from backend.llm.openrouter import PAID_MODELS, OpenRouterProvider
+from backend.llm.openrouter import (
+    MODEL,
+    MODELS,
+    LimitReached,
+    Message,
+    NoCredit,
+    OpenRouterProvider,
+    ProviderError,
+)
 from backend.schemas.storm import DamagedAsset, EventType, TornadoRating
 
 log = logging.getLogger(__name__)
@@ -166,7 +173,6 @@ class Model(OpenRouterProvider):
     """A reference model. Its replies are kept, so a rerun asks only what is new."""
 
     needs = "response_format"
-    free_only = False  # but without --credits, a paid request is refused
     options = {"max_tokens": 16384, "reasoning": {"effort": "low"}}  # Sonnet always thinks
     max_price = {"prompt": 2.5, "completion": 12, "request": 0}
     # Each thread runs one request at a time, and must not read the state of another one.
@@ -180,19 +186,20 @@ class Model(OpenRouterProvider):
     def named(cls, variable: str) -> "Model":
         model, key = os.environ.get(variable, "").strip(), os.environ.get("OPENROUTER_API_KEY", "")
         others = {"APP_MODEL", "BENCHMARK_MODEL", "EVALUATOR_MODEL"} - {variable}
-        if not model or model in {os.environ.get(name, "").strip() for name in others}:
+        # An unset APP_MODEL is the app's default model.
+        taken = {os.environ.get(name, "").strip() for name in others}
+        if "APP_MODEL" in others and not os.environ.get("APP_MODEL", "").strip():
+            taken.add(MODEL)
+        if not model or model in taken:
             raise ProviderError(f"set {variable} to a model that has no other role")
-        if not model.endswith(":free") and not PAID_MODELS.fullmatch(model):
-            raise ProviderError(f"{variable} must be free, or a Claude Haiku or Sonnet model")
-        return cls(model, key.strip(), 300, paid_model="")
+        if not MODELS.fullmatch(model):
+            raise ProviderError(f"{variable} must be a Claude Haiku or Sonnet model")
+        return cls(model, key.strip(), 300)  # without --credits, it sends nothing
 
-    def _post(self, path: str, body: dict[str, Any], paid: Any, prices: Any) -> dict[str, Any]:
-        if self._model.endswith(":free"):
-            return super()._post(path, body, paid, prices)
+    def _post(self, path: str, body: dict[str, Any], prices: Any) -> dict[str, Any]:
         if not self.may_pay():
             raise LimitReached("the dollars given with --credits are spent", None)
-        provider = body["provider"] | {"max_price": self.max_price}
-        return self._request(path, body | {"provider": provider}, True)
+        return super()._post(path, body, self.max_price)
 
     def ask[T: Reply](self, system: str, user: str, form: type[T]) -> T:
         """Return a checked reply. Invalid ones are sent back, at most twice."""
@@ -234,8 +241,9 @@ class Model(OpenRouterProvider):
         return text, path
 
     def _reply(self, messages: list[Message]) -> str:
-        """Ask again if a reply is empty or a request fails: a long run should survive that."""
+        """Ask again after an empty reply or a refused request: a long run should survive that."""
         for attempt in range(1, ATTEMPTS + 1):
+            self.settled = True  # each request answers for its own cost
             try:
                 return self.chat(messages, {})
             except LimitReached:
@@ -244,8 +252,11 @@ class Model(OpenRouterProvider):
                 # OpenRouter reserves credit for what is running. That clears in about 2 minutes.
                 busy = "in_flight_budget" in str(error)
                 if not self.settled:  # it may have run, so count the most that it can cost
-                    self.spent += self.options["max_tokens"] * self.max_price["completion"] / 1e6
+                    prompt = len(json.dumps(messages))  # never fewer characters than tokens
+                    most = self.options["max_tokens"] * self.max_price["completion"]
+                    self.spent += (prompt * self.max_price["prompt"] + most) / 1e6
                     self.settled = True
+                    raise  # asking again could pay twice; a rerun asks again
                 if attempt == ATTEMPTS or (isinstance(error, NoCredit) and not busy):
                     raise
                 log.warning("%s: %s", self._model, error)

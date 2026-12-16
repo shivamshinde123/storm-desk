@@ -3,34 +3,34 @@
 import json
 import threading
 import time
-from copy import copy
 from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
 from backend.llm import openrouter
-from backend.llm.ollama import LimitReached, NoCredit, ProviderError
-from backend.llm.openrouter import MAX_PRICE, PAID_MODEL, OpenRouterProvider
+from backend.llm.openrouter import (
+    MAX_PRICE,
+    MODEL,
+    LimitReached,
+    NoCredit,
+    OpenRouterProvider,
+    ProviderError,
+)
 from backend.llm.provider import for_extraction, from_env
 
-MODEL = "maker/model:free"
+SONNET = "anthropic/claude-sonnet-5.5"
 MODELS = [
     {
         "id": MODEL,
-        "canonical_slug": "maker/model-20260101",
+        "canonical_slug": "anthropic/claude-haiku-5.5-20260101",
         "supported_parameters": ["structured_outputs"],
     },
-    {"id": "maker/loose:free", "supported_parameters": ["response_format"]},
+    {"id": SONNET, "supported_parameters": ["structured_outputs"]},
+    {"id": "anthropic/claude-sonnet-4.5", "supported_parameters": ["response_format"]},
 ]
-USED_UP = {
-    "error": {
-        "code": 429,
-        "message": "Rate limit exceeded: free-models-per-day-high-balance. ",
-        "metadata": {"limit_source": "openrouter_free_tier_daily"},
-    }
-}
 DONE = {"choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}]}
+LIMIT = {"error": {"code": 429, "message": "Rate limit exceeded"}}
 
 
 @pytest.fixture
@@ -69,34 +69,44 @@ def server(monkeypatch):
     server.server_close()
 
 
-def connect(server, model=MODEL):
-    return OpenRouterProvider(model, "secret", 5, server.url)
+def connect(server, model=MODEL, embedding_model=""):
+    provider = OpenRouterProvider(model, "secret", 5, server.url, embedding_model)
+    provider.may_pay = lambda: True
+    return provider
 
 
-def test_sends_a_free_schema_constrained_request_without_tools(server):
+def test_sends_a_paid_schema_constrained_request_without_tools(server):
     provider = connect(server)
-    assert provider.identity.startswith("openrouter/maker/model-20260101 ")
+    assert provider.identity.startswith("openrouter/anthropic/claude-haiku-5.5-20260101 ")
     messages = [{"role": "user", "content": "hi"}]
+    server.replies = [(200, {}, DONE | {"usage": {"cost": 0.0004}})]
     assert provider.chat(messages, {"type": "object"}) == "{}"
     assert server.keys == ["Bearer secret"] * 2
     assert server.body["model"] == MODEL
     assert server.body["messages"] == messages
     assert server.body["response_format"]["json_schema"]["schema"] == {"type": "object"}
-    assert server.body["provider"]["max_price"] == {"prompt": 0, "completion": 0, "request": 0}
-    assert server.body["provider"]["require_parameters"] is True
+    assert server.body["provider"] == {"require_parameters": True, "max_price": MAX_PRICE["haiku"]}
     assert server.body["plugins"] == [{"id": "web", "enabled": False}]
-    assert not {"tools", "models"} & server.body.keys()
+    assert not {"tools", "models", "temperature", "seed"} & server.body.keys()
+    assert (provider.spent, provider.settled) == (pytest.approx(0.0004), True)
+
+
+def test_sends_nothing_unless_the_caller_agrees(server):
+    provider = OpenRouterProvider(MODEL, "secret", 5, server.url)
+    with pytest.raises(ProviderError, match="stopped"):
+        provider.chat([], {})
+    assert len(server.keys) == 1  # the model list only
 
 
 def test_embeds_in_batches_and_restores_the_order(server, monkeypatch):
     monkeypatch.setattr(openrouter, "EMBEDDING_BATCH", 2)
-    provider = OpenRouterProvider(MODEL, "secret", 5, server.url, "maker/embed:free")
-    assert provider.embedding == "openrouter/maker/embed:free"
+    provider = connect(server, embedding_model="maker/embed")
+    assert provider.embedding == "openrouter/maker/embed"
     second, first = {"index": 1, "embedding": [0, 2]}, {"index": 0, "embedding": [1, 0]}
     server.replies = [(200, {}, {"data": [second, first]}), (200, {}, {"data": [first]})]
     assert provider.embed(["a", "b", "c"]) == [[1, 0], [0, 1], [1, 0]]
     assert (server.body["input"], server.body["input_type"]) == (["c"], "search_query")
-    assert server.body["provider"]["max_price"] == {"prompt": 0, "request": 0}
+    assert server.body["provider"]["max_price"] == {"prompt": 0.2, "request": 0}
     for items in ([first], [first, second, first]):
         server.replies = [(200, {}, {"data": items})]
         with pytest.raises(ProviderError, match="incomplete"):
@@ -104,28 +114,32 @@ def test_embeds_in_batches_and_restores_the_order(server, monkeypatch):
 
 
 def test_a_long_limit_on_embeddings_does_not_block_answers(server):
-    provider = OpenRouterProvider(MODEL, "secret", 5, server.url, "maker/embed:free")
+    provider = connect(server, embedding_model="maker/embed")
     server.replies = [(429, {"Retry-After": "3600"}, {}), (200, {}, DONE)]
     with pytest.raises(ProviderError, match="HTTP 429"):
         provider.embed(["a"])
     assert provider.chat([], {}) == "{}"
 
 
-def test_refuses_a_paid_or_missing_embedding_model(server):
-    for name in ("maker/embed", ""):
-        provider = OpenRouterProvider(MODEL, "secret", 5, server.url, name)
-        assert provider.chat([], {}) == "{}" and provider.embedding is None
-        with pytest.raises(ProviderError, match="EMBED_MODEL"):
-            provider.embed(["a"])
+def test_refuses_a_free_or_missing_embedding_model(server):
+    with pytest.raises(ProviderError, match="leave out :free"):
+        connect(server, embedding_model="maker/embed:free")
+    provider = connect(server)
+    assert provider.chat([], {}) == "{}" and provider.embedding is None
+    with pytest.raises(ProviderError, match="EMBED_MODEL"):
+        provider.embed(["a"])
 
 
 @pytest.mark.parametrize(
     ("model", "message"),
     [
-        ("maker/model", "not free"),
-        ("openrouter/free", "not free"),
-        ("maker/other:free", "not available"),
-        ("maker/loose:free", "structured outputs"),
+        ("maker/model:free", "Claude Haiku or Sonnet"),
+        ("anthropic/claude-opus-5.5", "Claude Haiku or Sonnet"),
+        ("anthropic/claude-fable-5.2", "Claude Haiku or Sonnet"),
+        ("anthropic/claude-haiku-5.5:online", "Claude Haiku or Sonnet"),
+        ("~anthropic/claude-haiku-latest", "Claude Haiku or Sonnet"),
+        ("anthropic/claude-haiku-4.5", "not available"),
+        ("anthropic/claude-sonnet-4.5", "structured outputs"),
     ],
 )
 def test_refuses_unsuitable_models(server, model, message):
@@ -144,11 +158,6 @@ def test_never_sends_the_key_to_a_redirect_target(server):
     ("failure", "wait"),
     [
         ((429, {"Retry-After": "7"}, {"error": {"code": 429}}), 7),
-        ((502, {}, {"error": {"code": 502}}), 2),
-        # An upstream failure can arrive as a success.
-        ((200, {}, {"error": {"code": 503, "message": "overloaded"}}), 2),
-        ((200, {}, {"error": {"message": "no code"}}), 2),
-        ((200, {}, {"choices": [{"error": {"code": 502}, "finish_reason": "error"}]}), 2),
         ((429, {"Retry-After": "nan"}, {}), 2),
         ((429, {"Retry-After": "Mon, 1 Jan 1900 00:00:00 -0000", "X-RateLimit-Reset": "0"}, {}), 1),
     ],
@@ -176,11 +185,11 @@ def test_reads_a_date_as_the_end_of_the_wait(server):
     assert 50 < server.waits[0] <= 60
 
 
-def test_stops_sending_until_the_daily_limit_resets(server):
+def test_stops_sending_until_a_long_limit_resets(server):
     provider = connect(server)
     reset = str(int((time.time() + 3600) * 1000))
-    server.replies = [(429, {"X-RateLimit-Reset": reset}, USED_UP), (200, {}, DONE)]
-    with pytest.raises(ProviderError, match="HTTP 429"):
+    server.replies = [(429, {"X-RateLimit-Reset": reset}, LIMIT), (200, {}, DONE)]
+    with pytest.raises(LimitReached, match="HTTP 429"):
         provider.chat([], {})
     with pytest.raises(LimitReached, match="still in force") as blocked:
         provider.chat([], {})
@@ -191,46 +200,19 @@ def test_stops_sending_until_the_daily_limit_resets(server):
 @pytest.mark.parametrize(("headers", "wait"), [({"Retry-After": "60"}, 60), ({}, None)])
 def test_a_lasting_short_limit_is_a_limit_too(server, headers, wait):
     provider = connect(server)
-    server.replies = [(429, headers, USED_UP)] * openrouter.ATTEMPTS + [(200, {}, DONE)]
+    server.replies = [(429, headers, LIMIT)] * openrouter.ATTEMPTS + [(200, {}, DONE)]
     with pytest.raises(LimitReached) as reached:
         provider.chat([], {})
     assert reached.value.until == (wait and pytest.approx(time.time() + wait, abs=5))
     assert provider.chat([], {}) == "{}"  # tried again at once
 
 
-def test_pays_claude_haiku_only_at_the_free_limit(server):
+def test_a_refusal_for_lack_of_credit_costs_nothing(server):
     provider = connect(server)
-    paid = copy(provider)
-    paid.may_pay = lambda: True
-    paid.chat([], {})
-    assert (server.body["model"], paid.spent) == (MODEL, 0.0)  # free requests come first
-    reset = {"X-RateLimit-Reset": str(int((time.time() + 3600) * 1000))}
-    done = DONE | {"usage": {"cost": 0.0004}}
-    server.replies = [(429, reset, USED_UP), (200, {}, done), (200, {}, done)]
-    paid.chat([], {})
-    assert server.body["model"] == PAID_MODEL == "anthropic/claude-haiku-5.5"
-    assert server.body["provider"] == {"require_parameters": True, "max_price": MAX_PRICE["haiku"]}
-    assert not {"temperature", "seed"} & server.body.keys()
-    assert server.body["plugins"] == [{"id": "web", "enabled": False}]
-    paid.chat([], {})  # the free model is not asked again
-    assert paid.spent == pytest.approx(0.0008)
-    with pytest.raises(LimitReached):  # the other questions still may not pay
+    server.replies = [(402, {}, {"error": {"code": 402}})]
+    with pytest.raises(NoCredit):
         provider.chat([], {})
-    assert (len(server.keys), provider.spent) == (5, 0.0)
-
-
-@pytest.mark.parametrize(
-    ("status", "headers", "kind"),
-    [(402, {}, NoCredit), (429, {"Retry-After": "3600"}, ProviderError)],
-)
-def test_a_refused_payment_is_not_a_free_limit(server, status, headers, kind):
-    provider = connect(server)
-    provider.may_pay = lambda: True
-    server.replies = [(429, {"Retry-After": "3600"}, USED_UP), (status, headers, {})]
-    with pytest.raises(ProviderError) as refused:
-        provider.chat([], {})
-    assert type(refused.value) is kind
-    assert (provider.spent, provider.settled) == (0.0, True)
+    assert (provider.spent, provider.settled, len(server.keys)) == (0.0, True, 2)
 
 
 LATE = {"error": {"code": 502, "message": "cut off"}}
@@ -241,110 +223,57 @@ LATE = {"error": {"code": 502, "message": "cut off"}}
     [
         ((200, {}, LATE | {"usage": {"cost": 0.0004}}), 0.0004, True),
         ((200, {}, LATE), 0.0, False),
-        ((503, {}, {}), 0.0, False),
+        ((200, {}, {"error": {"code": 503, "message": "overloaded"}}), 0.0, False),
+        ((200, {}, {"choices": [{"error": {"code": 502}, "finish_reason": "error"}]}), 0.0, False),
         ((429, {}, {"error": {"code": 429}, "usage": {"cost": 0.0004}}), 0.0004, True),
         ((429, {}, {"error": {"code": 429}, "id": "gen-1"}), 0.0, False),
         ((200, {}, {"choices": []}), 0.0, False),
     ],
 )
-def test_a_failed_paid_request_is_counted_and_not_repeated(server, reply, spent, settled):
+def test_a_request_that_failed_late_is_counted_and_not_repeated(server, reply, spent, settled):
     provider = connect(server)
-    provider.may_pay = lambda: True
-    server.replies = [(429, {"Retry-After": "3600"}, USED_UP), reply]
+    server.replies = [reply]
     with pytest.raises(ProviderError):
         provider.chat([], {})
     assert (provider.spent, provider.settled) == (spent, settled)
-    assert len(server.keys) == 3  # the listing, the free request and one paid request
-
-
-@pytest.mark.parametrize(
-    "busy",
-    [
-        (429, {"Retry-After": "3600"}, {"error": {"message": "Provider returned error"}}),
-        (429, {}, USED_UP | {"id": "gen-1"}),  # accepted, and failed later
-        (200, {}, {"error": {"code": 429, "message": "late"}}),
-    ],
-)
-def test_only_a_used_up_free_limit_leads_to_payment(server, busy):
-    provider = connect(server)
-    provider.may_pay = lambda: True
-    server.replies = [busy]
-    with pytest.raises(ProviderError) as failed:
-        provider.chat([], {})
-    assert type(failed.value) is ProviderError
-    assert server.body["model"] == MODEL
-    server.replies = [(200, {}, DONE)]
-    assert provider.chat([], {}) == "{}"  # nothing was remembered
+    assert len(server.keys) == 2  # the listing and one request
 
 
 def test_stops_paying_when_the_user_stops(server):
     provider = connect(server)
-    answers = [True, True, False]  # before the fallback, the first paid request and its retry
+    answers = [True, False]  # the first request and its retry
     provider.may_pay = lambda: answers.pop(0)
-    server.replies = [(429, {"Retry-After": "3600"}, USED_UP), (429, {"Retry-After": "1"}, {})]
+    server.replies = [(429, {"Retry-After": "1"}, {})]
     with pytest.raises(ProviderError, match="stopped"):
         provider.chat([], {})
-    assert len(server.keys) == 3 and provider.settled
+    assert len(server.keys) == 2 and provider.settled
 
 
-@pytest.mark.parametrize(
-    "name",
-    [
-        "anthropic/claude-opus-5.5", "anthropic/claude-fable-5.2", "maker/model",
-        "anthropic/claude-haiku-5.5:online", "~anthropic/claude-haiku-latest",
-    ],
-)  # fmt: skip
-def test_refuses_any_other_paid_model(server, name):
-    with pytest.raises(ProviderError, match="Claude Haiku or Sonnet"):
-        OpenRouterProvider(MODEL, "secret", 5, server.url, paid_model=name)
+def test_repeats_only_the_free_listing_after_a_dropped_connection(server, monkeypatch):
+    opener = openrouter.urllib.request.OpenerDirector
+    real, failures = opener.open, [BrokenPipeError("reset")]
 
+    def fail_once(self, *args, **kwargs):
+        if failures:
+            raise failures.pop(0)
+        return real(self, *args, **kwargs)
 
-def test_the_configuration_can_choose_sonnet_or_never_pay(server, monkeypatch):
-    monkeypatch.setattr(openrouter.OpenRouterProvider.__init__, "__defaults__", (
-        server.url, "", PAID_MODEL,
-    ))  # fmt: skip
-    monkeypatch.setenv("APP_MODEL", MODEL)
-    monkeypatch.setenv("EMBED_MODEL", "maker/embed:free")
-    monkeypatch.setenv("OPENROUTER_API_KEY", "secret")
-    monkeypatch.setenv("PAID_MODEL", "anthropic/claude-sonnet-5.5")
-    limit = (429, {"Retry-After": "3600"}, USED_UP)
-    provider = OpenRouterProvider.from_env()
-    provider.may_pay = lambda: True
-    server.replies = [limit, (200, {}, DONE)]
-    provider.chat([], {})
-    assert server.body["model"] == "anthropic/claude-sonnet-5.5"
-    assert server.body["provider"]["max_price"] == MAX_PRICE["sonnet"]
-    monkeypatch.setenv("PAID_MODEL", "none")
-    provider = OpenRouterProvider.from_env()
-    provider.may_pay = lambda: True
-    server.replies = [limit]
-    for send in (lambda: provider.chat([], {}), lambda: provider.embed(["a"])):
-        with pytest.raises(LimitReached):
-            send()
-
-
-def test_a_paid_search_caps_the_fees(server):
-    provider = OpenRouterProvider(MODEL, "secret", 5, server.url, "maker/embed:free")
-    provider.may_pay = lambda: True
-    reply = {"data": [{"index": 0, "embedding": [1, 0]}], "usage": {"cost": 0.0001}}
-    server.replies = [(429, {"Retry-After": "3600"}, USED_UP), (200, {}, reply)]
-    provider.embed(["a"])
-    assert (server.body["model"], provider.spent) == ("maker/embed", 0.0001)
-    assert server.body["input_type"] == "search_query"  # like the free one, or nothing matches
-    assert server.body["provider"]["max_price"] == {"prompt": 0.2, "request": 0}
-
-
-def test_retries_a_dropped_connection_but_not_a_timeout(server, monkeypatch):
+    monkeypatch.setattr(opener, "open", fail_once)
     provider = connect(server)
-    failures = [BrokenPipeError("reset"), TimeoutError("slow")]
-
-    def fail(*args, **kwargs):
-        raise failures.pop(0)
-
-    monkeypatch.setattr(provider._opener, "open", fail)
-    with pytest.raises(ProviderError, match="slow"):
-        provider.chat([], {})
     assert server.waits == [2]
+    for error in (BrokenPipeError("reset"), TimeoutError("slow secret")):
+        failures.append(error)
+        with pytest.raises(ProviderError) as raised:
+            provider.chat([], {})
+        assert "secret" not in str(raised.value)
+    assert server.waits == [2] and len(server.keys) == 1  # no paid request was sent again
+
+
+@pytest.mark.parametrize("key", ["secret\nmore", "secret\n", " secret", "sécret"])
+def test_refuses_a_key_with_spaces_before_sending_it(server, key):
+    with pytest.raises(ProviderError, match="the key alone") as raised:
+        OpenRouterProvider(MODEL, key, 5, server.url)
+    assert "secret" not in str(raised.value) and not server.keys
 
 
 @pytest.mark.parametrize(
@@ -358,7 +287,10 @@ def test_retries_a_dropped_connection_but_not_a_timeout(server, monkeypatch):
             "429.*odd",
             openrouter.ATTEMPTS - 1,
         ),
-        ((503, {}, {"error": "down"}), "HTTP 503.*down", openrouter.ATTEMPTS - 1),
+        # It may have run and cost, so a paid request is not repeated after an outage.
+        ((503, {}, {"error": "down"}), "HTTP 503.*down", 0),
+        ((502, {}, {"error": {"code": 502}}), "HTTP 502", 0),
+        ((429, {}, {"error": "busy", "usage": None}), "429.*busy", 0),  # it may have cost
         ((401, {}, {"error": "Bearer secret"}), r"Bearer \[key\]", 0),
         ((200, {}, {"choices": []}), "no completed message", 0),
         ((200, {}, {"choices": [None]}), "no completed message", 0),
@@ -379,108 +311,58 @@ def test_reports_lasting_failures(server, reply, message, waits):
     assert len(server.waits) == waits
 
 
+# --- The configuration
+
+
+@pytest.fixture
+def configured(server, monkeypatch):
+    """Configure a key, and connect to the stub server."""
+    for name in ("APP_MODEL", "EXTRACTION_MODEL", "EMBED_MODEL", "OPENROUTER_TIMEOUT_SECONDS"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "secret")
+    monkeypatch.setattr(OpenRouterProvider.__init__, "__defaults__", (server.url, ""))
+    return server
+
+
+def test_the_app_pays_with_claude_haiku_by_default(configured):
+    provider = from_env()
+    assert provider.may_pay()  # the owner pays for the app with their credit
+    provider.chat([], {})
+    assert configured.body["model"] == MODEL == "anthropic/claude-haiku-5.5"
+
+
+def test_the_configuration_can_choose_sonnet_for_questions_or_extraction(configured, monkeypatch):
+    monkeypatch.setenv("EXTRACTION_MODEL", SONNET)
+    for_extraction().chat([], {})
+    assert configured.body["model"] == SONNET
+    assert configured.body["provider"]["max_price"] == MAX_PRICE["sonnet"]
+    from_env().chat([], {})  # the questions keep their own model
+    assert configured.body["model"] == MODEL
+    monkeypatch.delenv("EXTRACTION_MODEL")
+    monkeypatch.setenv("APP_MODEL", SONNET)
+    for_extraction().chat([], {})  # the extraction uses the model of the questions
+    assert configured.body["model"] == SONNET
+
+
 @pytest.mark.parametrize(
     ("settings", "message"),
     [
-        ({}, "installed local Ollama model"),  # nothing leaves the machine by default
-        ({"LLM_PROVIDER": "OpenRouter", "APP_MODEL": MODEL}, "OPENROUTER_API_KEY"),
-        ({"LLM_PROVIDER": "openrouter", "OPENROUTER_API_KEY": "x"}, "APP_MODEL"),
-        ({"LLM_PROVIDER": "other"}, "must be ollama or openrouter"),
-        (
-            {
-                "LLM_PROVIDER": "openrouter",
-                "APP_MODEL": MODEL,
-                "OPENROUTER_API_KEY": "x",
-                "OPENROUTER_TIMEOUT_SECONDS": "abc",
-            },
-            "invalid openrouter setting",
-        ),
+        ({"OPENROUTER_API_KEY": ""}, "OPENROUTER_API_KEY"),
+        ({"OPENROUTER_TIMEOUT_SECONDS": "abc"}, "invalid OpenRouter setting"),
+        ({"APP_MODEL": "anthropic/claude-opus-5.5"}, "Claude Haiku or Sonnet"),
+        ({"EXTRACTION_MODEL": "anthropic/claude-fable-5.2"}, "Claude Haiku or Sonnet"),
+        ({"EXTRACTION_MODEL": "maker/model:free"}, "Claude Haiku or Sonnet"),
     ],
 )
-def test_chooses_the_configured_provider(monkeypatch, settings, message):
-    for name in ("LLM_PROVIDER", "APP_MODEL", "OPENROUTER_API_KEY"):
-        monkeypatch.delenv(name, raising=False)
+def test_refuses_an_unusable_configuration(configured, monkeypatch, settings, message):
     for name, value in settings.items():
         monkeypatch.setenv(name, value)
     with pytest.raises(ProviderError, match=message):
-        from_env()
+        for_extraction() if "EXTRACTION_MODEL" in settings else from_env()
 
 
 def test_never_shows_a_malformed_key(monkeypatch):
-    monkeypatch.setenv("LLM_PROVIDER", "openrouter")
-    monkeypatch.setenv("APP_MODEL", MODEL)
-    monkeypatch.setenv("EMBED_MODEL", "maker/embed:free")
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-secret\nrest")
     with pytest.raises(ProviderError) as caught:
         from_env()
     assert "secret" not in str(caught.value)
-
-
-# --- The extraction model
-
-
-CLAUDE = {"id": PAID_MODEL, "supported_parameters": ["structured_outputs"]}
-
-
-@pytest.fixture
-def extraction(server, monkeypatch):
-    """Configure a paid extraction model, and connect to the stub server."""
-    server.listing = (200, {}, {"data": [*MODELS, CLAUDE]})
-    for name, value in {
-        "LLM_PROVIDER": "openrouter",
-        "OPENROUTER_API_KEY": "secret",
-        "APP_MODEL": MODEL,
-        "EXTRACTION_MODEL": PAID_MODEL,
-    }.items():
-        monkeypatch.setenv(name, value)
-    monkeypatch.setattr(OpenRouterProvider.__init__, "__defaults__", (server.url, "", PAID_MODEL))
-    return server
-
-
-def test_a_paid_extraction_uses_the_paid_model_at_once(extraction):
-    extraction.replies = [(200, {}, DONE | {"usage": {"cost": 0.3}})]
-    provider = for_extraction()
-    assert provider.chat([], {}) == "{}"
-    assert extraction.body["model"] == PAID_MODEL
-    assert extraction.body["provider"]["max_price"] == MAX_PRICE["haiku"]
-    assert not {"temperature", "seed"} & extraction.body.keys()
-    assert provider.spent == pytest.approx(0.3)
-
-
-def test_a_paid_extraction_does_not_pay_for_embeddings(extraction, monkeypatch):
-    monkeypatch.setenv("EMBED_MODEL", "maker/embed:free")
-    provider = for_extraction()
-    extraction.replies = [(429, {"Retry-After": "3600"}, USED_UP)]
-    with pytest.raises(LimitReached):
-        provider.embed(["a"])
-    assert extraction.body["model"] == "maker/embed:free"
-    assert extraction.body["provider"]["max_price"]["prompt"] == 0
-    extraction.replies = [(200, {}, DONE)]
-    assert provider.chat([], {}) == "{}"  # the extraction still pays
-    assert extraction.body["model"] == PAID_MODEL
-
-
-def test_a_free_extraction_model_never_pays(extraction, monkeypatch):
-    monkeypatch.setenv("EXTRACTION_MODEL", MODEL)
-    provider = for_extraction()
-    extraction.replies = [(429, {"Retry-After": "3600"}, USED_UP)]
-    with pytest.raises(LimitReached, match="free-models"):
-        provider.chat([], {})
-    assert provider.spent == 0
-    monkeypatch.delenv("EXTRACTION_MODEL")
-    assert type(for_extraction()) is OpenRouterProvider  # like the questions, which never pay here
-
-
-@pytest.mark.parametrize(
-    "model", ["anthropic/claude-opus-5.5", "anthropic/claude-fable-5.2", "maker/model"]
-)
-def test_refuses_other_paid_extraction_models(extraction, monkeypatch, model):
-    monkeypatch.setenv("EXTRACTION_MODEL", model)
-    with pytest.raises(ProviderError, match="Claude Haiku or Sonnet"):
-        for_extraction()
-
-
-def test_an_extraction_model_needs_openrouter(extraction, monkeypatch):
-    monkeypatch.setenv("LLM_PROVIDER", "ollama")
-    with pytest.raises(ProviderError, match="LLM_PROVIDER=openrouter"):
-        for_extraction()

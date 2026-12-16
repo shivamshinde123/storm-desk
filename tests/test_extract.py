@@ -10,7 +10,7 @@ import pytest
 
 from backend.ingestion import extract
 from backend.ingestion.extract import extract_report, run_reports
-from backend.llm.ollama import ProviderError
+from backend.llm.openrouter import ProviderError
 from backend.schemas.extraction import Identity, RawExtraction
 from backend.schemas.storm import SourceReport
 

@@ -21,9 +21,14 @@ from backend import store
 from backend.ingestion.extract import Provider
 from backend.ingestion.load import load_reports
 from backend.ingestion.prepare import read_export
-from backend.llm.ollama import LimitReached, Message, NoCredit, ProviderError
-from backend.llm.openrouter import OpenRouterProvider
-from backend.llm.provider import from_env
+from backend.llm.openrouter import (
+    LimitReached,
+    Message,
+    NoCredit,
+    NotSent,
+    OpenRouterProvider,
+    ProviderError,
+)
 from backend.retrieval import semantic
 from backend.schemas.api import Turn
 from backend.schemas.storm import StormRecord
@@ -62,6 +67,8 @@ STATUSES = (*ANSWERS, "unanswerable", "needs_clarification")
 FAILED = "failed"  # no answer at all, for whatever reason
 COUNTS = {"count_reports", "count_known", "list_reports"}  # a list also states its length
 RECORD_BATCH = 10
+# A cost that OpenRouter did not report would not count against --credits.
+UNKNOWN_COST = "a request's cost is unknown; check https://openrouter.ai/activity, then run again"
 
 type Case = dict[str, Any]
 
@@ -81,10 +88,17 @@ class Noted:
         return getattr(self._provider, name)
 
     def _call(self, name: str, *args: Any) -> Any:
+        if not getattr(self._provider, "settled", True):  # stop before paying again
+            self.limit = LimitReached(UNKNOWN_COST, None)
+        if self.limit:  # the answer is lost anyway, so nothing more is paid for it
+            raise NotSent(str(self.limit))
         try:
             return getattr(self._provider, name)(*args)
         except (LimitReached, NoCredit) as error:
             self.limit = error
+            raise
+        except NotSent:  # not an answer: a later run with more credits asks again
+            self.limit = LimitReached("the dollars given with --credits are spent", None)
             raise
 
     def chat(self, messages: list[Message], schema: dict[str, Any]) -> str:
@@ -98,8 +112,16 @@ class Noted:
         return self._call("embed", texts)
 
 
+class Kept(Exception):
+    """A question that paid and then met a limit: keep its failure, then stop the run."""
+
+    def __init__(self, result: Case, limit: ProviderError) -> None:
+        super().__init__(str(limit))
+        self.result, self.limit = result, limit
+
+
 def _ask(case: Case, done: dict[str, Case], prepared: store.Prepared, provider: Provider) -> Case:
-    """Return the app's answer, or why there is none. A used-up free limit stops the run."""
+    """Return the app's answer, or why there is none. Spent credits or a rate limit stop the run."""
     result: Case = {"id": case["id"], "answer": None, "error": None}
     history = []
     if "first" in case:
@@ -108,21 +130,29 @@ def _ask(case: Case, done: dict[str, Case], prepared: store.Prepared, provider: 
             return result | {"error": "the first question had no answer", "seconds": None}
         history = [Turn(question=first["question"], answer=first["answer"])]
     noted, before = Noted(provider), getattr(provider, "spent", 0.0)
-    start = time.perf_counter()
+    start, limit = time.perf_counter(), None
     try:
         answer = ask(case["question"], prepared, noted, history=history)
         if noted.limit:
             raise noted.limit
         result["answer"] = answer.model_dump(mode="json")
-    except (LimitReached, NoCredit):
-        raise
     except (ProviderError, PlanError, EvidenceError, ValueError) as error:
+        # The planner can pass on the error itself, or hide it behind another one.
+        limit = noted.limit or (error if isinstance(error, LimitReached | NoCredit) else None)
+        paid = getattr(provider, "spent", 0.0) > before or not getattr(provider, "settled", True)
+        if limit is error and not paid:
+            raise
+        if limit and not paid:  # a later run asks again, which costs nothing twice
+            raise limit from error
         result["error"] = f"{type(error).__name__}: {error}"[:500]
-    return result | {
+    result |= {
         "seconds": round(time.perf_counter() - start, 2),
         "paid": getattr(provider, "spent", 0.0) - before,  # dollars, also for the search
         "paid_chat": noted.paid_chat,
     }
+    if limit:  # it paid, so it is kept, and the run stops before the next question pays
+        raise Kept(result, limit)
+    return result
 
 
 def rankings(question: str, prepared: store.Prepared, provider: Provider) -> dict[str, list[str]]:
@@ -144,24 +174,36 @@ def run_app(cases: Sequence[Case], path: Path, provider: Provider) -> dict[str, 
         for case in cases:
             if case["id"] in done:
                 continue
-            result = done[case["id"]] = _ask(case, done, prepared, provider)
+            stop = None
+            try:
+                result = _ask(case, done, prepared, provider)
+            except Kept as kept:
+                result, stop = kept.result, kept.limit
+            done[case["id"]] = result
             file.write(json.dumps(result, ensure_ascii=False) + "\n")
             file.flush()
             log.info("%s %s", case["id"], result["error"] or result["answer"]["status"])
+            if stop:
+                raise stop
+            if not getattr(provider, "settled", True):
+                raise LimitReached(UNKNOWN_COST, None)
+            if not getattr(provider, "may_pay", lambda: True)():
+                raise LimitReached("the dollars given with --credits are spent", None)
     return done
 
 
 def run_rankings(cases: Sequence[Case], path: Path, provider: Provider) -> dict[str, Case]:
     """Rank the reports for each text question, apart from the answers of the app."""
-    if path.exists():
-        return json.loads(path.read_text("utf-8"))
+    found = json.loads(path.read_text("utf-8")) if path.exists() else {}
     with store.open_prepared() as prepared:
-        found = {
-            case["id"]: rankings(case["question"], prepared, provider)
-            for case in cases
-            if case["category"] == "text"
-        }
-    path.write_text(json.dumps(found), "utf-8")
+        for case in cases:
+            if case["category"] == "text" and case["id"] not in found:
+                found[case["id"]] = rankings(case["question"], prepared, provider)
+                partial = path.with_suffix(".tmp")
+                partial.write_text(json.dumps(found), "utf-8")
+                partial.replace(path)  # a rerun continues after the last one
+                if not getattr(provider, "settled", True):
+                    raise LimitReached(UNKNOWN_COST, None)
     return found
 
 
@@ -179,7 +221,10 @@ def same_setup(path: Path, setup: Case) -> None:
     """Keep what a run was made with. Raise ValueError if a later part would differ."""
     if not path.exists():
         path.write_text(json.dumps(setup, indent=1), "utf-8")
-    elif changed := [k for k, v in json.loads(path.read_text("utf-8")).items() if setup[k] != v]:
+    # A key that this code no longer writes, like "paid" before 2026-12-16, is passed over.
+    elif changed := [
+        k for k, v in json.loads(path.read_text("utf-8")).items() if setup.get(k, v) != v
+    ]:
         raise ValueError(f"changed since this run began: {', '.join(changed)}; use another --run")
 
 
@@ -631,8 +676,10 @@ def _intent(case: Case) -> Intent:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--run", default="first", help="a name; a known one is continued")
-    parser.add_argument("--credits", type=float, default=0, help="dollars that may be spent")
+    parser.add_argument("--credits", type=float, required=True, help="dollars that may be spent")
     args = parser.parse_args(argv)
+    if not 0 < args.credits < math.inf:  # also refuses nan
+        parser.error("--credits must be above 0: every request pays")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     try:
         frozen = benchmark.check_frozen()
@@ -640,15 +687,13 @@ def main(argv: list[str] | None = None) -> int:
         directory.mkdir(parents=True, exist_ok=True)
         reports = load_reports(store.SOURCE)
         records = read_export(store.EXPORT.read_bytes(), reports)
-        provider, judge = from_env(), Model.named("EVALUATOR_MODEL")
+        # Unlike the page, this provider pays only within --credits.
+        provider, judge = OpenRouterProvider.from_env(), Model.named("EVALUATOR_MODEL")
         different(provider, judge, Model.named("BENCHMARK_MODEL"))
-        if args.credits:  # only OpenRouter can be paid
-            paid = [m for m in (provider, judge) if isinstance(m, OpenRouterProvider)]
-            allow(args.credits, *paid)
-            atexit.register(lambda: print(f"Spent: ${spent(*paid):.4f}", file=sys.stderr))
+        allow(args.credits, provider, judge)
+        atexit.register(lambda: print(f"Spent: ${spent(provider, judge):.4f}", file=sys.stderr))
         setup = {
             "app": provider.identity,
-            "paid": getattr(provider, "paid_model", ""),
             "embedding": provider.embedding,
             "judge": judge.identity,
             "code": app_code(),
@@ -683,9 +728,7 @@ def main(argv: list[str] | None = None) -> int:
     text = "\n\n".join(
         [
             f"App: {provider.identity}\n\n"
-            f"Paid model at the free limit: {setup['paid'] or 'none'}, used for "
-            f"{ratio(sum(d.get('paid_chat', 0) > 0 for d in done.values()), len(done))} of the "
-            f"questions. Paid with the search: "
+            f"Paid for the questions, with the search: "
             f"${sum(d.get('paid', 0) for d in done.values()):.4f}\n\n"
             f"B: {frozen['benchmark_model']}\n\n"
             f"C: {frozen['evaluator_model']}\n\nJudge: {judge.identity}\n\n"

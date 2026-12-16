@@ -187,7 +187,7 @@ Deterministic dispatch after an LLM routing decision is intentional. Determinist
 | LangGraph for query orchestration | Explicit conditional routes, retries, shared state and per-node evaluation |
 | Single LLM planner, no multi-agent system | Sufficient for the task and easier to debug live |
 | Validated query plan compiled into SQL | Safer and more testable than unbounded model-generated queries; constrained Text-to-SQL remains an extension |
-| Free inference backend | Ollama or verified free API tier; no paid runtime dependency. While the free limit is used up, a paid Claude Haiku or Sonnet model answers unless `PAID_MODEL=none` is set (project owner, 2026-12-13) |
+| Paid OpenRouter inference | Every request is paid from the owner's OpenRouter credit with Claude Haiku or Sonnet; Ollama and free models were removed (project owner, 2026-12-16, after checking the free-tools rule with the company) |
 
 ## 4. Data contracts and storage
 
@@ -881,7 +881,7 @@ Use three complementary methods: deterministic unit/integration tests; automatic
 | C — evaluator | `EVALUATOR_MODEL` | Independently audit B's reference labels against original reports, then assess A's outputs using the frozen reference set and evidence |
 | Deterministic evaluator | Python, DuckDB, Pytest | Validate quotes and schemas, calculate all reference and predicted numerical results, compute evaluation metrics |
 
-A, B and C must use distinct model identities/checkpoints, preferably from different model families, not simply different prompts to the same model. Choose free/local models through a small source-only pilot. B should be strong at structured output, question generation and evidence extraction; C should be strong at instruction following, entailment and identifying unsupported claims. Provisional local candidates for the pilot are Qwen2.5-7B-Instruct (A), Gemma 3 12B IT (B), and Mistral NeMo Instruct 12B (C); these are candidates, not measured rankings or verified hardware-fit recommendations. Use quantized models sequentially if needed and choose smaller distinct free/local alternatives if the pilot is too slow. No paid inference or web searches for model selection are assumed.
+A, B and C must use distinct model identities/checkpoints, not simply different prompts to the same model. Since 2026-12-16 all three are paid Claude Haiku or Sonnet models on OpenRouter (the owner's choice, recorded in `docs/decision.md`). B should be strong at structured output, question generation and evidence extraction; C should be strong at instruction following, entailment and identifying unsupported claims. Historical note: the earlier plan chose free or local models through a pilot (Qwen2.5-7B-Instruct, Gemma 3 12B IT, Mistral NeMo Instruct 12B); the app now refuses any model but Claude Haiku or Sonnet.
 
 All three models receive the same strict source policy: only the supplied CSV and PDF, no external retrieval, weather knowledge, or invented conversions. The benchmark generator must not see application predictions; the evaluator must audit references before seeing application outputs. Store model identities, versions, prompts, parameters, source hashes and decisions. If independent models cannot be run within the timebox, report the evaluation as incomplete rather than using the application model to grade itself or inventing results. Model-generated references are silver-standard labels, not independently human-certified ground truth; agreement is useful but cannot eliminate correlated errors.
 
@@ -1142,7 +1142,7 @@ The final evaluation report should show metric, numerator, denominator, observed
 | Language | Python | Ingestion, orchestration, validation and analytics |
 | CSV parsing | Python CSV or Pandas | Lightweight profiling and ingest |
 | Data contracts | Pydantic | Typed extraction, plan and API models |
-| LLM inference | Ollama or verified free API tier | Local/free execution; use configurable model adapter |
+| LLM inference | OpenRouter, paid from the owner's credit (Claude Haiku or Sonnet) | Chosen 2026-12-16 instead of Ollama or a free tier; see `docs/decision.md` |
 | Query orchestration | LangGraph | Single controlled workflow with conditional edges and state |
 | Analytical storage | DuckDB | Embedded typed SQL, no separate database service |
 | SQL construction | Parameterized compiler | Allowlisted operations and filters |
@@ -1160,7 +1160,7 @@ The final evaluation report should show metric, numerator, denominator, observed
 | Logging | Python logging + JSONL traces | Local, inspectable, reproducible |
 | Startup | `start.sh` / documented single command | Start preprocessed app and frontend with clear prerequisites |
 
-All runtime dependencies should be free/open-source or on verified free tiers; pin tested versions after implementation. Use separate configurable model identities for application, benchmark generation and evaluation, as specified in Section 12.1. Final model selection remains subject to the local pilot; no model quality, hardware fit or free-tier availability has been verified in this revision. Record model setup, context limits, latency and source-only restrictions. Run models sequentially where needed to reduce memory pressure.
+All runtime dependencies should be free/open-source or on verified free tiers, except model inference, which the project owner chose on 2026-12-16 to pay from their OpenRouter credit after checking with the company; pin tested versions after implementation. Use separate configurable model identities for application, benchmark generation and evaluation, as specified in Section 12.1. The models are Claude Haiku and Sonnet on OpenRouter; `docs/environment-config-reference.md` names the ones in use. Record model setup, context limits, latency and source-only restrictions. Run models sequentially where needed to reduce memory pressure.
 
 ### 13.2 Proposed repository layout
 

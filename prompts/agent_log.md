@@ -228,3 +228,13 @@ GPT-6.2 Sol High reported five findings, all fixed: "in your list" and "the 14 r
 Claude Code Opus 5.5 High implemented this issue directly in the project thread, after reading the causes of the wrong answers in the 210-question evaluation with the project owner.
 
 > I'm taking a look at the storm records manually. Can you fix some issues that are present in the application?
+
+GPT-6.2 Sol High reviewed it five times. Each round found questions that the plan checks misread, and the fixes covered the common forms: an event that a plan widened, swapped or turned around, report IDs in other forms or left out of a plan, a text search that compared or counted named reports, and a gap that started inside a word. The 316 plans of two 210-question runs pass the final checks, apart from the one they are meant to refuse. Rarer phrasings are documented as limits.
+
+## GitHub issue #50 · Paid credits only
+
+Claude Code Opus 5.5 High implemented this issue directly in the project thread.
+
+> I don't want to use Ollama or free credits of OpenRouter. I want to directly use my credits that are present in OpenRouter.
+
+> I have confirmed with the HR so no problem there.
