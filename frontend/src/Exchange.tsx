@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { Answer, Evidence } from "./api";
 import { blocks, label, parts } from "./text";
 
@@ -119,12 +119,20 @@ export function Exchange({ asked, answer, leftOut, selected, place, onAlone, onL
   );
 }
 
+/** Group items by a key, in their order. Map.groupBy is too new for some supported browsers. */
+function group<T>(items: T[], key: (item: T) => string) {
+  const groups = new Map<string, T[]>();
+  for (const item of items) groups.set(key(item), [...(groups.get(key(item)) ?? []), item]);
+  return groups;
+}
+
 /** The evidence, closed at first, as one card per report with what that report supports. */
 function Sources({ sources, selected, place, onOpen }: Pick<Props, "selected" | "place" | "onOpen"> & {
   sources: Evidence[];
 }) {
   const [all, setAll] = useState(false);
-  const reports = Map.groupBy(sources, (source) => source.report_id);
+  const uid = useId();
+  const reports = group(sources, (source) => source.report_id);
   const cards = [...reports].slice(0, all ? undefined : SHOWN);
   const pieces = sources.length > reports.size ? `, ${count(sources.length, "piece")}` : "";
   return (
@@ -144,15 +152,17 @@ function Sources({ sources, selected, place, onOpen }: Pick<Props, "selected" | 
       <ul className="cards">
         {cards.map(([id, cited]) => {
           const quote = cited.find((source) => source.quote)?.quote;
-          const fields = Map.groupBy(cited, (source) => label(source.field_or_claim));
+          const fields = group(cited, (source) => label(source.field_or_claim));
           return (
             <li key={id}>
               <button
                 type="button"
                 className={id === selected ? "card selected" : "card"}
                 aria-label={`Open report ${id}, with ${count(cited.length, "piece")} of evidence`}
+                aria-describedby={`${uid}-${id}`}
                 onClick={() => onOpen(id, cited)}
               >
+                <span id={`${uid}-${id}`} className="card-body">
                 <span className="head">
                   <b>
                     <i className="dot" />
@@ -168,6 +178,7 @@ function Sources({ sources, selected, place, onOpen }: Pick<Props, "selected" | 
                       {items.length > 1 && ` ×${items.length}`}
                     </span>
                   ))}
+                </span>
                 </span>
               </button>
             </li>

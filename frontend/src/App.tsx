@@ -144,7 +144,11 @@ export function App() {
 
   function showLeftOut() {
     setLeftOutOpen(true);
-    requestAnimationFrame(() => document.getElementById("left-out")?.scrollIntoView({ block: "start" }));
+    // Move the focus too, so that the next Tab reaches the reports and not the conversation.
+    requestAnimationFrame(() => {
+      document.getElementById("left-out")?.scrollIntoView({ block: "start" });
+      document.querySelector<HTMLElement>("#left-out > summary")?.focus({ preventScroll: true });
+    });
   }
 
   const legend = used.size < total && (

@@ -542,6 +542,11 @@ article h3 {
   text-align: start;
 }
 
+/* Only names the card's text for screen readers; the card lays it out. */
+.card-body {
+  display: contents;
+}
+
 .card:hover {
   border-color: var(--teal);
   background: var(--page);
@@ -1014,7 +1019,7 @@ tbody th {
 }
 
 .missing {
-  color: var(--hollow);
+  color: var(--ash); /* 4.5:1 or more, also on a hovered row */
 }
 
 .selected .missing {
@@ -1031,7 +1036,7 @@ tbody th {
 }
 
 /* The first table already explains the words for empty values. */
-.reports + .reports .below p {
+.reports:has(table) + .reports .below p {
   display: none;
 }
 

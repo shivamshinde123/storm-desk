@@ -26,6 +26,14 @@ test("labels a quote once, where its first copy ends", () => {
   );
 });
 
+test("keeps the edges and labels of overlapping quotes", () => {
+  const parts = highlight("90 mph winds tore the roof", ["90 mph winds", "winds tore the roof"], ["Wind", "Damaged"]);
+  assert.deepEqual(
+    parts.map((part) => [part.text, part.quoted, part.labels]),
+    [["90 mph ", true, []], ["winds", true, ["Wind"]], [" tore the roof", true, ["Damaged"]]],
+  );
+});
+
 test("splits an answer into lines and lists", () => {
   assert.deepEqual(blocks("Reports by state:\n- Ohio: 6\n- Iowa: 3\n\nFilters: none."), [
     { kind: "line", text: "Reports by state:" },

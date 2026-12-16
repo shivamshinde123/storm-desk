@@ -38,9 +38,12 @@ type Props = {
 
 export function ReportTable({ name, title, note, rows, used, cited, selected, onOpen }: Props) {
   const [wide, setWide] = useState(false);
-  const columns = wide ? COLUMNS : COLUMNS.filter((c) => FIRST.includes(c) || cited.includes(c));
-  const hidden = COLUMNS.length - columns.length;
   const [sort, setSort] = useState<{ by: Column; down: boolean }>();
+  // The sorted column stays in view, so the order of the rows is never hidden.
+  const columns = wide
+    ? COLUMNS
+    : COLUMNS.filter((c) => FIRST.includes(c) || cited.includes(c) || c === sort?.by);
+  const hidden = COLUMNS.length - columns.length;
   const [page, setPage] = useState(0);
   const frame = useRef<HTMLDivElement>(null);
 

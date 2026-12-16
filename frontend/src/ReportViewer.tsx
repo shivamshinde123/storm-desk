@@ -113,6 +113,7 @@ function Detail({ report, cited }: { report: Report; cited: Evidence[] }) {
   const usedFields = new Set(cited.map((source) => source.field_or_claim));
   const located = report.lat !== null && report.lon !== null;
   const record = {
+    id: report.id,
     state: report.state,
     county: report.county,
     date: show("date", report.date),

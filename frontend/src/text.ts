@@ -38,11 +38,13 @@ type Part = { text: string; quoted: boolean; labels: string[] };
 
 /**
  * Split a text into plain and quoted parts. Quotes can overlap, repeat or be missing.
- * `labels[i]` names what quote i supports. It goes on the part where the first copy of it ends.
+ * `labels[i]` names what quote i supports. It goes on the part where the first copy of it ends,
+ * and a labeled quote starts and ends its own parts, so overlapping quotes keep their edges.
  */
 export function highlight(text: string, quotes: string[], labels: string[] = []): Part[] {
   const quoted = new Uint8Array(text.length);
-  const ends = new Map<number, string[]>(); // the last character of a first copy, and its labels
+  const cuts = new Set<number>(); // where a labeled quote starts or ends
+  const ends = new Map<number, string[]>(); // the end of a labeled first copy, and its labels
   quotes.forEach((quote, i) => {
     if (!quote) return;
     for (let at = text.indexOf(quote); at >= 0; at = text.indexOf(quote, at + 1)) {
@@ -50,15 +52,15 @@ export function highlight(text: string, quotes: string[], labels: string[] = [])
     }
     const first = text.indexOf(quote);
     if (first >= 0 && labels[i]) {
-      const end = first + quote.length - 1;
-      ends.set(end, [...(ends.get(end) ?? []), labels[i]]);
+      const end = first + quote.length;
+      cuts.add(first).add(end);
+      ends.set(end, [...new Set([...(ends.get(end) ?? []), labels[i]])]);
     }
   });
   const parts: Part[] = [];
   for (let start = 0, end = 1; end <= text.length; end++) {
-    if (end === text.length || quoted[end] !== quoted[start]) {
-      const found = [...ends].filter(([at]) => at >= start && at < end).flatMap(([, names]) => names);
-      parts.push({ text: text.slice(start, end), quoted: quoted[start] === 1, labels: [...new Set(found)] });
+    if (end === text.length || quoted[end] !== quoted[start] || cuts.has(end)) {
+      parts.push({ text: text.slice(start, end), quoted: quoted[start] === 1, labels: ends.get(end) ?? [] });
       start = end;
     }
   }
