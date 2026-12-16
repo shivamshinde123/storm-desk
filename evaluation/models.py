@@ -243,6 +243,7 @@ class Model(OpenRouterProvider):
     def _reply(self, messages: list[Message]) -> str:
         """Ask again after an empty reply or a refused request: a long run should survive that."""
         for attempt in range(1, ATTEMPTS + 1):
+            self.settled = True  # each request answers for its own cost
             try:
                 return self.chat(messages, {})
             except LimitReached:

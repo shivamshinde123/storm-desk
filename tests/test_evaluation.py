@@ -408,6 +408,7 @@ class Canned(Model):
     def chat(self, messages, schema):
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
+            self.settled = not getattr(reply, "unknown", False)  # it may have run and cost
             raise reply
         return reply
 
@@ -477,11 +478,41 @@ def test_a_list_needs_the_same_values_from_both_models():
 def test_a_request_with_an_unknown_cost_counts_in_full(tmp_path, monkeypatch):
     monkeypatch.setattr(models, "WORK", tmp_path)
     monkeypatch.setattr(models, "PAUSE", 0)
-    model = Canned(ProviderError("timeout"), '{"reports": []}')
-    model.settled = False
+    timeout = ProviderError("timeout")
+    timeout.unknown = True
+    model = Canned(timeout, '{"reports": []}')
     with pytest.raises(ProviderError):  # not asked again, since that could pay twice
         model.ask("s", "u", LabelBatch)
     assert (round(model.spent, 3), model.settled, len(model.replies)) == (0.207, True, 1)
+
+
+def test_an_earlier_reply_without_a_cost_does_not_stop_a_retry(tmp_path, monkeypatch):
+    monkeypatch.setattr(models, "WORK", tmp_path)
+    monkeypatch.setattr(models, "PAUSE", 0)
+    model = Canned(ProviderError("HTTP 503 with its cost"), '{"reports": []}')
+    model.settled = False  # left by an earlier reply that reported no cost
+    assert model.ask("s", "u", LabelBatch).reports == [] and model.spent == 0
+
+
+def test_a_question_that_paid_before_its_limit_is_kept(monkeypatch):
+    def search_then_explain(question, prepared, provider, history):
+        provider.embed(["q"])
+        provider.chat([], {})
+
+    monkeypatch.setattr(evaluate, "ask", search_then_explain)
+    model = Canned(NotSent("the question was stopped before a request that pays"))
+    model.embed = lambda texts: setattr(model, "spent", 0.01)  # an outage that cost something
+    result = evaluate._ask({"id": "Q1", "question": "q"}, {}, None, model)
+    assert result["error"].startswith("NotSent") and result["paid"] == 0.01  # kept
+
+
+def test_nothing_is_sent_after_an_unknown_cost():
+    model = Canned("{}")
+    model.settled = False
+    noted = evaluate.Noted(model)
+    with pytest.raises(NotSent):
+        noted.chat([], {})
+    assert isinstance(noted.limit, LimitReached) and model.replies == ["{}"]
 
 
 def test_a_question_denied_for_credit_is_not_saved(monkeypatch):

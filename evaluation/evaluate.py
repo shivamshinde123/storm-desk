@@ -88,6 +88,9 @@ class Noted:
         return getattr(self._provider, name)
 
     def _call(self, name: str, *args: Any) -> Any:
+        if not getattr(self._provider, "settled", True):  # stop before paying again
+            self.limit = LimitReached(UNKNOWN_COST, None)
+            raise NotSent(UNKNOWN_COST)
         try:
             return getattr(self._provider, name)(*args)
         except (LimitReached, NoCredit) as error:
@@ -124,11 +127,15 @@ def _ask(case: Case, done: dict[str, Case], prepared: store.Prepared, provider: 
         if noted.limit:
             raise noted.limit
         result["answer"] = answer.model_dump(mode="json")
-    except (LimitReached, NoCredit):
-        raise
     except (ProviderError, PlanError, EvidenceError, ValueError) as error:
-        if noted.limit:  # the planner can pass on the error itself
-            raise noted.limit from error
+        # The planner can pass on the error itself, or hide it behind another one.
+        limit = noted.limit or (error if isinstance(error, LimitReached | NoCredit) else None)
+        paid = getattr(provider, "spent", 0.0) > before or not getattr(provider, "settled", True)
+        if limit is error and not paid:
+            raise
+        if limit and not paid:  # a later run asks again, which costs nothing twice
+            raise limit from error
+        # After paying, the failure is kept, and the next question meets the same limit.
         result["error"] = f"{type(error).__name__}: {error}"[:500]
     return result | {
         "seconds": round(time.perf_counter() - start, 2),
