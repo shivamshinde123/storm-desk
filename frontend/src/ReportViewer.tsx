@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { type Evidence, getReport, type Report } from "./api";
 import { Failure } from "./Failure";
 import { highlight, label, missing, show } from "./text";
@@ -92,15 +92,25 @@ function Detail({ report, cited }: { report: Report; cited: Evidence[] }) {
   const metadata = new Set(
     cited.filter((source) => source.evidence_kind === "metadata").map((s) => s.field_or_claim),
   );
-  // Without a citation, mark the words behind the extracted values instead.
-  const quotes = cited.length
-    ? cited.map((source) => (source.evidence_kind === "narrative" ? source.quote : null))
+  // Without a citation, mark the words behind the extracted values instead. Each mark names
+  // what it supports.
+  const marks: [string | null, string][] = cited.length
+    ? cited.map((source) => [
+        source.evidence_kind === "narrative" ? source.quote : null,
+        label(source.field_or_claim),
+      ])
     : [
-        ...VALUES.map((field) => report[field].quote),
-        ...report.damaged.map((item) => item.quote),
-        report.no_damage_quote,
+        ...VALUES.map((field): [string | null, string] => [report[field].quote, label(field)]),
+        ...report.damaged.map((item): [string, string] => [item.quote, "Damaged"]),
+        [report.no_damage_quote, "No damage"],
       ];
-  const parts = highlight(report.original_text, quotes.filter((quote) => quote !== null));
+  const found = marks.filter((mark): mark is [string, string] => mark[0] !== null);
+  const parts = highlight(
+    report.original_text,
+    found.map(([quote]) => quote),
+    found.map(([, name]) => name),
+  );
+  const usedFields = new Set(cited.map((source) => source.field_or_claim));
   const located = report.lat !== null && report.lon !== null;
   const record = {
     state: report.state,
@@ -116,11 +126,33 @@ function Detail({ report, cited }: { report: Report; cited: Evidence[] }) {
 
   return (
     <>
+      <p className="sub">
+        {[report.event_type.value, `${report.county}, ${report.state}`, record.date]
+          .filter(Boolean)
+          .join(" · ")}
+      </p>
+      {cited.length > 0 && (
+        <p className="cited">
+          <i className="dot" />
+          {cited.length === 1
+            ? "1 piece of evidence for the answer comes from this report. It is marked below."
+            : `${cited.length} pieces of evidence for the answer come from this report. All of them are marked below.`}
+        </p>
+      )}
       <dl className="record">
         {Object.entries(record).map(([field, value]) => (
           <div key={field}>
             <dt>{label(field)}</dt>
-            <dd>{metadata.has(field) ? <mark>{value}</mark> : value}</dd>
+            <dd>
+              {metadata.has(field) ? (
+                <>
+                  <mark>{value}</mark>
+                  <span className="tag">Used</span>
+                </>
+              ) : (
+                value
+              )}
+            </dd>
           </div>
         ))}
       </dl>
@@ -138,14 +170,27 @@ function Detail({ report, cited }: { report: Report; cited: Evidence[] }) {
         </p>
       )}
       <p className="narrative" ref={narrative}>
-        {parts.map((part, i) => (part.quoted ? <mark key={i}>{part.text}</mark> : part.text))}
+        {parts.map((part, i) =>
+          part.quoted ? (
+            <Fragment key={i}>
+              <mark>{part.text}</mark>
+              {part.labels.map((name) => (
+                <span key={name} className="tag">
+                  {name}
+                </span>
+              ))}
+            </Fragment>
+          ) : (
+            part.text
+          ),
+        )}
       </p>
       <h3>Values found in the text</h3>
       <dl className="values">
         {VALUES.map((field) => {
           const { value, quote } = report[field];
           return (
-            <div key={field}>
+            <div key={field} className={usedFields.has(field) ? "used" : undefined}>
               <dt>{label(field)}</dt>
               <dd>
                 {value === null ? empty(field) : show(field, value)}
@@ -154,7 +199,7 @@ function Detail({ report, cited }: { report: Report; cited: Evidence[] }) {
             </div>
           );
         })}
-        <div>
+        <div className={usedFields.has("damaged") ? "used" : undefined}>
           <dt>Damaged</dt>
           <dd>
             {report.damaged.map((item, i) => (

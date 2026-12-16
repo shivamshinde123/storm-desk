@@ -16,6 +16,16 @@ test("highlights exact quotes and keeps the text unchanged", () => {
   assert.deepEqual(highlight("", ["x"]), []);
 });
 
+test("labels a quote once, where its first copy ends", () => {
+  const parts = highlight("winds of 90 mph, then 90 mph, roof off", ["90 mph", "roof off", "90 mph"], [
+    "Wind", "Damaged", "Wind",
+  ]);
+  assert.deepEqual(
+    parts.filter((part) => part.quoted).map((part) => [part.text, part.labels]),
+    [["90 mph", ["Wind"]], ["90 mph", []], ["roof off", ["Damaged"]]],
+  );
+});
+
 test("splits an answer into lines and lists", () => {
   assert.deepEqual(blocks("Reports by state:\n- Ohio: 6\n- Iowa: 3\n\nFilters: none."), [
     { kind: "line", text: "Reports by state:" },

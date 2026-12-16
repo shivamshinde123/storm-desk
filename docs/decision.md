@@ -210,7 +210,7 @@ These replace the decisions of issue #28 about the question, the notice and the 
 | Stop if the search by meaning cannot be prepared, and name the setting. | Starting without it would hide a weaker search until somebody rebuilds the data. | Never. |
 | Let the start compute embeddings if `EMBED_MODEL` is set. | The setting is off by default, and the README says that report texts are sent. A separate command would break the single start. | The reports may not be shared. |
 | Follow a chosen design reference, with its own name and mark (issue #34). | The project owner chose it. It is calm and puts the question first. Two of its grays were too weak for text and field borders and were made darker. | The look is no longer wanted. |
-| Install the font Inter with the page. | The reference suggests it, and the page still loads nothing from another address. | Never. |
+| Install the font Inter with the page. | The reference suggests it, and the page still loads nothing from another address. | Superseded on 2026-12-16: the page uses the computer's own font. |
 | Keep the CSV and `records.jsonl` out of the public repository. | The right to publish the supplied text is not confirmed, and the records quote it. They are delivered with the submission. | The assessor allows or asks for it. |
 
 ## 2026-12-13 more accurate extraction (issue #38)
@@ -276,6 +276,17 @@ These decisions replace the ones above that keep Ollama as the default, offer fr
 | Known limits of the evaluation's budget, kept: a successful benchmark or judge reply that reports no cost is not counted; a failed request whose cost OpenRouter reported is asked again and counted; batches that already run, or that start while another one fails, still finish; a question embedding for the rankings that fails after it was sent is sent again by a rerun. | OpenRouter reports the cost of each request, so these need a failure of OpenRouter's own accounting. The benchmark runs a few batches at once, so at most a few requests are affected. A request whose cost is unknown after a failure is counted at its highest price, prompt included, and stops the run. | A run passes its `--credits` by more than a few cents. |
 | The page and the command line pay without asking, and the evaluation only within `--credits`. | The page is the owner's own app. Test runs have a limit that the owner sets. | Other people run the app with a key that they pay for. |
 | Rebuild the search data once with `--from-export`. | The stored vectors carry the name of the free embedding model, so the app would search by words alone until then. It costs about $0.01 and does not change `records.jsonl`. | Never. |
+
+## 2026-12-16 a quieter page
+
+| Decision | Reasoning | Revisit if |
+| --- | --- | --- |
+| Follow a second reference: white, near-black text, thin gray lines and 10 pixel corners. | The project owner chose it. The cream page with many titled parts looked cluttered next to the earlier version. | The look is no longer wanted. |
+| Put the question box inside a box with the conversation, and the legend inside the map. | A question box at the top read as a page header, not as the next turn. The two boxes give both halves the same weight. | Users miss the question box. |
+| Keep every turn open, and show how the app read a question right under it. | The project owner wants to read the whole conversation, and the reading belongs to the question, not to the end of the answer. | Long conversations get hard to scan. |
+| Close the evidence at first, and show one card per report when it opens. | Several quotes from one report each opened the same panel with one mark. One card now opens the panel with every quote marked and labeled. | Users want single quotes back. |
+| Show the main table columns first, plus the ones the answer cites. | Twenty columns pushed the cited values out of view. Every column is one click away. | A missing column confuses users. |
+| Use the computer's own font and remove Inter. | The new reference uses the system font, and one package less is installed. | The text looks wrong on a common system. |
 
 ## Open questions for discussion
 

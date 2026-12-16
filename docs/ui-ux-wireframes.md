@@ -4,16 +4,16 @@ Status: implemented in `frontend/src/`. Source: [Project specification, §11.2](
 
 ## Visual design
 
-The look follows the [reference that the project owner chose](https://styles.refero.design/style/e9fff87a-63ce-4c19-840f-98233db62f58): warm, flat and quiet, like paper. The name, mark and layout are Storm Desk's own. The values are at the top of `frontend/src/styles.css`.
+The look follows the [reference that the project owner chose on 2026-12-16](https://styles.refero.design/style/52a007ed-ad1b-46a6-bd44-b76f91df6d0c): white, flat and quiet, with near-black text and thin gray lines. The name, mark and layout are Storm Desk's own. The values are at the top of `frontend/src/styles.css`.
 
 | Part | Rule |
 | --- | --- |
-| Surfaces | Cream canvas `#faf8f5`, white cards and fields, `#e8e6e1` for soft fills, 1 pixel borders `#d1d1cd`. One faint shadow, on the question box, the loading card and the map buttons. |
-| Text | Inter, installed with the page. 12, 14 and 16 pixels in weights 400 and 500. Only the name on the start page is larger. |
-| Teal `#016a71` | Only for evidence that the answer uses, the selection, the focus and hover on evidence. Before the first answer, pins are gray. |
-| Shapes | Round buttons and report IDs, 16 pixel corners for cards, 12 for smaller ones. |
+| Surfaces | White page, `#f9f9f9` and `#0000000d` for quiet fills and hover, 1 pixel lines `#0000001a`. A shadow only on the question box and the report panel. |
+| Text | The computer's own font. 15 pixels for text, 12 to 14 for details, 20 and 24 for titles. Text `#0d0d0d`, secondary text `#5d5d5d`. |
+| Teal `#016a71` | Only for evidence that the answer uses, the selection and the focus. Before the first answer, pins are gray. |
+| Shapes | 10 pixel corners for buttons and cards, 14 for the boxes around the conversation and the map, a round question box. |
 
-The reference uses `#92918b` for hint text and `#d1d1cd` around fields. Both are too weak to read or see easily, so hints are `#72706b` (4.6:1 or more) and the question box has a `#92918b` border (3:1). Errors have an icon and a dark border instead of a new color.
+The reference uses `#8f8f8f` for hints. That is too weak to read on white, so hints are `#767676` (4.5:1). Errors have an icon and a dark border instead of a new color.
 
 ## Desktop layout
 
@@ -31,33 +31,32 @@ Before the first question, the question box is the center of the page:
 +-----------------------------------------------------------------------+
 ```
 
-Then the conversation and the map stand side by side:
+Then the conversation and the map stand side by side, each in its own box:
 
 ```text
 +-----------------------------------------------------------------------+
-| Storm Desk                                                            |
-| Questions       [New conversation] | Map       (o) used  ( ) match    |
-|                    ( the question )| +------------------------------+ |
-| "Understood as"                    | | Countries and US states      | |
-| Answer: result with units          | |                              | |
-| Evidence: [quote] [quote] (> more) | |                              | |
-| Filter: how the question was read  | |                              | |
-| Limits of this answer              | |                              | |
-| [ Ask a follow-up ...          (^)]| +------------------------------+ |
-|                                    | 9 of 10 ... to plot              |
-| Matching reports (10)                             (o) used  ( ) match |
-| ID  State  County  Date  Time  Event  Rating  Damaged  Wind  Hail ... >
+| Storm Desk                                        [New conversation]  |
+| Conversation                       | Map                              |
+| +--------------------------------+ | +------------------------------+ |
+| |               ( the question ) | | | Countries and US states      | |
+| | How I read it: the filter      | | |                              | |
+| | Result with units [Partial]    | | |                              | |
+| | (i) Limits of this answer      | | |                              | |
+| | > Evidence  6 reports, 10 ...  | | | (o) used  ( ) match          | |
+| | [ Ask a follow-up ...      (^)]| | +------------------------------+ |
+| +--------------------------------+ |                                  |
+| Matching reports (10)                              [8 more columns]   |
+| ID  State  County  Date  Event  Rating  Wind  Damaged                 |
 | ...                                              Previous 1-25  Next  |
-| Reports left out (7)                                                  |
-| [ the same columns                                                  ] |
+| > Reports that might also match (7)                                   |
 +-----------------------------------------------------------------------+
 ```
 
-A source, a report ID in an answer, a row or a pin opens the report viewer. From 1,200 pixels it stands at the right edge and the page makes room. On smaller screens it covers the page as a modal dialog. Pins take no keyboard focus, since up to 300 of them would stand in the way: the table opens the same reports. It shows the record, the original text with marked quotes, and the extracted values. `Escape` closes it and returns the focus. The table shows every field of a report, with sortable columns and 25 rows a page. It scrolls inside its frame, and the titles and report IDs stay in view.
+A source, a report ID in an answer, a row or a pin opens the report viewer. From 1,200 pixels it stands at the right edge and the page makes room. On smaller screens it covers the page as a modal dialog. Pins take no keyboard focus, since up to 300 of them would stand in the way: the table opens the same reports. It shows the record, the original text with marked quotes, and the extracted values. `Escape` closes it and returns the focus. The table first shows the main fields and any field that the answer cites; `N more columns` shows every field. Columns sort, and a page has 25 rows. It scrolls inside its frame, and the titles and report IDs stay in view.
 
-An answer has four parts with a title each: Answer, Evidence, Filter and Limits of this answer. Four pieces of evidence are shown at once and the rest on request. If the answer itself consists of quotes, Evidence only points to them. A question back to the user has no titles.
+Every question stays open in the conversation. Under it stands how the app read it: `Understood as` for a reworded follow-up, and `How I read it` with the filter. Then comes the answer, with its status as a small label when it is not a full answer, and the limits of the answer in plain view. Evidence is closed at first and says how many reports and pieces it holds. Opened, it shows one card per report, with its ID, county, first quote and the fields it supports (such as `Damaged ×2`); six at once and the rest on request. A card opens the report panel once, with every quote of that report marked and labeled, and the cited record values tagged `Used`. A question back to the user has no evidence.
 
-If a filter could not be checked for some reports, the limits of the answer link to a second table with them. Matching reports without a value for the requested number stay in the first table, with an empty dot. The map shows only matching reports.
+If a filter could not be checked for some reports, the limits of the answer link to `Reports that might also match`, a closed section below the table. Matching reports without a value for the requested number stay in the first table, with an empty dot. The map shows only matching reports.
 
 On a narrow layout keep the question, answer, sources, and table usable in a single-column flow, with the map below the answer and above the table. Table columns may use horizontal scrolling with clear headers. The source viewer uses the same selected report ID whether the interaction starts from a citation, row or pin. Its placement can adapt to viewport size.
 

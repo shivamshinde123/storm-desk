@@ -85,7 +85,7 @@ Request state tracks `question`, `plan`, `eligible_ids`, query trace, typed comp
 `frontend/src/main.tsx` renders `App`, which holds the turns, the waiting question and the open report.
 
 1. `ask` sends the question with the last five turns, as the API returned them. A failed question stays visible with a retry, and is no turn.
-2. The answer becomes a turn, and `Exchange` shows it. If the app asks back, the question field keeps the focus.
+2. The answer becomes a turn, and `Exchange` shows it, with its evidence grouped per report. A report card opens the panel with all of that report's quotes. If the app asks back, the question field keeps the focus.
 3. If the latest answer has a `match_scope`, the table and map show its matching reports, with those that the answer uses first and filled. An unanswered search can match reports and use none. Otherwise they show all reports.
 4. `New conversation` cancels a waiting request and clears the turns.
 

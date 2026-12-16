@@ -1,7 +1,8 @@
+import { useState } from "react";
 import type { Answer, Evidence } from "./api";
 import { blocks, label, parts } from "./text";
 
-const SHOWN = 4; // sources that stand there without a click
+const SHOWN = 6; // report cards that stand there without a click
 const REPORT_ID = /\b([A-Z]+-\d+)\b/;
 const STATUS = {
   answerable: null,
@@ -14,20 +15,24 @@ type Props = {
   asked: string;
   answer: Answer;
   leftOut: boolean; // the page lists the reports that this answer leaves out
+  selected: string | undefined; // the report open in the viewer
+  place: (id: string) => string | undefined; // the county of a report
   onAlone?: () => void; // asks the question again without the conversation
+  onLeftOut: () => void; // shows the reports that this answer leaves out
   onOpen: (id: string, cited: Evidence[]) => void;
 };
 
-/** One question with its answer, evidence, filter and limits, each under its own title. */
-export function Exchange({ asked, answer, leftOut, onAlone, onOpen }: Props) {
+const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** One question with how it was read, its answer, its limits and, on request, its evidence. */
+export function Exchange({ asked, answer, leftOut, selected, place, onAlone, onLeftOut, onOpen }: Props) {
   const { sources, limitations } = answer;
   const status = STATUS[answer.status];
   const { body, filter } =
     answer.status === "needs_clarification"
       ? { body: blocks(answer.answer) }
       : parts(answer.answer);
-  // The answer already quotes every description, word for word.
-  const others = sources.filter((source) => source.field_or_claim !== "description");
+  const reread = answer.question !== asked;
 
   /** Turn each matching report ID in a text into a button that opens the report. */
   const linked = (text: string) =>
@@ -36,7 +41,7 @@ export function Exchange({ asked, answer, leftOut, onAlone, onOpen }: Props) {
         <button
           key={i}
           type="button"
-          className="link"
+          className="link cite"
           aria-label={`Open report ${part}`}
           onClick={() => onOpen(part, sources.filter((source) => source.report_id === part))}
         >
@@ -52,95 +57,128 @@ export function Exchange({ asked, answer, leftOut, onAlone, onOpen }: Props) {
       Ask without the earlier questions
     </button>
   );
+  const chip = status && <span className="status">{status}</span>;
 
   return (
     <article className={answer.status}>
       <h3>{asked}</h3>
-      {answer.question !== asked && (
-        <p className="understood">
-          Understood as: <q>{answer.question}</q> {again}
-        </p>
-      )}
-      <section>
-        {answer.status !== "needs_clarification" && <h4>Answer</h4>}
-        <div className={answer.computed ? "answer result" : "answer"}>
-          {body.map((block, i) =>
-            block.kind === "line" ? (
-              <p key={i}>{linked(block.text)}</p>
-            ) : (
-              <ul key={i} className={block.items.every((text) => text.length < 40) ? "short" : ""}>
-                {block.items.map((text, j) => (
-                  <li key={j}>{linked(text)}</li>
-                ))}
-              </ul>
-            ),
+      {(reread || filter) && (
+        <div className="read">
+          {reread && (
+            <p>
+              Understood as <q>{answer.question}</q> {again}
+            </p>
           )}
+          {filter && <p>How I read it: {linked(filter)}</p>}
         </div>
-        {status && <p className="status">{status}</p>}
-        {answer.status === "needs_clarification" && answer.question === asked && again && (
-          <p className="understood">{again}</p>
-        )}
-      </section>
-      {sources.length > 0 && (
-        <section>
-          <h4>Evidence</h4>
-          <p className="note">
-            {others.length === sources.length
-              ? "What the answer is based on. Select one to see it in its report."
-              : "The quotes above are the reports’ own words. Select a report ID to see them in the text."}
-          </p>
-          <Sources sources={others.slice(0, SHOWN)} onOpen={onOpen} />
-          {others.length > SHOWN && (
-            <details>
-              <summary>
-                <svg viewBox="0 0 10 10" aria-hidden="true">
-                  <path d="m3.5 2 3 3-3 3" />
-                </svg>
-                {others.length - SHOWN} more
-              </summary>
-              <Sources sources={others.slice(SHOWN)} onOpen={onOpen} />
-            </details>
-          )}
-        </section>
       )}
-      {filter && (
-        <section>
-          <h4>Filter</h4>
-          <p>{linked(filter)}</p>
-        </section>
+      <div className={answer.computed ? "answer result" : "answer"}>
+        {body.map((block, i) =>
+          block.kind === "line" ? (
+            <p key={i}>
+              {linked(block.text)}
+              {i === 0 && chip}
+            </p>
+          ) : (
+            <ul key={i} className={block.items.every((text) => text.length < 40) ? "short" : ""}>
+              {block.items.map((text, j) => (
+                <li key={j}>{linked(text)}</li>
+              ))}
+            </ul>
+          ),
+        )}
+        {body[0]?.kind !== "line" && chip}
+      </div>
+      {answer.status === "needs_clarification" && !reread && again && (
+        <p className="read">{again}</p>
       )}
       {limitations.length > 0 && (
-        <section className="limits">
-          <h4>Limits of this answer</h4>
-          <ul>
-            {limitations.map((text, i) => (
-              <li key={i}>{text}</li>
-            ))}
-          </ul>
-          {leftOut && <a href="#left-out">Show the reports left out</a>}
-        </section>
+        <ul className="limits" aria-label="Limits of this answer">
+          {limitations.map((text, i) => (
+            <li key={i}>
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <circle cx="8" cy="8" r="6.5" />
+                <path d="M8 7.2V11M8 5v.01" />
+              </svg>
+              {text}
+            </li>
+          ))}
+          {leftOut && (
+            <li>
+              <button type="button" className="link" onClick={onLeftOut}>
+                Show the reports that might also match
+              </button>
+            </li>
+          )}
+        </ul>
+      )}
+      {sources.length > 0 && (
+        <Sources sources={sources} selected={selected} place={place} onOpen={onOpen} />
       )}
     </article>
   );
 }
 
-function Sources({ sources, onOpen }: { sources: Evidence[]; onOpen: Props["onOpen"] }) {
-  if (!sources.length) return null;
+/** The evidence, closed at first, as one card per report with what that report supports. */
+function Sources({ sources, selected, place, onOpen }: Pick<Props, "selected" | "place" | "onOpen"> & {
+  sources: Evidence[];
+}) {
+  const [all, setAll] = useState(false);
+  const reports = Map.groupBy(sources, (source) => source.report_id);
+  const cards = [...reports].slice(0, all ? undefined : SHOWN);
+  const pieces = sources.length > reports.size ? `, ${count(sources.length, "piece")}` : "";
   return (
-    <ul className="sources">
-      {sources.map((source, i) => (
-        <li key={i}>
-          <button type="button" onClick={() => onOpen(source.report_id, [source])}>
-            <span>
-              <b>{source.report_id}</b> {label(source.field_or_claim)}
-            </span>
-            {source.evidence_kind === "metadata" && (
-              <em>From the report’s record (metadata), not its text</em>
-            )}
-            {source.quote && <q>{source.quote}</q>}
-          </button>
-        </li>
-      ))}
-    </ul>
+    <details
+      className="evidence"
+      onToggle={(event) => {
+        // The cards open below the visible part of the conversation, so bring them in.
+        if (event.currentTarget.open) event.currentTarget.scrollIntoView({ block: "nearest" });
+      }}
+    >
+      <summary>
+        <svg viewBox="0 0 10 10" aria-hidden="true">
+          <path d="m3.5 2 3 3-3 3" />
+        </svg>
+        Evidence <span className="count">{count(reports.size, "report") + pieces}</span>
+      </summary>
+      <ul className="cards">
+        {cards.map(([id, cited]) => {
+          const quote = cited.find((source) => source.quote)?.quote;
+          const fields = Map.groupBy(cited, (source) => label(source.field_or_claim));
+          return (
+            <li key={id}>
+              <button
+                type="button"
+                className={id === selected ? "card selected" : "card"}
+                aria-label={`Open report ${id}, with ${count(cited.length, "piece")} of evidence`}
+                onClick={() => onOpen(id, cited)}
+              >
+                <span className="head">
+                  <b>
+                    <i className="dot" />
+                    {id}
+                  </b>
+                  <span>{place(id)}</span>
+                </span>
+                {quote ? <q>{quote}</q> : <em>From the report’s record, not its text</em>}
+                <span className="fields">
+                  {[...fields].map(([field, items]) => (
+                    <span key={field}>
+                      {field}
+                      {items.length > 1 && ` ×${items.length}`}
+                    </span>
+                  ))}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {reports.size > SHOWN && (
+        <button type="button" className="link more" onClick={() => setAll(!all)}>
+          {all ? "Show fewer" : `Show ${count(reports.size - SHOWN, "more report")}`}
+        </button>
+      )}
+    </details>
   );
 }

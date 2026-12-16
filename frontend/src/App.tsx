@@ -39,6 +39,7 @@ export function App() {
   const [waiting, setWaiting] = useState<{ question: string; alone?: boolean; error?: string }>();
   const [draft, setDraft] = useState("");
   const [viewed, setViewed] = useState<{ id: string; cited: Evidence[] }>();
+  const [leftOutOpen, setLeftOutOpen] = useState(false);
   const request = useRef<AbortController>(null);
   const opener = useRef<HTMLElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -85,6 +86,7 @@ export function App() {
       const answer = await postQuestion(question, history, controller.signal);
       if (controller.signal.aborted) return;
       setTurns([...turns, { asked: question, alone, answer }]);
+      setLeftOutOpen(false);
       setWaiting(undefined);
       if (answer.status === "needs_clarification") input.current!.focus();
       if (!reports) load();
@@ -133,9 +135,16 @@ export function App() {
     (opener.current?.isConnected ? opener.current : input.current)?.focus();
   }
 
+  const byId = useMemo(() => new Map(reports?.map((row) => [row.id, row])), [reports]);
+
   function describe(id: string) {
-    const row = reports?.find((report) => report.id === id);
+    const row = byId.get(id);
     return row ? `${id}, ${row.county}, ${row.state}` : id;
+  }
+
+  function showLeftOut() {
+    setLeftOutOpen(true);
+    requestAnimationFrame(() => document.getElementById("left-out")?.scrollIntoView({ block: "start" }));
   }
 
   const legend = used.size < total && (
@@ -156,6 +165,8 @@ export function App() {
       : latest
         ? "Ask a follow-up or a new question"
         : "Ask a question about the storm reports";
+  // Columns that the answer uses stand in the table without a click.
+  const cited = matched?.sources.map((source) => source.field_or_claim) ?? [];
 
   return (
     <div className={`page ${started ? "asked" : "start"} ${viewed ? "with-viewer" : ""}`}>
@@ -166,84 +177,91 @@ export function App() {
           </svg>
           Storm Desk
         </h1>
+        {started && (
+          <button type="button" className="ghost" onClick={startOver}>
+            New conversation
+          </button>
+        )}
       </header>
       <main>
         <section className="ask" aria-labelledby="ask-title">
           <div className="title">
-            <h2 id="ask-title">Questions</h2>
-            {started && (
-              <button type="button" onClick={startOver}>
-                New conversation
-              </button>
-            )}
+            <h2 id="ask-title">
+              {started ? "Conversation" : "What would you like to know about the storm reports?"}
+            </h2>
           </div>
-          <div className="log" ref={log} role="region" aria-label="Conversation" tabIndex={0}>
-            {turns.map((turn) => (
-              <Exchange
-                key={turn.answer.trace_id}
-                {...turn}
-                leftOut={turn.answer === matched && leftOut.length > 0}
-                onAlone={
-                  turn.answer === latest && turns.length > 1 && !turn.alone && !waiting
-                    ? () => ask(turn.asked, true)
-                    : undefined
-                }
-                onOpen={openReport}
-              />
-            ))}
-            {waiting && (
-              <article>
-                <h3>{waiting.question}</h3>
-                {waiting.error ? (
-                  <Failure
-                    message={waiting.error}
-                    onRetry={() => ask(waiting.question, waiting.alone)}
-                  />
-                ) : (
-                  <div className="checking">
-                    <p>Checking the supplied reports…</p>
-                    <div className="skeleton" />
-                    <p className="slow">
-                      Still working. A long question can take up to a minute.
-                    </p>
-                  </div>
-                )}
-              </article>
-            )}
-          </div>
-          <p className="hidden" role="status">
-            {announcement}
-          </p>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              ask(draft);
-            }}
-          >
-            <label className="hidden" htmlFor="question">
-              {prompt}
-            </label>
-            <textarea
-              id="question"
-              placeholder={prompt}
-              ref={input}
-              rows={1}
-              maxLength={1000}
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-                  event.preventDefault();
-                  ask(draft);
-                }
+          <div className="box">
+            <div className="log" ref={log} role="region" aria-label="Conversation" tabIndex={0}>
+              {turns.map((turn) => (
+                <Exchange
+                  key={turn.answer.trace_id}
+                  {...turn}
+                  leftOut={turn.answer === matched && leftOut.length > 0}
+                  selected={viewed?.id}
+                  place={(id) => byId.get(id)?.county}
+                  onAlone={
+                    turn.answer === latest && turns.length > 1 && !turn.alone && !waiting
+                      ? () => ask(turn.asked, true)
+                      : undefined
+                  }
+                  onLeftOut={showLeftOut}
+                  onOpen={openReport}
+                />
+              ))}
+              {waiting && (
+                <article>
+                  <h3>{waiting.question}</h3>
+                  {waiting.error ? (
+                    <Failure
+                      message={waiting.error}
+                      onRetry={() => ask(waiting.question, waiting.alone)}
+                    />
+                  ) : (
+                    <div className="checking">
+                      <p>Checking the supplied reports…</p>
+                      <div className="skeleton" />
+                      <p className="slow">
+                        Still working. A long question can take up to a minute.
+                      </p>
+                    </div>
+                  )}
+                </article>
+              )}
+            </div>
+            <p className="hidden" role="status">
+              {announcement}
+            </p>
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                ask(draft);
               }}
-            />
-            <button type="submit" aria-label="Ask" disabled={loading || !draft.trim()}>
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
-              </svg>
-            </button>
-          </form>
+            >
+              <label className="hidden" htmlFor="question">
+                {prompt}
+              </label>
+              <textarea
+                id="question"
+                placeholder={prompt}
+                ref={input}
+                rows={1}
+                maxLength={1000}
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    ask(draft);
+                  }
+                }}
+              />
+              <button type="submit" aria-label="Ask" disabled={loading || !draft.trim()}>
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
+                </svg>
+              </button>
+            </form>
+          </div>
           {!started && (
             <div className="examples">
               <p>
@@ -254,10 +272,6 @@ export function App() {
                 {SUGGESTIONS.map((question) => (
                   <li key={question}>
                     <button type="button" onClick={() => ask(question)}>
-                      <svg viewBox="0 0 16 16" aria-hidden="true">
-                        <circle cx="7" cy="7" r="4.5" />
-                        <path d="m10.5 10.5 3 3" />
-                      </svg>
                       {question}
                     </button>
                   </li>
@@ -270,20 +284,22 @@ export function App() {
         <section className={matched ? "where" : "where all"} aria-labelledby="map-title" aria-busy={loading}>
           <div className="title">
             <h2 id="map-title">Map</h2>
+          </div>
+          <div className="frame">
+            <MapBoundary>
+              <Suspense fallback={<p className="map empty">Loading the map…</p>}>
+                <ReportMap
+                  points={points}
+                  used={used}
+                  selected={viewed?.id}
+                  beside={started}
+                  describe={describe}
+                  onOpen={openReport}
+                />
+              </Suspense>
+            </MapBoundary>
             {legend}
           </div>
-          <MapBoundary>
-            <Suspense fallback={<p className="map empty">Loading the map…</p>}>
-              <ReportMap
-                points={points}
-                used={used}
-                selected={viewed?.id}
-                beside={started}
-                describe={describe}
-                onOpen={openReport}
-              />
-            </Suspense>
-          </MapBoundary>
           {(matched || reports) && (
             <p className="note">
               {total === 0
@@ -295,20 +311,6 @@ export function App() {
         </section>
 
         <section className="reports" aria-labelledby="table-title" aria-busy={loading}>
-          <div className="title">
-            <h2 id="table-title">
-              {matched ? "Matching reports" : "All supplied reports"}
-              {(matched || reports) && ` (${total})`}
-            </h2>
-            {legend}
-          </div>
-          {matched && (
-            <p className="note">
-              For “{matched.question}”
-              {matched.match_scope === "ranked" &&
-                " Ranked matches. Other relevant reports may exist."}
-            </p>
-          )}
           {!reports && loadError ? (
             <Failure message={loadError} onRetry={load} />
           ) : !reports ? (
@@ -316,13 +318,24 @@ export function App() {
               <span className="hidden">Loading the reports…</span>
             </div>
           ) : total === 0 ? (
-            <p className="empty">No reports match the specified filters.</p>
+            <>
+              <h2 id="table-title">Matching reports</h2>
+              <p className="empty">No reports match the specified filters.</p>
+            </>
           ) : (
             <ReportTable
               key={matched?.trace_id ?? "all"}
               name="table-title"
+              title={
+                <>
+                  {matched ? "Matching reports" : "All supplied reports"}{" "}
+                  <span className="count">{total}</span>
+                </>
+              }
+              note={matched?.match_scope === "ranked" ? "Ranked matches. Other relevant reports may exist." : undefined}
               rows={rows}
               used={used}
+              cited={cited}
               selected={viewed?.id}
               onOpen={openReport}
             />
@@ -330,25 +343,32 @@ export function App() {
         </section>
 
         {leftOut.length > 0 && (
-          <section className="reports" aria-labelledby="left-out" aria-busy={loading}>
-            <div className="title">
-              <h2 id="left-out" tabIndex={-1}>
-                Reports left out ({leftOut.length})
-              </h2>
-            </div>
+          <details
+            key={matched!.trace_id}
+            id="left-out"
+            className="reports more"
+            open={leftOutOpen}
+            onToggle={(event) => setLeftOutOpen(event.currentTarget.open)}
+          >
+            <summary>
+              <svg viewBox="0 0 10 10" aria-hidden="true">
+                <path d="m3.5 2 3 3-3 3" />
+              </svg>
+              <span id="left-out-title">Reports that might also match ({leftOut.length})</span>
+            </summary>
             <p className="note">
               These may match too, but a value that the question needs is missing. Unless you sort the
               table, those whose text may still mention it come first. Open a report to check it.
             </p>
             <ReportTable
-              key={matched!.trace_id}
-              name="left-out"
+              name="left-out-title"
               rows={leftOut}
               used={new Set(leftOut.map((row) => row.id))}
+              cited={cited}
               selected={viewed?.id}
               onOpen={openReport}
             />
-          </section>
+          </details>
         )}
       </main>
       {viewed && <ReportViewer {...viewed} onClose={closeReport} />}
