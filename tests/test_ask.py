@@ -682,6 +682,18 @@ SPRING = [where("date", "gte", "2025-03-01"), where("date", "lt", "2025-05-01")]
         ("List each report ID and its event, for tornadoes only. What a list!", [], False),
         ("Were roads in SD-0001 hit harder than other infrastructure?",
          [where("id", "eq", "SD-0001")], True),
+        ("How many flash flood reports are there?",
+         [where("event_type", "in", ["Flash Flood", "Flood"])], False),
+        ("How many reports were there excluding tornadoes and hail?",
+         [where("event_type", "ne", "Tornado"), where("event_type", "ne", "Hail")], True),
+        ("How many reports were there excluding tornadoes and hail?",
+         [where("event_type", "ne", "Tornado"), where("event_type", "eq", "Hail")], False),
+        ("How many tornado reports are there among SD-0001 and SD-0002?",
+         [where("id", "in", ["SD-0001", "SD-0002"])], False),
+        ("Was SD-0001 a tornado?", [where("id", "eq", "SD-0001")], True),
+        ("How many reports had more than 2 injuries?",
+         [where("injuries", "gt", 2), where("id", "eq", "SD-0002")], False),
+        ("Was report 1 deadlier than any other report?", [where("id", "eq", "SD-0001")], False),
     ],
 )
 def test_filters_must_fit_the_conditions_in_the_question(prepared, question, filters, accepted):
@@ -895,6 +907,10 @@ def test_ranked_sample_is_labeled(prepared, monkeypatch):
          True),
         ("What was the highest wind speed in the Thunderstorm Wind category?",
          {"operation": "maximum", "metric": "wind_speed_mph"}, False),
+        ("Which state had the most hail reports?",
+         {"operation": "count_reports", "group_by": ["state", "event_type"], "sort": "desc"}, False),
+        ("What was the highest wind speed for reports of thunderstorm winds?",
+         {"operation": "maximum", "metric": "wind_speed_mph"}, False),
     ],
 )
 def test_a_measure_or_group_covers_an_event_only_where_the_question_allows(
@@ -912,7 +928,9 @@ def test_the_description_of_a_hybrid_question_names_no_event_to_filter(prepared)
     plan = PLAN | HYBRID | {"operation": "count_reports", "metric": None,
                             "filters": [where("damaged", "eq", "homes")]}
     for question in ("How many reports recorded damaged homes? What role did flood water play?",
-                     "How many reports recorded damaged homes, and how did floods matter?"):
+                     "How many reports recorded damaged homes, and how did floods matter?",
+                     "How many reports recorded damaged homes? Please describe what the flood did.",
+                     "How many reports recorded damaged homes? Can you explain what floods did?"):
         answer = ask(question, prepared, Script(plan, claims(("T-1", "destroyed two homes"))))
         assert answer.route == "hybrid"
 
@@ -951,6 +969,7 @@ def test_an_answer_says_which_words_of_the_question_the_passages_leave_open(prep
         ("aid", "Who paid?", None),  # only whole words
         ("what about the evacuation", "And what else?", None),  # words of a rewritten follow-up
         ("WHO PAID", "What broke, and who paid?", "who paid"),
+        ("t the bridge reopen", "What broke, and why didn’t the bridge reopen?", None),
     ],
 )
 def test_only_whole_words_that_the_user_typed_are_shown_as_left_open(missing, typed, shown):
