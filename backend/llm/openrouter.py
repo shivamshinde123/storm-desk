@@ -234,7 +234,7 @@ class OpenRouterProvider:
             wait = hint or 2.0**attempt
             # A paid request is repeated only after a rate limit, which refuses it before it
             # starts. After a dropped connection or an outage, it may have run and cost.
-            repeatable = status == 429 if paid else status in _TEMPORARY
+            repeatable = (status == 429 and "usage" not in reply) if paid else status in _TEMPORARY
             if not repeatable or attempt == ATTEMPTS or wait > LONGEST_WAIT:
                 break
             time.sleep(wait)

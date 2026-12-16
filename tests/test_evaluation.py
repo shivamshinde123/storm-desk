@@ -506,6 +506,24 @@ def test_a_question_that_paid_before_its_limit_is_kept(monkeypatch):
     assert result["error"].startswith("NotSent") and result["paid"] == 0.01  # kept
 
 
+def test_nothing_more_is_paid_for_a_question_after_its_limit():
+    model = Canned(LimitReached("limit", None), "{}")
+    noted = evaluate.Noted(model)
+    for error in (LimitReached, NotSent):
+        with pytest.raises(error):
+            noted.chat([], {})
+    assert model.replies == ["{}"]
+
+
+def test_a_run_stops_when_the_credits_are_spent(tmp_path, monkeypatch):
+    monkeypatch.setattr(evaluate.store, "open_prepared", contextlib.nullcontext)
+    monkeypatch.setattr(evaluate, "_ask", lambda case, *_: {"id": case["id"], "error": "x"})
+    model = Canned()
+    model.may_pay = lambda: False
+    with pytest.raises(LimitReached, match="spent"):
+        evaluate.run_app([{"id": "Q1"}, {"id": "Q2"}], tmp_path / "a.jsonl", model)
+
+
 def test_nothing_is_sent_after_an_unknown_cost():
     model = Canned("{}")
     model.settled = False

@@ -290,6 +290,7 @@ def test_refuses_a_key_with_spaces_before_sending_it(server, key):
         # It may have run and cost, so a paid request is not repeated after an outage.
         ((503, {}, {"error": "down"}), "HTTP 503.*down", 0),
         ((502, {}, {"error": {"code": 502}}), "HTTP 502", 0),
+        ((429, {}, {"error": "busy", "usage": None}), "429.*busy", 0),  # it may have cost
         ((401, {}, {"error": "Bearer secret"}), r"Bearer \[key\]", 0),
         ((200, {}, {"choices": []}), "no completed message", 0),
         ((200, {}, {"choices": [None]}), "no completed message", 0),

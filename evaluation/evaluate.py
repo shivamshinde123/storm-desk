@@ -90,7 +90,8 @@ class Noted:
     def _call(self, name: str, *args: Any) -> Any:
         if not getattr(self._provider, "settled", True):  # stop before paying again
             self.limit = LimitReached(UNKNOWN_COST, None)
-            raise NotSent(UNKNOWN_COST)
+        if self.limit:  # the answer is lost anyway, so nothing more is paid for it
+            raise NotSent(str(self.limit))
         try:
             return getattr(self._provider, name)(*args)
         except (LimitReached, NoCredit) as error:
@@ -169,6 +170,8 @@ def run_app(cases: Sequence[Case], path: Path, provider: Provider) -> dict[str, 
             log.info("%s %s", case["id"], result["error"] or result["answer"]["status"])
             if not getattr(provider, "settled", True):
                 raise LimitReached(UNKNOWN_COST, None)
+            if not getattr(provider, "may_pay", lambda: True)():
+                raise LimitReached("the dollars given with --credits are spent", None)
     return done
 
 
