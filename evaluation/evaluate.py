@@ -112,6 +112,14 @@ class Noted:
         return self._call("embed", texts)
 
 
+class Kept(Exception):
+    """A question that paid and then met a limit: keep its failure, then stop the run."""
+
+    def __init__(self, result: Case, limit: ProviderError) -> None:
+        super().__init__(str(limit))
+        self.result, self.limit = result, limit
+
+
 def _ask(case: Case, done: dict[str, Case], prepared: store.Prepared, provider: Provider) -> Case:
     """Return the app's answer, or why there is none. Spent credits or a rate limit stop the run."""
     result: Case = {"id": case["id"], "answer": None, "error": None}
@@ -122,7 +130,7 @@ def _ask(case: Case, done: dict[str, Case], prepared: store.Prepared, provider: 
             return result | {"error": "the first question had no answer", "seconds": None}
         history = [Turn(question=first["question"], answer=first["answer"])]
     noted, before = Noted(provider), getattr(provider, "spent", 0.0)
-    start = time.perf_counter()
+    start, limit = time.perf_counter(), None
     try:
         answer = ask(case["question"], prepared, noted, history=history)
         if noted.limit:
@@ -136,13 +144,15 @@ def _ask(case: Case, done: dict[str, Case], prepared: store.Prepared, provider: 
             raise
         if limit and not paid:  # a later run asks again, which costs nothing twice
             raise limit from error
-        # After paying, the failure is kept, and the next question meets the same limit.
         result["error"] = f"{type(error).__name__}: {error}"[:500]
-    return result | {
+    result |= {
         "seconds": round(time.perf_counter() - start, 2),
         "paid": getattr(provider, "spent", 0.0) - before,  # dollars, also for the search
         "paid_chat": noted.paid_chat,
     }
+    if limit:  # it paid, so it is kept, and the run stops before the next question pays
+        raise Kept(result, limit)
+    return result
 
 
 def rankings(question: str, prepared: store.Prepared, provider: Provider) -> dict[str, list[str]]:
@@ -164,10 +174,17 @@ def run_app(cases: Sequence[Case], path: Path, provider: Provider) -> dict[str, 
         for case in cases:
             if case["id"] in done:
                 continue
-            result = done[case["id"]] = _ask(case, done, prepared, provider)
+            stop = None
+            try:
+                result = _ask(case, done, prepared, provider)
+            except Kept as kept:
+                result, stop = kept.result, kept.limit
+            done[case["id"]] = result
             file.write(json.dumps(result, ensure_ascii=False) + "\n")
             file.flush()
             log.info("%s %s", case["id"], result["error"] or result["answer"]["status"])
+            if stop:
+                raise stop
             if not getattr(provider, "settled", True):
                 raise LimitReached(UNKNOWN_COST, None)
             if not getattr(provider, "may_pay", lambda: True)():

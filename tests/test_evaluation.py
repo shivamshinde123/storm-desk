@@ -502,8 +502,22 @@ def test_a_question_that_paid_before_its_limit_is_kept(monkeypatch):
     monkeypatch.setattr(evaluate, "ask", search_then_explain)
     model = Canned(NotSent("the question was stopped before a request that pays"))
     model.embed = lambda texts: setattr(model, "spent", 0.01)  # an outage that cost something
-    result = evaluate._ask({"id": "Q1", "question": "q"}, {}, None, model)
-    assert result["error"].startswith("NotSent") and result["paid"] == 0.01  # kept
+    with pytest.raises(evaluate.Kept) as kept:  # kept, and the run stops
+        evaluate._ask({"id": "Q1", "question": "q"}, {}, None, model)
+    assert kept.value.result["error"].startswith("NotSent") and kept.value.result["paid"] == 0.01
+    assert isinstance(kept.value.limit, LimitReached)
+
+
+def test_a_run_keeps_a_paid_failure_then_stops(tmp_path, monkeypatch):
+    monkeypatch.setattr(evaluate.store, "open_prepared", contextlib.nullcontext)
+
+    def paid_then_limited(case, *_):
+        raise evaluate.Kept({"id": case["id"], "error": "x"}, LimitReached("embedding", None))
+
+    monkeypatch.setattr(evaluate, "_ask", paid_then_limited)
+    with pytest.raises(LimitReached, match="embedding"):
+        evaluate.run_app([{"id": "Q1"}, {"id": "Q2"}], tmp_path / "a.jsonl", Canned())
+    assert (tmp_path / "a.jsonl").read_text("utf-8").count("\n") == 1  # Q1 only
 
 
 def test_nothing_more_is_paid_for_a_question_after_its_limit():
