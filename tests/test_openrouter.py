@@ -158,7 +158,6 @@ def test_never_sends_the_key_to_a_redirect_target(server):
     ("failure", "wait"),
     [
         ((429, {"Retry-After": "7"}, {"error": {"code": 429}}), 7),
-        ((502, {}, {"error": {"code": 502}}), 2),  # refused before it started, so it cost nothing
         ((429, {"Retry-After": "nan"}, {}), 2),
         ((429, {"Retry-After": "Mon, 1 Jan 1900 00:00:00 -0000", "X-RateLimit-Reset": "0"}, {}), 1),
     ],
@@ -250,17 +249,30 @@ def test_stops_paying_when_the_user_stops(server):
     assert len(server.keys) == 2 and provider.settled
 
 
-def test_retries_a_dropped_connection_but_not_a_timeout(server, monkeypatch):
+def test_repeats_only_the_free_listing_after_a_dropped_connection(server, monkeypatch):
+    opener = openrouter.urllib.request.OpenerDirector
+    real, failures = opener.open, [BrokenPipeError("reset")]
+
+    def fail_once(self, *args, **kwargs):
+        if failures:
+            raise failures.pop(0)
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(opener, "open", fail_once)
     provider = connect(server)
-    failures = [BrokenPipeError("reset"), TimeoutError("slow")]
-
-    def fail(*args, **kwargs):
-        raise failures.pop(0)
-
-    monkeypatch.setattr(provider._opener, "open", fail)
-    with pytest.raises(ProviderError, match="slow"):
-        provider.chat([], {})
     assert server.waits == [2]
+    for error in (BrokenPipeError("reset"), TimeoutError("slow secret")):
+        failures.append(error)
+        with pytest.raises(ProviderError) as raised:
+            provider.chat([], {})
+        assert "secret" not in str(raised.value)
+    assert server.waits == [2] and len(server.keys) == 1  # no paid request was sent again
+
+
+def test_refuses_a_key_with_spaces_before_sending_it(server):
+    with pytest.raises(ProviderError, match="the key alone") as raised:
+        OpenRouterProvider(MODEL, "secret\nmore", 5, server.url)
+    assert "secret" not in str(raised.value) and not server.keys
 
 
 @pytest.mark.parametrize(
@@ -274,7 +286,9 @@ def test_retries_a_dropped_connection_but_not_a_timeout(server, monkeypatch):
             "429.*odd",
             openrouter.ATTEMPTS - 1,
         ),
-        ((503, {}, {"error": "down"}), "HTTP 503.*down", openrouter.ATTEMPTS - 1),
+        # It may have run and cost, so a paid request is not repeated after an outage.
+        ((503, {}, {"error": "down"}), "HTTP 503.*down", 0),
+        ((502, {}, {"error": {"code": 502}}), "HTTP 502", 0),
         ((401, {}, {"error": "Bearer secret"}), r"Bearer \[key\]", 0),
         ((200, {}, {"choices": []}), "no completed message", 0),
         ((200, {}, {"choices": [None]}), "no completed message", 0),

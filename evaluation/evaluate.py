@@ -90,6 +90,11 @@ class Noted:
         except (LimitReached, NoCredit) as error:
             self.limit = error
             raise
+        except ProviderError:
+            # Not an answer: a later run with more credits asks again.
+            if not getattr(self._provider, "may_pay", lambda: True)():
+                self.limit = LimitReached("the dollars given with --credits are spent", None)
+            raise
 
     def chat(self, messages: list[Message], schema: dict[str, Any]) -> str:
         before = getattr(self._provider, "spent", 0.0)
@@ -183,7 +188,10 @@ def same_setup(path: Path, setup: Case) -> None:
     """Keep what a run was made with. Raise ValueError if a later part would differ."""
     if not path.exists():
         path.write_text(json.dumps(setup, indent=1), "utf-8")
-    elif changed := [k for k, v in json.loads(path.read_text("utf-8")).items() if setup[k] != v]:
+    # A key that this code no longer writes, like "paid" before 2026-12-16, is passed over.
+    elif changed := [
+        k for k, v in json.loads(path.read_text("utf-8")).items() if setup.get(k, v) != v
+    ]:
         raise ValueError(f"changed since this run began: {', '.join(changed)}; use another --run")
 
 
@@ -635,8 +643,10 @@ def _intent(case: Case) -> Intent:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--run", default="first", help="a name; a known one is continued")
-    parser.add_argument("--credits", type=float, default=0, help="dollars that may be spent")
+    parser.add_argument("--credits", type=float, required=True, help="dollars that may be spent")
     args = parser.parse_args(argv)
+    if args.credits <= 0:
+        parser.error("--credits must be above 0: every request pays")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     try:
         frozen = benchmark.check_frozen()
@@ -647,10 +657,8 @@ def main(argv: list[str] | None = None) -> int:
         # Unlike the page, this provider pays only within --credits.
         provider, judge = OpenRouterProvider.from_env(), Model.named("EVALUATOR_MODEL")
         different(provider, judge, Model.named("BENCHMARK_MODEL"))
-        if args.credits:
-            paid = [provider, judge]
-            allow(args.credits, *paid)
-            atexit.register(lambda: print(f"Spent: ${spent(*paid):.4f}", file=sys.stderr))
+        allow(args.credits, provider, judge)
+        atexit.register(lambda: print(f"Spent: ${spent(provider, judge):.4f}", file=sys.stderr))
         setup = {
             "app": provider.identity,
             "embedding": provider.embedding,

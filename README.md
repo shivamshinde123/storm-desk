@@ -177,7 +177,7 @@ uv run --env-file .env python -m evaluation.evaluate --run mine --credits 0.75
 
 The first command makes and freezes the test set, which cost about $3.20. The second one cost about $0.50 for the
 first run or after new records, and less than $0.10 for later ones. Requests that already run
-finish, so the limit can be passed by a few cents. Without `--credits` nothing is sent, so the run cannot start.
+finish, so the limit can be passed by a few cents. Both commands refuse to start without `--credits` above 0.
 Only Claude Haiku and Sonnet models are accepted. Everything stays in `data/evaluation/`, and a stopped run continues.
 
 To check records yourself, run `uv run python -m evaluation.hand_check`. It writes

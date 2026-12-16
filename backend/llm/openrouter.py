@@ -88,6 +88,8 @@ class OpenRouterProvider:
     def __init__(
         self, model: str, key: str, timeout: float, url: str = URL, embedding_model: str = ""
     ) -> None:
+        if len(key.split()) != 1:  # a broken header error would show the key
+            raise ProviderError("set OPENROUTER_API_KEY to the key alone")
         family = MODELS.fullmatch(model)
         if not family:
             raise ProviderError(f"the model must be a Claude Haiku or Sonnet, not {model!r}")
@@ -130,8 +132,6 @@ class OpenRouterProvider:
         """Return the model in `variable`, else in APP_MODEL, else Claude Haiku 5.5."""
         model = os.environ.get(variable, "").strip() or os.environ.get("APP_MODEL", "").strip()
         key = os.environ.get("OPENROUTER_API_KEY", "").strip()
-        if len(key.split()) != 1:  # a broken header error would show the key
-            raise ProviderError("set OPENROUTER_API_KEY")
         return cls(
             model or MODEL,
             key,
@@ -228,9 +228,9 @@ class OpenRouterProvider:
                 return reply
             hint = _hint(headers)
             wait = hint or 2.0**attempt
-            # A request that was accepted and failed later can have cost something, so only a
-            # refusal before it started is repeated.
-            repeatable = status in _TEMPORARY and not (paid and "usage" in reply)
+            # A paid request is repeated only after a rate limit, which refuses it before it
+            # starts. After a dropped connection or an outage, it may have run and cost.
+            repeatable = status == 429 if paid else status in _TEMPORARY
             if not repeatable or attempt == ATTEMPTS or wait > LONGEST_WAIT:
                 break
             time.sleep(wait)
@@ -259,8 +259,9 @@ class OpenRouterProvider:
         except (OSError, ValueError, http.client.HTTPException) as error:
             # A dropped connection is worth a retry. A timeout or no network is not.
             if isinstance(getattr(error, "reason", error), _DROPPED):
-                return 502, {}, {"error": f"connection lost: {error}"}
-            raise ProviderError(f"OpenRouter request failed: {error}") from error
+                return 502, {}, {"error": "connection lost"}
+            detail = str(error).replace(self._key, "[key]")
+            raise ProviderError(f"OpenRouter request failed: {detail}") from error
         if not isinstance(reply, dict):
             raise ProviderError("OpenRouter returned an unexpected reply")
         if status != 200:

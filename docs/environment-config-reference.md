@@ -9,7 +9,7 @@ Status: the extraction settings below are implemented. Other settings are propos
 | `EXTRACTION_MODEL` | Optional model for the extraction alone, with the rules of `APP_MODEL`. It has no spending limit in the app. | None, so the extraction uses `APP_MODEL`. Used for the records: `anthropic/claude-haiku-5.5` |
 | `OPENROUTER_API_KEY` | Key for OpenRouter. Every request is paid from its credit. | Required. Never printed or committed. |
 | `OPENROUTER_TIMEOUT_SECONDS` | Limit for one hosted request | `120` |
-| `BENCHMARK_MODEL` | Model B, which labels reports and writes questions for the evaluation. A paid Claude Haiku or Sonnet model with `response_format`. It sends nothing without `--credits`. | None, needed for both evaluation commands. Used: `anthropic/claude-sonnet-5.5` |
+| `BENCHMARK_MODEL` | Model B, which labels reports and writes questions for the evaluation. A paid Claude Haiku or Sonnet model with `response_format`. Both evaluation commands need `--credits` above 0. | None, needed for both evaluation commands. Used: `anthropic/claude-sonnet-5.5` |
 | `EVALUATOR_MODEL` | Model C, which labels and reads the same material on its own, and later judges passages and summaries. Same rules, another model. | None, needed for both evaluation commands. Used: `anthropic/claude-haiku-4.5` |
 | Inference provider | OpenRouter only, paid from the key's credit, without tools or web search. Each request has a price cap a little above the list price. The owner chose paid credits on 2026-12-16, after checking with the company that the free-tools rule of the assignment allows it. | Implemented in `backend/llm/` |
 | Data and export paths | Source CSV and strict JSONL | `data/storm_reports.csv` and `data/records.jsonl`. Override with `--source` and `--export`. |

@@ -187,7 +187,7 @@ Deterministic dispatch after an LLM routing decision is intentional. Determinist
 | LangGraph for query orchestration | Explicit conditional routes, retries, shared state and per-node evaluation |
 | Single LLM planner, no multi-agent system | Sufficient for the task and easier to debug live |
 | Validated query plan compiled into SQL | Safer and more testable than unbounded model-generated queries; constrained Text-to-SQL remains an extension |
-| Free inference backend | Ollama or verified free API tier; no paid runtime dependency. While the free limit is used up, a paid Claude Haiku or Sonnet model answers unless `PAID_MODEL=none` is set (project owner, 2026-12-13) |
+| Paid OpenRouter inference | Every request is paid from the owner's OpenRouter credit with Claude Haiku or Sonnet; Ollama and free models were removed (project owner, 2026-12-16, after checking the free-tools rule with the company) |
 
 ## 4. Data contracts and storage
 

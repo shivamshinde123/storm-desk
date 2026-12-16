@@ -375,6 +375,23 @@ def test_a_run_is_not_continued_with_another_setup(tmp_path):
     evaluate.same_setup(tmp_path / "setup.json", {"app": "one"})
     with pytest.raises(ValueError, match="changed since this run began: app"):
         evaluate.same_setup(tmp_path / "setup.json", {"app": "two"})
+    # A key that runs before 2026-12-16 wrote is passed over.
+    (tmp_path / "setup.json").write_text('{"app": "one", "paid": "none"}', "utf-8")
+    evaluate.same_setup(tmp_path / "setup.json", {"app": "one"})
+
+
+@pytest.mark.parametrize("argv", [[], ["--credits", "0"]])
+def test_a_run_needs_credits(argv):
+    for command in (evaluate.main, benchmark.main):
+        with pytest.raises(SystemExit):
+            command(argv)
+
+
+def test_a_role_cannot_take_the_default_app_model(monkeypatch):
+    monkeypatch.delenv("APP_MODEL", raising=False)
+    monkeypatch.setenv("BENCHMARK_MODEL", models.MODEL)
+    with pytest.raises(ProviderError, match="no other role"):
+        Model.named("BENCHMARK_MODEL")
 
 
 class Canned(Model):
@@ -440,6 +457,12 @@ def test_remembers_a_limit_that_a_partial_answer_hides():
     with pytest.raises(LimitReached):
         noted.chat([], {})
     assert isinstance(noted.limit, LimitReached) and noted.identity
+    model = Canned(ProviderError("the question was stopped before a request that pays"))
+    model.may_pay = lambda: False  # the dollars given with --credits are spent
+    noted = evaluate.Noted(model)
+    with pytest.raises(ProviderError):
+        noted.chat([], {})
+    assert isinstance(noted.limit, LimitReached)  # so the run stops instead of saving an error
 
 
 def test_a_list_needs_the_same_values_from_both_models():

@@ -502,8 +502,10 @@ def check_frozen() -> dict[str, Any]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--sample", type=int, help="only the first reports, to try the models")
-    parser.add_argument("--credits", type=float, default=0, help="dollars that may be spent")
+    parser.add_argument("--credits", type=float, required=True, help="dollars that may be spent")
     args = parser.parse_args(argv)
+    if args.credits <= 0:
+        parser.error("--credits must be above 0: every request pays")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     if (WORK / FROZEN).exists():
         print("The benchmark is frozen. Delete data/evaluation/frozen.json to make another one.")

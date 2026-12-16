@@ -17,6 +17,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from backend.llm.openrouter import (
+    MODEL,
     MODELS,
     LimitReached,
     Message,
@@ -185,7 +186,11 @@ class Model(OpenRouterProvider):
     def named(cls, variable: str) -> "Model":
         model, key = os.environ.get(variable, "").strip(), os.environ.get("OPENROUTER_API_KEY", "")
         others = {"APP_MODEL", "BENCHMARK_MODEL", "EVALUATOR_MODEL"} - {variable}
-        if not model or model in {os.environ.get(name, "").strip() for name in others}:
+        # An unset APP_MODEL is the app's default model.
+        taken = {os.environ.get(name, "").strip() for name in others}
+        if "APP_MODEL" in others and not os.environ.get("APP_MODEL", "").strip():
+            taken.add(MODEL)
+        if not model or model in taken:
             raise ProviderError(f"set {variable} to a model that has no other role")
         if not MODELS.fullmatch(model):
             raise ProviderError(f"{variable} must be a Claude Haiku or Sonnet model")
