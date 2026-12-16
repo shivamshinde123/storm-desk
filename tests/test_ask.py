@@ -662,10 +662,24 @@ SPRING = [where("date", "gte", "2025-03-01"), where("date", "lt", "2025-05-01")]
          False),
         ("How many deaths were recorded in tornado report SD-0001?",
          [where("id", "eq", "SD-0001")], True),
+        # Only a hybrid plan can describe the second part, so here "flood" limits the count.
         ("How many reports record damaged roads, and what role did flood water play?",
-         [where("damaged", "eq", "roads")], True),
+         [where("damaged", "eq", "roads")], False),
         ("Was SD-0001 worse than the other reports?", [where("id", "eq", "SD-0001")], False),
         ("Was SD-0001 worse than all the others?", [where("id", "eq", "SD-0001")], False),
+        ("Was report 1 deadlier than all of the other reports?", [where("id", "eq", "SD-0001")],
+         False),
+        ("How many tornado reports had no deaths?",
+         [where("event_type", "ne", "Tornado"), where("deaths", "eq", 0)], False),
+        ("How many tornado reports are there?", [where("event_type", "in", ["Tornado", "Hail"])],
+         False),
+        ("How many tornado and hail reports are there?",
+         [where("event_type", "in", ["Tornado", "Hail"])], True),
+        ("How many tornado reports were there excluding SD-0001?", [where("id", "ne", "SD-0001")],
+         False),
+        ("How many reports were not tornadoes?", [where("event_type", "eq", "Tornado")], False),
+        ("How many thunderstorm\u2011wind reports are there?", [], False),
+        ("List each report ID and its event, for tornadoes only. What a list!", [], False),
         ("Were roads in SD-0001 hit harder than other infrastructure?",
          [where("id", "eq", "SD-0001")], True),
     ],
@@ -865,6 +879,44 @@ def test_ranked_sample_is_labeled(prepared, monkeypatch):
     assert "1 of 5 reports" in answer.limitations[0]
 
 
+@pytest.mark.parametrize(
+    ("question", "plan", "accepted"),
+    [
+        ("Which event type had the most reports other than tornadoes?",
+         {"operation": "count_reports", "group_by": ["event_type"], "sort": "desc", "limit": 1},
+         False),
+        ("Which event type had the most reports?",
+         {"operation": "count_reports", "group_by": ["event_type"], "sort": "desc", "limit": 1},
+         True),
+        ("What was the largest hail in hail reports?",
+         {"operation": "maximum", "metric": "hail_size_in"}, False),
+        ("What was the largest hail in Texas?",
+         {"operation": "maximum", "metric": "hail_size_in", "filters": [where("state", "eq", "Texas")]},
+         True),
+        ("What was the highest wind speed in the Thunderstorm Wind category?",
+         {"operation": "maximum", "metric": "wind_speed_mph"}, False),
+    ],
+)
+def test_a_measure_or_group_covers_an_event_only_where_the_question_allows(
+    prepared, question, plan, accepted
+):
+    plan = PLAN | plan
+    if accepted:
+        assert ask(question, prepared, Script(plan)).route == "analytical"
+    else:
+        with pytest.raises(PlanError, match="Tornado|Hail|Thunderstorm Wind"):
+            ask(question, prepared, Script(plan, plan))
+
+
+def test_the_description_of_a_hybrid_question_names_no_event_to_filter(prepared):
+    plan = PLAN | HYBRID | {"operation": "count_reports", "metric": None,
+                            "filters": [where("damaged", "eq", "homes")]}
+    for question in ("How many reports recorded damaged homes? What role did flood water play?",
+                     "How many reports recorded damaged homes, and how did floods matter?"):
+        answer = ask(question, prepared, Script(plan, claims(("T-1", "destroyed two homes"))))
+        assert answer.route == "hybrid"
+
+
 def test_a_group_by_a_field_of_the_event_selects_the_event(prepared):
     plan = PLAN | {"operation": "sum", "metric": "deaths", "group_by": ["tornado_rating"]}
     assert ask("Total deaths for each tornado rating?", prepared, Script(plan)).route == "analytical"
@@ -887,8 +939,22 @@ def test_an_answer_says_which_words_of_the_question_the_passages_leave_open(prep
         shown = run(prepared, claims(("T-1", "destroyed two homes"), missing=bad),
                     question=question, **plan)
         assert "do not answer" not in shown.answer and shown.status == "answerable"
-    reply = {"claims": [{"report_id": "T-1", "quote": "destroyed two homes"}]}
-    assert run(prepared, reply, question=question, **plan).status == "answerable"
+    for reply in ({"claims": [{"report_id": "T-1", "quote": "destroyed two homes"}]},
+                  claims(("T-1", "destroyed two homes"), missing=[])):
+        assert run(prepared, reply, question=question, **plan).status == "answerable"
+
+
+@pytest.mark.parametrize(
+    ("missing", "typed", "shown"),
+    [
+        ("who paid", "İdaho: who paid?", "who paid"),
+        ("aid", "Who paid?", None),  # only whole words
+        ("what about the evacuation", "And what else?", None),  # words of a rewritten follow-up
+        ("WHO PAID", "What broke, and who paid?", "who paid"),
+    ],
+)
+def test_only_whole_words_that_the_user_typed_are_shown_as_left_open(missing, typed, shown):
+    assert ask.__globals__["_gap"](missing, typed) == shown
 
 
 def test_search_miss_still_reads_reports_before_abstaining(prepared):

@@ -46,16 +46,22 @@ _EVENT_FIELDS = {
     "Strong Wind": "wind_speed_mph",
     "Thunderstorm Wind": "wind_speed_mph",
 }
-_COHORT = re.compile(r"\s*(?:reports?|events?)\b", re.I)
+_COHORT = re.compile(r"[\s-]*(?:reports?|events?|categor(?:y|ies)|types?)\b", re.I)
+_HYPHENS = re.compile("[\u2010-\u2015\u2212]")
 # The description of a hybrid question, as in "and what role did flood water play?"
-_DESCRIPTION = re.compile(r",?\s+and\s+(?:what|how|why|who|where|which|describe)\b", re.I)
+_DESCRIPTION = re.compile(
+    r"(?:,?\s+and\s+|[?.!]\s+)(?:what|how|why|who|where|which|describe)\b", re.I
+)
 _OTHERS = re.compile(
-    r"\bthan (?:all )?(?:the )?(?:others|rest|other (?:\w+ )?(?:reports|ones|storms|events))\b",
+    r"\bthan (?:all )?(?:of )?(?:the )?"
+    r"(?:others|rest|other (?:\w+ )?(?:reports|ones|storms|events))\b",
     re.I,
 )
 _EXCLUDES = (
     r"outside(?: of)?|except(?: for| in)?|excluding|other than|besides|apart from|not (?:in|from)"
 )
+# "Other than tornadoes", "excluding the hail" and "non-tornado" exclude the event that follows.
+_EXCLUDED = re.compile(rf"\b(?:{_EXCLUDES}|not|non)[\s-]+(?:the\s+)?$", re.I)
 _NEGATIVE = re.compile(rf"\b(?:{_EXCLUDES}|no|not|non|without|never|else|exclude)\b|n['’]t\b", re.I)
 _GROUP = re.compile(
     r"(?:percent(?:age)?|%|share|proportion|fraction) of (.*?)\b(?:ha[ds]|have|were|was|are|is|did"
@@ -332,7 +338,10 @@ def check_conditions(query: Query, question: str, first: dt.date, last: dt.date)
     reference = re.search(r"\bsame [\w ]+ as (?:\w+ ){0,3}SD-\d", question, re.I) or (
         plan.route != "retrieval" and _OTHERS.search(question)
     )
-    if reference and len(set(re.findall(r"\bSD-\d+\b", question.upper()))) == 1:
+    named_ids = set(re.findall(r"\bSD-\d+\b", question.upper())) | {
+        f"SD-{int(n):04d}" for n in re.findall(r"\breport (?:id )?#?(\d+)\b", question, re.I)
+    }
+    if reference and len(named_ids) == 1:
         raise ValueError(
             "no filter can compare with another report; use unsupported with "
             "unmodeled_calculation"
@@ -386,26 +395,39 @@ def check_conditions(query: Query, question: str, first: dt.date, last: dt.date)
 
 
 def _check_events(query: Query, question: str) -> list[str]:
-    """Return the events that a calculation names and that its plan neither selects nor excludes."""
-    items = [*query.filters, *query.percentage_of]
-    if any(item.field == "id" for item in items) or "event_type" in query.plan.group_by:
-        return []  # the reports are already chosen, or every event is shown
-    calculation = _DESCRIPTION.split(question, maxsplit=1)[0]
-    found = [(m, name) for name, word in _EVENTS.items() for m in word.finditer(calculation)]
-    # "Flood" in "flash flood" is not named on its own.
-    named = {
-        name: m
-        for m, name in found
-        if not any(o.start() <= m.start() and m.end() <= o.end() and o[0] != m[0] for o, _ in found)
-    }
-    chosen = {v for item in items if item.field == "event_type" for v in _values(item)}
-    used = {item.field for item in items} | {query.plan.metric, *query.plan.group_by} - {None}
-    return [
-        name
-        for name, m in named.items()
-        if name not in chosen
-        and not (_EVENT_FIELDS.get(name) in used and not _COHORT.match(calculation, m.end()))
-    ]
+    """Return the events that a calculation names and its plan leaves out or turns around.
+
+    Raise ValueError for an event value that the question does not name.
+    """
+    plan, items = query.plan, [*query.filters, *query.percentage_of]
+    if any(item.field == "id" and item.op in ("eq", "in") for item in query.filters):
+        return []  # the reports are already chosen
+    text = _HYPHENS.sub("-", question)
+    if plan.route == "hybrid":
+        text = _DESCRIPTION.split(text, maxsplit=1)[0]
+    found = [(m, name) for name, word in _EVENTS.items() for m in word.finditer(text)]
+    events = [item for item in items if item.field == "event_type"]
+    kept = {v for item in events if item.op in ("eq", "in") for v in _values(item)}
+    dropped = {v for item in events if item.op == "ne" for v in _values(item)}
+    used = {item.field for item in items} | {plan.metric, *plan.group_by} - {None}
+    missing, named = [], set()
+    for m, name in found:
+        if any(o.start() <= m.start() and m.end() <= o.end() and o[0] != m[0] for o, _ in found):
+            continue  # "Flood" in "flash flood" is not named on its own
+        named.add(name)
+        if _EXCLUDED.search(text[: m.start()]):
+            ok = name in dropped
+        else:
+            measure = _EVENT_FIELDS.get(name) in used and not _COHORT.match(text, m.end())
+            ok = name in kept or "event_type" in plan.group_by or measure
+        if not ok and name not in missing:
+            missing.append(name)
+    # "Tornado reports" with Tornado and Hail counts hail reports too.
+    for value in sorted(kept - named) if named else []:
+        words = re.findall(r"[a-z]{4,}", value.lower())
+        if not any(re.search(rf"\b{word}", text, re.I) for word in words):
+            raise ValueError(f"the question does not name {value}; leave it out of event_type")
+    return missing
 
 
 def _values(item: Condition) -> list:

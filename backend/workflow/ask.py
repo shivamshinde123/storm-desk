@@ -217,8 +217,8 @@ def _read(
             return Reading(read, [], dropped, error)
         try:
             data = json.loads(reply)
-            if isinstance(data, dict):
-                data.setdefault("missing", None)  # the quotes are still good without it
+            if isinstance(data, dict) and not isinstance(data.get("missing"), str):
+                data["missing"] = None  # the quotes are still good without it
             parsed = Claims.model_validate(data)
         except ValueError as error:
             found = [describe_problem(error)]
@@ -227,8 +227,7 @@ def _read(
             # An empty list means "not described" only at first. After a failed check it may
             # just be the model giving up on its quotes, which is not evidence of absence.
             if valid or not (found or dropped):
-                missing = _gap(parsed.missing, question) if valid else None
-                return Reading(read, valid, len(found), None, missing)
+                return Reading(read, valid, len(found), None, parsed.missing)
             dropped = len(found)
         messages += [
             {"role": "assistant", "content": reply},
@@ -242,27 +241,25 @@ def _read(
     return Reading(read, [], dropped, EvidenceError("no quote passed the evidence checks"))
 
 
-def _gap(missing: str | None, question: str) -> str | None:
-    """Return the words of the question that the passages leave open, as the user wrote them.
+def _gap(missing: str | None, typed: str) -> str | None:
+    """Return the whole words that the user typed and the passages leave open, or None.
 
-    Anything else would be the model's own words, which can state a fact that no quote shows.
+    Anything else would be words of the model, or of a rewritten follow-up, which can state a
+    fact that no quote shows.
     """
     words = " ".join((missing or "").split()).strip(" .,;:!?\"'“”")
-    plain = " ".join(question.split())
-    at = plain.lower().find(words.lower())
-    if not words or at < 0 or len(words) > MAX_MISSING or len(words) >= len(plain.rstrip("?.! ")):
+    plain = " ".join(typed.split())
+    if not words or len(words) > MAX_MISSING or len(words) >= len(plain.rstrip("?.! ")):
         return None
-    return plain[at : at + len(words)]
+    pattern = r"(?<!\w)" + r"\s+".join(map(re.escape, words.split())) + r"(?!\w)"
+    match = re.search(pattern, plain, re.I)
+    return match[0] if match else None
 
 
-def _passages(reading: Reading) -> str:
-    """Return the quoted passages, and the part of the question that they leave open."""
-    text = "\n".join(
-        f"- {claim.report_id}: “{' '.join(claim.quote.split())}”" for claim in reading.claims
-    )
-    if reading.missing:
-        text += f"\nThe passages above do not answer: “{reading.missing}”."
-    return text
+def _passages(claims: Sequence[Claim], gap: str | None = None) -> str:
+    """Return the quoted passages, and the words of the question that they leave open."""
+    text = "\n".join(f"- {claim.report_id}: “{' '.join(claim.quote.split())}”" for claim in claims)
+    return f"{text}\nThe passages above do not answer: “{gap}”." if gap else text
 
 
 def _claim_evidence(claims: Sequence[Claim]) -> list[Evidence]:
@@ -322,7 +319,9 @@ def _retrieve(
     connection: duckdb.DuckDBPyConnection,
     prepared: store.Prepared,
     provider: Provider,
+    typed: str,
 ) -> dict[str, Any]:
+    """`typed` is what the user wrote, which differs from `question` for a follow-up."""
     cohort = engine.select_cohort(connection, query.filters)
     # Reading the text can settle what extraction left open, so keep those reports in.
     eligible = sorted([*cohort.matching, *cohort.undetermined])
@@ -348,8 +347,9 @@ def _retrieve(
             "ranked search. Other relevant reports may exist."
         )
     if reading.claims:
-        status = "partially_answerable" if reading.missing else "answerable"
-        answer = f"The reports say:\n{_passages(reading)}"
+        gap = _gap(reading.missing, typed)
+        status = "partially_answerable" if gap else "answerable"
+        answer = f"The reports say:\n{_passages(reading.claims, gap)}"
         notes += _dropped_note(reading)
     else:
         status = "unanswerable"
@@ -423,7 +423,7 @@ def _analyze(
             )
         if reading.claims:
             # The model sees no result, so what it misses can be the calculated part.
-            answer += f"\n\nThe reports say:\n{_passages(reading._replace(missing=None))}"
+            answer += f"\n\nThe reports say:\n{_passages(reading.claims)}"
             sources += _claim_evidence(reading.claims)
             contributing = sorted({*contributing, *(c.report_id for c in reading.claims)})
             notes += _dropped_note(reading)
@@ -453,6 +453,7 @@ def _run(
     connection: duckdb.DuckDBPyConnection,
     prepared: store.Prepared,
     provider: Provider,
+    typed: str,
 ) -> dict[str, Any]:
     query = make_query(question, connection, provider)
     plan = query.plan
@@ -464,8 +465,10 @@ def _run(
             "answer": render.UNSUPPORTED[plan.unsupported_reason],
         }
     else:
-        run = _retrieve if plan.route == "retrieval" else _analyze
-        outcome = run(question, query, connection, prepared, provider)
+        if plan.route == "retrieval":
+            outcome = _retrieve(question, query, connection, prepared, provider, typed)
+        else:
+            outcome = _analyze(question, query, connection, prepared, provider)
         outcome["limitations"] = [*query.notes, *outcome["limitations"]]
     return {"route": plan.route} | outcome
 
@@ -491,9 +494,10 @@ def ask(
         try:
             if _SMALL_TALK.fullmatch(question):
                 raise NeedsClarification(HINT)
+            typed = question
             if history:
                 question = standalone(question, history, connection, provider)
-            outcome = _run(question, connection, prepared, provider)
+            outcome = _run(question, connection, prepared, provider, typed)
         except NeedsClarification as need:
             outcome = {
                 "route": "clarification",
