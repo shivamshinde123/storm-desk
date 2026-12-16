@@ -211,9 +211,8 @@ main {
   padding: 0.5rem 1.5rem 3rem;
 }
 
-/* Wide tables scroll inside their frame, also in the closed-at-first section. */
-section,
-details.reports {
+/* Wide tables scroll inside their frame. */
+section {
   min-width: 0;
 }
 
@@ -1052,20 +1051,6 @@ nav {
   color: var(--ash);
   font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
-}
-
-/* The reports that might also match, closed at first. */
-details.reports > summary {
-  margin-left: -0.625rem;
-}
-
-details.reports[open] > summary {
-  margin-bottom: 0.25rem;
-  color: var(--ink);
-}
-
-details.reports > .note {
-  margin-bottom: 0.25rem;
 }
 
 /* --- Report viewer --- */

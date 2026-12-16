@@ -238,3 +238,13 @@ Claude Code Opus 5.5 High implemented this issue directly in the project thread.
 > I don't want to use Ollama or free credits of OpenRouter. I want to directly use my credits that are present in OpenRouter.
 
 > I have confirmed with the HR so no problem there.
+
+## GitHub issue #53 · Reports left out, open again
+
+Claude Code Opus 5.5 High implemented this issue directly in the project thread.
+
+> also are we not showing the excluded data like before?
+
+> yes please
+
+GPT-6.2 Sol High reviewed it once. It found that the table kept its page and sort between answers, and that the moved focus had no outline. Both were fixed.

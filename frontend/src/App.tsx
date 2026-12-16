@@ -39,7 +39,6 @@ export function App() {
   const [waiting, setWaiting] = useState<{ question: string; alone?: boolean; error?: string }>();
   const [draft, setDraft] = useState("");
   const [viewed, setViewed] = useState<{ id: string; cited: Evidence[] }>();
-  const [leftOutOpen, setLeftOutOpen] = useState(false);
   const request = useRef<AbortController>(null);
   const opener = useRef<HTMLElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -86,7 +85,6 @@ export function App() {
       const answer = await postQuestion(question, history, controller.signal);
       if (controller.signal.aborted) return;
       setTurns([...turns, { asked: question, alone, answer }]);
-      setLeftOutOpen(false);
       setWaiting(undefined);
       if (answer.status === "needs_clarification") input.current!.focus();
       if (!reports) load();
@@ -143,12 +141,10 @@ export function App() {
   }
 
   function showLeftOut() {
-    setLeftOutOpen(true);
     // Move the focus too, so that the next Tab reaches the reports and not the conversation.
-    requestAnimationFrame(() => {
-      document.getElementById("left-out")?.scrollIntoView({ block: "start" });
-      document.querySelector<HTMLElement>("#left-out > summary")?.focus({ preventScroll: true });
-    });
+    const section = document.getElementById("left-out")!;
+    section.scrollIntoView({ block: "start" });
+    section.focus({ preventScroll: true });
   }
 
   const legend = used.size < total && (
@@ -352,32 +348,29 @@ export function App() {
         </section>
 
         {leftOut.length > 0 && (
-          <details
+          <section
             key={matched!.trace_id}
             id="left-out"
-            className="reports more"
-            open={leftOutOpen}
-            onToggle={(event) => setLeftOutOpen(event.currentTarget.open)}
+            className="reports"
+            aria-labelledby="left-out-title"
+            aria-busy={loading}
+            tabIndex={-1}
           >
-            <summary>
-              <svg viewBox="0 0 10 10" aria-hidden="true">
-                <path d="m3.5 2 3 3-3 3" />
-              </svg>
-              <span id="left-out-title">Reports that might also match ({leftOut.length})</span>
-            </summary>
-            <p className="note">
-              These may match too, but a value that the question needs is missing. Unless you sort the
-              table, those whose text may still mention it come first. Open a report to check it.
-            </p>
             <ReportTable
               name="left-out-title"
+              title={
+                <>
+                  Reports left out <span className="count">{leftOut.length}</span>
+                </>
+              }
+              note="These may match too, but a value that the question needs is missing. Unless you sort the table, those whose text may still mention it come first. Open a report to check it."
               rows={leftOut}
               used={new Set(leftOut.map((row) => row.id))}
               cited={cited}
               selected={viewed?.id}
               onOpen={openReport}
             />
-          </details>
+          </section>
         )}
       </main>
       {viewed && <ReportViewer {...viewed} onClose={closeReport} />}
