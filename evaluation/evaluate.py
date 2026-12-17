@@ -563,6 +563,8 @@ def extraction_report(gold: dict[str, Row], app: dict[str, Row], labelled: int) 
     macro, score = macro_f1(event), f1(hits, found, wanted)
     return "\n\n".join(
         [
+            "The project owner checked every record by hand, so the records are the truth. This "
+            "compares the AI labels, which wrote the questions, with them. "
             f"Reports with labels of both models: {labelled} of {len(gold)}",
             table(
                 [
@@ -602,7 +604,7 @@ def question_report(
         right = sum(a["route"] in ROUTES[category] for _, a in group)
         status = sum(a["status"] == c["status"] for c, a in group)
         plans = used = ends = judged = "-"
-        end: dict[str, bool] = {}
+        good: dict[str, bool] = {}
         if category in CALCULATED:
             own = {c["id"]: outcome_json(reference.calculate(_intent(c), app)) for c, _ in group}
             good = {c["id"]: correct(a, _intent(c), own[c["id"]]) for c, a in group}
@@ -618,13 +620,12 @@ def question_report(
                 sums["exact"] += one[0] == one[1] == one[2]
             for case, _ in group:
                 key = case["id"]
-                if not end[key]:
-                    why = "other records" if good[key] else "other calculation"
-                    failed.append((key, case["question"], f"wrong result: {why}"))
+                if not good[key]:  # the owner's checked records are the truth
+                    failed.append((key, case["question"], "wrong result"))
         if category in ("text", "both"):
             # The judge does not check numbers, so a wrong one keeps the answer incomplete.
             full = [
-                verdicts[c["id"]]["answers"] == "yes" and end.get(c["id"], True)
+                verdicts[c["id"]]["answers"] == "yes" and good.get(c["id"], True)
                 for c, _ in group
                 if c["id"] in verdicts
             ]
@@ -649,9 +650,9 @@ def question_report(
                 "Cases",
                 "Route",
                 "Status",
-                "Right calculation",
-                "Same reports",
                 "Right result",
+                "Same reports",
+                "Same as AI labels",
                 "Judged complete",
             ],
             rows,
@@ -665,8 +666,8 @@ def question_report(
     calculated = sums["calculated"]
     main_rows = [
         ("Right kind of answer (route)", sums["routes"], len(cases)),
-        ("Right calculation", sums["good"], calculated),
-        ("Right result", sums["end"], calculated),
+        ("Right result (checked records)", sums["good"], calculated),
+        ("Same result as the AI labels", sums["end"], calculated),
         ("Filters, precision", sums["hits"], sums["found"]),
         ("Filters, recall", sums["hits"], sums["wanted"]),
         ("Questions with exactly the right filters", sums["exact"], calculated),

@@ -262,3 +262,13 @@ Claude Code Opus 5.5 High implemented this directly in the project thread, from 
 > Saying that you'll just update the inputs that I have given for records.jsonl and won't run the extraction again because that can give different values the second time. You'll push that records.jsonl to GitHub, right?
 
 > keep it out of GitHub, go ahead with the fixes
+
+## GitHub issue #47 · 210-question evaluation, finished
+
+Claude Code Opus 5.5 High wrote the set and the scoring on 2026-12-14, and finished the issue after the owner's hand check.
+
+> stop for now. let's look at cause after some time. save the results for now to use later.
+
+> Now let's start with the evaluation and complete it
+
+> use my checked records as truth, spend up to $1
