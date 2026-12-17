@@ -289,6 +289,19 @@ These decisions replace the ones above that keep Ollama as the default, offer fr
 | Use the computer's own font and remove Inter. | The new reference uses the system font, and one package less is installed. | The text looks wrong on a common system. |
 | Show `Reports left out` as an open section again, not as a closed `Reports that might also match` (issue #53). | The project owner missed the open section. A closed section hides reports that the answer could not check. | The page grows too long. |
 
+## 2026-12-16 the owner's check of all 300 records (issue #38)
+
+| Decision | Reasoning | Revisit if |
+| --- | --- | --- |
+| Correct the 14 wrong values by hand, and do not extract again. | The owner confirmed 2,711 values. A new run could change them. `backend/ingestion/correct.py` checks every quote and keeps the audit in step. | The prompt or the model changes. |
+| Keep `records.jsonl` and the correction file out of GitHub. | Both quote the reports. The commit lists the changed fields, not the text. | The assessor allows publishing the reports. |
+| Local wind damage without a named cause stays Thunderstorm Wind. Wind over a wide area or for hours without a thunderstorm is High Wind from 58 mph, otherwise Strong Wind. | The prompt already says so. SD-0145 broke it and became High Wind. | Graders expect another reading. |
+| One event type per report: the one the report is mainly about. Other events stay in the text that the app searches. | The assignment has one `event_type`. Mudslide after thunderstorm rain is Debris Flow, hail with some wind is Hail. | The assignment allows several types. |
+| Keep the three hail conversions of the assignment. A larger size that cannot be converted leaves the field empty. | Mapping "ping pong ball" or "DVD" to a size would be a conversion that the assignment does not give. Confirms D-17. | The assessor allows nearest sizes. |
+| "No damage" leaves dollars empty, and costs such as firefighting are not property damage. | A denial is not a measured $0, and zeros would lower every average. The wildfire costs in SD-0075, SD-0175 and SD-0193 follow D-18. | The owner wants $0. |
+| Several tornado ratings: the highest for the report's own county. `EF-U` stays empty. | County entries describe their own part of the track (SD-0273: EF0 in Polk County, EF1 elsewhere). The assignment lists EF0 to EF5 only. | Another rule is wanted. |
+| Burned land, such as acres of grass, is not damage. | It is no property that an insurer covers, and no damage category fits it. | The owner wants it under `other`. |
+
 ## Open questions for discussion
 
 | ID | Ambiguity or tension | Working interpretation and confirmation needed |

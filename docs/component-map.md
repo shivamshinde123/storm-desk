@@ -51,6 +51,7 @@ flowchart TD
 | CSV loader and extraction runner (`backend/ingestion/load.py`, `extract.py`) | Parse source columns, preserve narrative text, and request raw candidates and evidence from model A. |
 | Normalizer and validators (`backend/ingestion/normalize.py`) | Apply PDF-only conversion, evidence/enum validation, and report-level selection. Flag ambiguous or failed fields. |
 | Export and artifact preparation (`backend/ingestion/prepare.py`) | Produce strict `records.jsonl`, validate coverage, and publish the DuckDB table and search index as one set. |
+| Hand corrections (`backend/ingestion/correct.py`) | Change single fields of `records.jsonl` and their audit entries after a person's check, with quotes that must stand in the report, without asking a model again. |
 | Prepared store (`backend/store.py`) | Define and build the table, and open a set only if its hashes, code version and report IDs match. Also used at runtime. |
 | Lexical index (`backend/retrieval/lexical.py`) | Build, store and search BM25 over original narratives, restricted to eligible IDs. Also used at runtime. |
 | Benchmark (`evaluation/benchmark.py`, `models.py`) | Models B and C label all reports and read all questions on their own. Accept what both reach, quarantine the rest, and freeze the files. |

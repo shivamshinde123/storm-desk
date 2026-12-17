@@ -248,3 +248,17 @@ Claude Code Opus 5.5 High implemented this issue directly in the project thread.
 > yes please
 
 GPT-6.2 Sol High reviewed it once. It found that the table kept its page and sort between answers, and that the moved focus had no outline. Both were fixed.
+
+## GitHub issue #38 · Corrections after the owner's check
+
+Claude Code Opus 5.5 High implemented this directly in the project thread, from the owner's CSV of 2,738 marked values.
+
+> I completed the manual analysis. First of all list down all the issues that I have mentioned and let's discuss it from there
+
+> We can fix A and B but tell me: what decisions do you need me for C and D?
+
+> go with your recommendations for all of them
+
+> Saying that you'll just update the inputs that I have given for records.jsonl and won't run the extraction again because that can give different values the second time. You'll push that records.jsonl to GitHub, right?
+
+> keep it out of GitHub, go ahead with the fixes
