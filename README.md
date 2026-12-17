@@ -4,8 +4,9 @@ Storm Desk answers questions about 300 storm reports for an insurance underwrite
 English, such as "Which state has the most tornado reports?", and get an answer that cites the reports
 it comes from.
 
-A model reads each report once and turns it into a record with checked values: event type, place, date,
-wind speed, hail size, deaths, injuries, damage and what was damaged. When you ask a question, a model only
+The CSV gives each report's state, county, date, time and text. A model reads the text, then reads it a second
+time to check itself, and turns it into a record of checked values: event type, wind speed, hail size, tornado
+rating, deaths, injuries, damage in dollars and what was damaged. When you ask a question, a model only
 works out what you mean and picks quotes. SQL and Python calculate every number, so a count or a maximum
 is always exact for the reports it used.
 
@@ -14,19 +15,20 @@ See [docs/](docs/) for the design, [docs/EVALUATION.md](docs/EVALUATION.md) for 
 
 ## Features
 
-- **Questions in plain English.** Counts, totals, averages, percentages, highest and lowest values and lists,
-  filtered or grouped by state, county, month, event type, tornado rating or any measured value.
+- **Questions in plain English.** Counts, totals, averages, percentages, highest and lowest values and lists.
+  They can be filtered by any value, and grouped by state, county, month, event type, tornado rating or what
+  was damaged.
 - **Follow-ups.** "What about Texas?" builds on the earlier question. If a follow-up can mean two things, the
-  app asks which one you meant. Each answer shows how the question was understood, with a button to ask it
-  again on its own.
+  app asks which one you meant. When a follow-up was rewritten, the answer shows how it was understood, with a
+  button to ask it again on its own.
 - **Exact numbers.** The model writes a typed plan, code checks it against the question, and DuckDB runs it.
-  The filters used are shown under every answer.
-- **Sources you can check.** Every answer lists its report IDs and quotes. Opening a source shows the
+  The filters used are shown under the answer.
+- **Sources you can check.** Answers list the reports they used, and quotes where the text matters. Opening a source shows the
   original report with the supporting words marked.
 - **Honest gaps.** If the reports do not hold the fact, such as insurance payouts, the app says so instead of
   guessing. It also says how many matching reports did not state the value it needed.
-- **Table and map.** The matching reports are shown in a sortable table and on a map of countries and US
-  states. Before the first question they show all 300. Reports that may match but lack a value the
+- **Table and map.** The matching reports are shown in a sortable table, and those with usable coordinates on
+  a map of countries and US states. Before the first question the table shows all 300. Reports that may match but lack a value the
   question needs are listed separately, so you can check them.
 - **Search by words and by meaning.** Text search finds the words used. Search by meaning, if it is turned
   on, also finds reports that say the same thing in other words.
@@ -43,10 +45,12 @@ and Sonnet models are accepted for the steps that use Claude; other models are r
 | Extract the 300 reports into records | `EXTRACTION_MODEL`, else `APP_MODEL` | Claude Haiku 5.5 (`anthropic/claude-haiku-5.5`) | about $0.55 for all 300, once |
 | Answer questions: rewrite follow-ups, write the plan, pick quotes | `APP_MODEL` | Claude Haiku 5.5, the default when not set | about $0.0005 a question |
 | Search by meaning: embed the reports and each question | `EMBED_MODEL` | NVIDIA Nemotron 3.5 Embed 1B (`nvidia/nemotron-3.5-embed-1b`) | about $0.01 for all 300 |
-| Evaluation B: label all reports and write the test questions | `BENCHMARK_MODEL` | Claude Sonnet 5.5 (`anthropic/claude-sonnet-5.5`) | about $3.20 for the test set, once |
-| Evaluation C: label the reports again without seeing B's work, check the questions, and judge the answers | `EVALUATOR_MODEL` | Claude Haiku 4.5 (`anthropic/claude-haiku-4.5`) | about $0.56 for a run of 210 questions |
+| Evaluation B: label all reports and write the test questions | `BENCHMARK_MODEL` | Claude Sonnet 5.5 (`anthropic/claude-sonnet-5.5`) | with C, about $3.20 for the test set, once |
+| Evaluation C: label all reports too, check the questions, and judge the answers | `EVALUATOR_MODEL` | Claude Haiku 4.5 (`anthropic/claude-haiku-4.5`) | about $0.56 for a run of 210 questions, with $0.13 of it for the app's answers |
 
-The evaluation needs three different models so that no model grades its own work. The prompts are in
+The evaluation needs three different models so that no model grades its own work. B and C first label every
+report without seeing each other's work. Where they disagree, each reads the report again with the other's
+answer as a hint. The prompts are in
 [prompts/](prompts/). The assignment asks for free tools; the project owner checked with the company that
 paid credits are fine, and chose them for speed and quality, so the app has no free or local option.
 
@@ -55,7 +59,7 @@ paid credits are fine, and chose them for speed and quality, so the app has no f
 You need:
 
 - [uv](https://docs.astral.sh/uv/) (Python 3.12 or later)
-- Node.js 22.12 or later, with npm
+- Node.js 22.18 or later, with npm (the page's tests run TypeScript directly)
 - An OpenRouter account with credit, and an [API key](https://openrouter.ai/settings/keys)
 - The supplied `storm_reports.csv`, and `records.jsonl` if you have the extracted records
 
@@ -76,7 +80,8 @@ uv run --env-file .env python -m backend
 
 Open <http://127.0.0.1:8000>. The command installs what is missing, prepares the data if needed, builds the
 page and serves the page and the API on one address. The first start takes up to a minute, later ones a few
-seconds. It never starts an extraction. Stop it with Ctrl+C.
+seconds. It never starts an extraction. If `EMBED_MODEL` is set, preparing the data sends all 300 report texts
+to OpenRouter, for about $0.01. Stop it with Ctrl+C.
 
 Without a `.env` file, leave out `--env-file .env`: the reports can be browsed, but questions need the key.
 
@@ -166,25 +171,33 @@ uv run python -m backend.ingestion.prepare --check
 
 The first command validates the records and builds the DuckDB database and search index in
 `data/generated/prepared/`. The second only checks what is there. Run `--from-export` again after changing the
-CSV, the records, `EMBED_MODEL`, `backend/store.py` or `backend/retrieval/lexical.py`; older data is refused
-until then.
+CSV, the records, `backend/store.py` or `backend/retrieval/lexical.py`; older data is refused until then.
 
-Search by meaning is on when `EMBED_MODEL` is set (it is in `.env.example`). Questions need the same
-`EMBED_MODEL` as the prepared data. Without it, or if it fails, the app picks reports by words alone and says
-so in the answer. On four reworded test queries, word search found 12 of 37 relevant reports and the combined
+Search by meaning is on when `EMBED_MODEL` is set (it is in `.env.example`). After setting or changing it, run
+`--from-export` again, which costs about $0.01. Until then, or if the embedding fails, the app picks reports by
+words alone, and says so where that can change the answer. On four reworded test queries, word search found 12 of 37 relevant reports and the combined
 search found 23.
 
 ### Correct single values
 
-List the corrections in a JSON file in `data/`, then rebuild the data:
+This needs the audit file that the extraction wrote, `data/generated/prepared/extraction_audit.jsonl`, next to
+`data/records.jsonl`. List the corrections in a JSON file in `data/`, then rebuild the data:
 
 ```sh
 uv run python -m backend.ingestion.correct data/corrections.json
 uv run --env-file .env python -m backend.ingestion.prepare --from-export
 ```
 
-Each entry is `{"id", "field", "value", "quote"}`. For `damaged`, `value` is the complete new list of
-`{"value", "quote"}` entries. Every quote must stand in the report. The files are backed up first.
+The file is a list. For `damaged`, `value` is the complete new list, with a quote in each entry:
+
+```json
+[
+  {"id": "SD-0001", "field": "deaths", "value": 1, "quote": "<words from the report>"},
+  {"id": "SD-0002", "field": "damaged", "value": [{"value": "trees", "quote": "<words from the report>"}]}
+]
+```
+
+Every quote must stand in the report word for word. The records and the audit are backed up first.
 
 ### Check records by hand
 
@@ -209,19 +222,20 @@ The first command labels all reports with two models, writes the test questions 
 $3.20. With `--new-questions` it keeps the labels, sets the frozen questions aside in
 `data/evaluation/set-<hash>/` and writes new ones until enough pass or its attempts run out, so a category can
 end with fewer. The second asks the app every question and scores it, for
-about $0.56; a run that reuses its replies costs less. The report goes to
+about $0.56 in all, $0.13 of it for the app's answers; a run that reuses its replies costs less. The report goes to
 `data/evaluation/runs/<name>-<hash>/report.md`.
 
 Both commands refuse to start without `--credits` above 0. Requests already running finish, so the limit can
 be passed by a few cents. A stopped run continues where it left off.
 
-Latest result, 210 questions: 98.3% right results against the checked records, 97.5% of unanswerable
-questions declined, 99.6% of quoted passages faithful. Read the [full results and their limits](docs/EVALUATION.md).
+Latest result, 210 questions: 118 of 120 calculation results right against the checked records (98.3%),
+78 of 80 unanswerable questions declined (97.5%), and 246 of 247 judged passages true to their report (99.6%). Read the [full results and their limits](docs/EVALUATION.md).
 
 ### Tests
 
 ```sh
 uv run pytest
+npm --prefix frontend install
 npm --prefix frontend test
 npm --prefix frontend run build
 ```
@@ -234,7 +248,8 @@ From the supplied CSV to a scored app, in order:
 
 1. Put `storm_reports.csv` in `data/` and set up `.env`, see [Before you start](#before-you-start).
 2. Extract all reports: `uv run --env-file .env python -m backend.ingestion.prepare`. This also prepares the
-   data. Skip it if you already have `data/records.jsonl`, and run `prepare --from-export` instead.
+   data. Skip it if you have the supplied, hand-checked `data/records.jsonl`, and run `prepare --from-export`
+   instead: a new extraction would replace the checked records, and its values can differ.
 3. Optional: check the records by hand with `evaluation.hand_check`, and fix wrong values with
    `backend.ingestion.correct` and `prepare --from-export`.
 4. Start the app: `uv run --env-file .env python -m backend`, and open <http://127.0.0.1:8000>.

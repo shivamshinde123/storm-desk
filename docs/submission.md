@@ -7,7 +7,7 @@ Public repository: <https://github.com/shivamshinde123/storm-desk>
 | Item | Where | State |
 | --- | --- | --- |
 | Repository link | above | ready |
-| Start and extraction commands | [README](../README.md#run-the-app-with-one-command) | ready. Checked in a fresh clone, and the extraction command gives the same 300 records again |
+| Start and extraction commands | [README](../README.md#the-whole-pipeline) | ready. Checked in a fresh clone. A new extraction rebuilds all 300 records but can differ from the checked ones, so use the supplied `records.jsonl` to reproduce the scored run |
 | Scored records, 300 lines | `data/records.jsonl` on the project owner's computer | ready. Send it as a file, because it is not in the repository: it quotes the supplied reports |
 | Prompts given to the coding agents | [agent_log.md](../prompts/agent_log.md) | ready |
 | Evaluation | [EVALUATION.md](EVALUATION.md) | ready |
@@ -32,8 +32,9 @@ a model can word an answer differently.
 
 ## Known limits
 
-- **Records were checked once.** The project owner checked all 300 records by hand: 99.0% of the values were right
-  (2,711 of 2,738), and the wrong ones were corrected. A second check by another person was not done.
+- **Records were checked once.** The project owner checked all 300 records by hand and marked 27 of 2,738 values
+  wrong (99.0% right). After the text was read again, 14 fields were corrected; the other marks matched the text or a
+  rule. A second check by another person was not done.
 - **Some labels come from models.** The expected status of a test question and the relevant reports of text questions
   still come from two Claude models, not from a person. See [EVALUATION.md](EVALUATION.md).
 - **Words with two meanings.** "Flood reports" is read sometimes as the type Flood only, and sometimes with flash and
