@@ -4,14 +4,14 @@ Tasks in order. "AI agent" means Claude Code (Opus 5.5) writes the code and GPT-
 
 | # | Task | Time | Who |
 | --- | --- | --- | --- |
-| 1 | Write the project specification and design documents | 20 min | Me, with AI help |
-| 2 | Split the work into GitHub issues; set up the repository, FastAPI and React | 15 min | AI agent |
-| 3 | Load the CSV; define the record: a value and its exact quote per field, empty when the report is silent | 20 min | AI agent |
-| 4 | Extract all 300 reports with a model; check each quote word for word; convert hail sizes and knots in code | 50 min | AI agent; I spot-check records |
-| 5 | Save `records.jsonl`; load it into DuckDB and a text search index | 20 min | AI agent |
-| 6 | API: the model only reads the question; SQL does counts, totals and maximums; text search for "show me"; each answer lists report ids and quotes, or says it is not in the data | 45 min | AI agent |
-| 7 | Web page: question box, answer with sources, table of matching reports, map with no pin where coordinates are missing | 40 min | AI agent; I check it is easy for a non-technical user |
-| 8 | Tests, and a test set of questions with expected answers | 20 min | AI agent; I review the results |
-| 9 | One-command start, README, prompt log, 3-minute recording | 15 min | AI agent; I record the video |
+| 1 | Write the project specification and design documents | 50 min | Me, with AI help |
+| 2 | Split the work into GitHub issues; set up the repository, FastAPI and React | 10 min | AI agent |
+| 3 | Load the CSV; define the record: a value and its exact quote per field, empty when the report is silent | 15 min | AI agent |
+| 4 | Extract all 300 reports with a model; check each quote word for word; convert hail sizes and knots in code | 30 min | AI agent; I spot-check records |
+| 5 | Save `records.jsonl`; load it into DuckDB and a text search index | 10 min | AI agent |
+| 6 | API: the model only reads the question; SQL does counts, totals and maximums; text search for "show me"; each answer lists report ids and quotes, or says it is not in the data | 30 min | AI agent |
+| 7 | Web page: question box, answer with sources, table of matching reports, map with no pin where coordinates are missing | 25 min | AI agent; I check it is easy for a non-technical user |
+| 8 | Tests and evaluation: a test set of questions with expected answers, scored against checked records | 50 min | AI agent; I review the results |
+| 9 | One-command start, README, prompt log, 3-minute recording | 20 min | AI agent; I record the video |
 
 About 4 hours in total; stop at 6. If unfinished, write 3 lines on what comes next.

@@ -311,3 +311,5 @@ governance very seriously, and then:
 ## GitHub issue #67 · PLAN.md as the assignment asks
 
 > Now let's rewrite the plan.md according to how the assignment document wants it
+
+> I want you to give the most amount of time for the first step, a medium amount of time for the implementation, and again most of the time for evaluation
