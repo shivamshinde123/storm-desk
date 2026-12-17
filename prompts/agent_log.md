@@ -313,3 +313,5 @@ governance very seriously, and then:
 > Now let's rewrite the plan.md according to how the assignment document wants it
 
 > I want you to give the most amount of time for the first step, a medium amount of time for the implementation, and again most of the time for evaluation
+
+> And don't make it exactly 6 hours. Make it a little bit less than that and a random number
