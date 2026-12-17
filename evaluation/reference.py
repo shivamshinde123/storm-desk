@@ -138,18 +138,22 @@ def exported(record: StormRecord, denied: bool = False) -> Row:
     return row | {"damaged": {asset: asset in found for asset in ASSETS}, "denied": denied}
 
 
-def constraints(items: Iterable[tuple[str, str, Any]], dates: Iterable[dt.date]) -> set[tuple]:
+def constraints(
+    items: Iterable[tuple[str, str, Any]], dates: Iterable[dt.date], implied: Iterable[str] = ()
+) -> set[tuple]:
     """Write filters in one form, so that "over 0" and "at least 1" count as the same.
 
-    A bound that every date meets is left out, and so is "has a known value", which the app adds
-    for the value it measures. "Has no value" changes which reports count, so it stays.
+    A bound that every date meets is left out, and so is "has a known value" for the `implied`
+    fields: the app adds it for the value that it measures or groups by. On other fields it
+    changes which reports count, so it stays, like "has no value".
     """
+    implied = set(implied)
     first, last = min(dates := list(dates)), max(dates)
     whole = {"deaths": 1, "injuries": 1, "date": dt.timedelta(days=1)}
     result: set[tuple] = set()
     for name, op, raw in items:
         if op in ("known", "unknown"):
-            if op == "unknown":
+            if op == "unknown" or name not in implied:
                 result.add((name, op))
             continue
         if isinstance(raw, list):

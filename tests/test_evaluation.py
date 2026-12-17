@@ -418,12 +418,19 @@ def test_filters_are_compared_by_their_meaning():
         ],
         "share": [],
     }  # fmt: skip
-    assert evaluate.filter_score(case, plan, dates) == (4, 4, 4)
+    # Only reports with a wind speed count, which the question did not ask.
+    assert evaluate.filter_score(case, plan, dates) == (4, 5, 4)
     assert evaluate.filter_score(case, None, dates) == (0, 0, 4)
+    del plan["filters"][4]
+    assert evaluate.filter_score(case, plan, dates) == (4, 4, 4)
     plan["filters"][3] = ["state", "in", ["OHIO", "IOWA"]]
     assert evaluate.filter_score(case, plan, dates) == (3, 4, 4)
     case["intent_c"] = intent("count", None, asked).model_dump()  # the closer reading counts
     assert evaluate.filter_score(case, plan, dates) == (3, 4, 3)
+    # The app adds "has a value" for the value that it measures.
+    highest = {"intent": intent("maximum", "wind_speed_mph", asked).model_dump()}
+    measured = {"filters": [*plan["filters"][:3], ["wind_speed_mph", "known", None]], "share": []}
+    assert evaluate.filter_score(highest, measured, dates) == (3, 3, 3)
 
 
 def test_a_filter_that_changes_the_reports_is_kept():

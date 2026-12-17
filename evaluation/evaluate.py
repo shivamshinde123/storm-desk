@@ -464,19 +464,22 @@ def filter_score(case: Case, plan: Case | None, dates: Sequence[Any]) -> tuple[i
     Both models reached the same result, so the reading that is closer to the plan counts.
     """
 
-    def form(parts: dict[str, list]) -> set[tuple]:
+    def form(parts: dict[str, list], implied: set) -> set[tuple]:
         return {
             (kind, *item) for kind, items in parts.items()
-            for item in reference.constraints(items, dates)
+            for item in reference.constraints(items, dates, implied)
         }  # fmt: skip
 
-    found = form(plan or {})
     scores = []
     for name in ("intent", "intent_c"):
         if name in case:
             intent = Intent.model_validate(case[name])
+            implied = {intent.field, intent.group_by}
+            found = form(plan or {}, implied)
             parts = {"filters": intent.conditions, "share": intent.share}
-            wanted = form({k: [(i.field, i.op, i.value) for i in v] for k, v in parts.items()})
+            wanted = form(
+                {k: [(i.field, i.op, i.value) for i in v] for k, v in parts.items()}, implied
+            )
             scores.append((len(found & wanted), len(found), len(wanted)))
     return max(scores, key=lambda s: 2 * s[0] - s[1] - s[2])
 
