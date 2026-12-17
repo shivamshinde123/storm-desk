@@ -1,6 +1,6 @@
 # Plan
 
-Tasks in order. "AI agent" means Claude Code (Opus 5.5) writes the code and GPT-6.2 Sol High reviews it; I approve and merge every change.
+Tasks in order. "AI agent" means Claude Code (Opus 5.5) writes the code and GPT-6.2 Sol High reviews it; I approve and merge every change. I read every line of the plan and of the design documents the agent writes, so that it does not stray in a random direction.
 
 | # | Task | Time | Who |
 | --- | --- | --- | --- |

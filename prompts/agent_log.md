@@ -319,3 +319,7 @@ governance very seriously, and then:
 ## GitHub issue #69 · PLAN.md test data
 
 > remove this: 5 hours 37 minutes in total, under the 6-hour stop. If unfinished, write 3 lines on what comes next. Also for the test and evaluation part, mention in the plan that you plan to use generated test data but in the future scope, actual test data from underwriters would be used.
+
+## GitHub issue #71 · PLAN.md: read every line
+
+> For the plan file I want to say that I read every single line of the plan and the design documents that are created so that the agent doesn't stray and go in a random direction.
