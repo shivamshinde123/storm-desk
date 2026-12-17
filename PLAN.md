@@ -1,14 +1,17 @@
-# Storm Desk implementation plan
+# Plan
 
-1. **15 min · Human + AI planning assistant.** Review scope and acceptance checks, and flag grader-sensitive choices in [the decision log](docs/decision.md#open-questions-for-discussion).
-2. **20 min · AI coding agent, human review.** Set up the project, inspect the CSV, define typed contracts, and pilot free inference on 5–10 reports.
-3. **45 min · AI coding agent.** Build evidence-bearing extraction, Python normalization, exact quote checks, bounded repair, and checkpoints. Test explicit zero, unknown values, and ambiguous maxima.
-4. **25 min · AI coding agent, human review.** Run or resume extraction, validate all 300 IDs in `records.jsonl`, and prepare DuckDB and the original-text search index.
-5. **40 min · AI coding agent, human review.** Build the validated planner, exact SQL analytics, filtered text search, and evidence-backed answers with coverage, clarification, and abstention.
-6. **40 min · AI coding agent, human usability check.** Build the FastAPI endpoints and single-page dashboard with sources, matching reports, and a local map. Keep reports without coordinates in the table.
-7. **35 min · AI coding agent + benchmark and evaluator models.** Run deterministic tests, generate and independently audit benchmark cases with distinct models, and report observed accuracy and abstention precision and recall.
-8. **20 min · Human + AI coding agent.** Verify one-command startup, finish the README and actual prompt log, prepare the repository link and JSONL, recheck release readiness, and record the three-minute demo.
+Tasks in order. "AI agent" means Claude Code (Opus 5.5) writes the code and GPT-6.2 Sol High reviews it; I approve and merge every change.
 
-- Use the supplied CSV for event facts and assignment rules for normalization. Keep calculation in Python and DuckDB, use permitted free tools, and exclude credentials.
-- Prioritize required paths. Use BM25 if vector retrieval is deferred. Hybrid answers and follow-up questions are required. Defer dynamic analytics until the core routes work.
-- Target **240 minutes** and stop at **360 minutes**. If unfinished, report actual limitations and three brief next steps.
+| # | Task | Time | Who |
+| --- | --- | --- | --- |
+| 1 | Write the project specification and design documents | 75 min | Me, with AI help |
+| 2 | Split the work into GitHub issues; set up the repository, FastAPI and React | 12 min | AI agent |
+| 3 | Load the CSV; define the record with exact quotes for extracted values, empty when the report is silent | 20 min | AI agent |
+| 4 | Extract all 300 reports with a model; check each quote word for word; convert hail sizes and knots in code | 40 min | AI agent extracts and validates; I review all 300 reports |
+| 5 | Save `records.jsonl`; load it into DuckDB and a text search index | 15 min | AI agent |
+| 6 | API: the model interprets questions and picks quotes; SQL does counts, totals and maximums; text search for "show me"; each answer lists report ids and quotes, or says it is not in the data | 45 min | AI agent |
+| 7 | Web page: question box, answer with sources, table of matching reports, map with no pin where coordinates are missing | 35 min | AI agent; I check it is easy for a non-technical user |
+| 8 | Tests and evaluation: a test set of questions with expected answers, scored against checked records | 70 min | AI agent; I review the results |
+| 9 | One-command start, README, prompt log, 3-minute recording | 25 min | AI agent; I record the video |
+
+5 hours 37 minutes in total, under the 6-hour stop. If unfinished, write 3 lines on what comes next.
