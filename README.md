@@ -158,7 +158,6 @@ run it again. It writes `data/records.jsonl` and the prepared data only when eve
 otherwise it lists the failed and pending IDs and exits with 1.
 
 Do not run it again over records that were checked by hand: a second extraction can give different values.
-Correct single values instead, see [below](#correct-single-values).
 
 ### Prepare the data
 
@@ -180,36 +179,6 @@ answer. If embedding fails while the data is prepared for the first time, the st
 `EMBED_MODEL` from `.env` and start again to prepare the data for word search only. On four reworded test
 queries, word search found 12 of 37 relevant reports and the combined search found 23.
 
-### Correct single values
-
-This needs the audit file that the extraction wrote, `data/generated/prepared/extraction_audit.jsonl`, next to
-`data/records.jsonl`. List the corrections in a JSON file in `data/`, then rebuild the data:
-
-```sh
-uv run python -m backend.ingestion.correct data/corrections.json
-uv run --env-file .env python -m backend.ingestion.prepare --from-export
-```
-
-The file is a list. For `damaged`, `value` is the complete new list, with a quote in each entry:
-
-```json
-[
-  {"id": "SD-0001", "field": "deaths", "value": 1, "quote": "<words from the report>"},
-  {"id": "SD-0002", "field": "damaged", "value": [{"value": "trees", "quote": "<words from the report>"}]}
-]
-```
-
-Every quote must stand in the report word for word. The records and the audit are backed up first.
-
-### Check records by hand
-
-```sh
-uv run python -m evaluation.hand_check
-```
-
-It writes `data/evaluation/hand-check.html`, a page that shows each report next to its record. Your marks stay in
-the browser and can be saved and loaded as a CSV file.
-
 ### Evaluation
 
 The data must be prepared first, see [Prepare the data](#prepare-the-data). Set `BENCHMARK_MODEL` and
@@ -230,8 +199,21 @@ about $0.56 in all, $0.13 of it for the app's answers; a run that reuses its rep
 Both commands refuse to start without `--credits` above 0. Requests already running finish, so the limit can
 be passed by a few cents. A stopped run continues where it left off.
 
-Latest result, 210 questions: 118 of 120 calculation results right against the checked records (98.3%),
-78 of 80 unanswerable questions declined (97.5%), and 246 of 247 judged passages true to their report (99.6%). Read the [full results and their limits](docs/EVALUATION.md).
+Results of the final run, 210 questions scored against the hand-checked records:
+
+| Measure | Result |
+| --- | --- |
+| Right kind of answer | 97.1% (204 of 210) |
+| Right calculation results | 98.3% (118 of 120) |
+| Right filters, precision and recall | 96.2% and 100% |
+| Unanswerable questions declined | 97.5% (78 of 80) |
+| Answerable questions declined | 1.0% (1 of 98) |
+| Asked back when the question was unclear | 82.1% (23 of 28) |
+| Quoted passages true to their report | 99.6% (246 of 247) |
+| Median and 95th-percentile answer time | 1.6 s and 4.0 s |
+
+The two wrong results came from reading the question, not from a calculation. Text answers are the weak part:
+the judge found 13 of 30 complete. Read the [full results and their limits](docs/EVALUATION.md).
 
 ### Tests
 
@@ -252,10 +234,8 @@ From the supplied CSV to a scored app, in order:
 2. Extract all reports: `uv run --env-file .env python -m backend.ingestion.prepare`. This also prepares the
    data. Skip it if you have the supplied, hand-checked `data/records.jsonl`, and run `prepare --from-export`
    instead: a new extraction would replace the checked records, and its values can differ.
-3. Optional: check the records by hand with `evaluation.hand_check`, and fix wrong values with
-   `backend.ingestion.correct` and `prepare --from-export`.
-4. Start the app: `uv run --env-file .env python -m backend`, and open <http://127.0.0.1:8000>.
-5. Optional: build a test set with `evaluation.benchmark`, then score the app with `evaluation.evaluate`. The
+3. Start the app: `uv run --env-file .env python -m backend`, and open <http://127.0.0.1:8000>.
+4. Optional: build a test set with `evaluation.benchmark`, then score the app with `evaluation.evaluate`. The
    questions of the published 210-question run are not distributed, so a new run writes and scores its own.
 
 ## Data and privacy

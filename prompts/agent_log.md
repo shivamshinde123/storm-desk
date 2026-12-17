@@ -286,3 +286,7 @@ Claude Code Opus 5.5 High rewrote the README on 2026-12-17.
 > - how to run the whole project as well
 
 > I'm not going to send test files with the submission
+
+## GitHub issue #59 · shorter README with brief results
+
+> Remove from the readme file: Correct single values [...] Check records by hand [...] Also can you add the evaluation results that we got from our test in the readme file very briefly? That's it
