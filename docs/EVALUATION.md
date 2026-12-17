@@ -279,4 +279,18 @@ answer 96.2%, right results 88.9%, helpful passages 75.0%, abstention recall and
 
 ## Run it again
 
-See [the README](../README.md#evaluation). Replies are kept, so an interrupted run continues.
+Prepare the data first. Set `BENCHMARK_MODEL` and `EVALUATOR_MODEL` in `.env` to two different Claude Haiku or Sonnet
+models, then say how much each command may spend:
+
+```sh
+uv run --env-file .env python -m evaluation.benchmark --credits 4
+uv run --env-file .env python -m evaluation.evaluate --run mine --credits 0.75
+```
+
+The first command labels all reports with both models, writes the test questions and freezes them, for about $3.20.
+With `--new-questions` it keeps the labels, sets the frozen questions aside in `data/evaluation/set-<hash>/` and
+writes new ones until enough pass or its attempts run out. The second asks the app every question and scores it, for
+about $0.56, $0.13 of it for the app's answers. The report goes to `data/evaluation/runs/<name>-<hash>/report.md`.
+
+Both commands refuse to start without `--credits` above 0. Requests already running finish, so the limit can be
+passed by a few cents. Replies are kept, so an interrupted run continues and costs less.
