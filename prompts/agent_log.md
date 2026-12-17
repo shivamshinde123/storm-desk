@@ -290,3 +290,7 @@ Claude Code Opus 5.5 High rewrote the README on 2026-12-17.
 ## GitHub issue #59 · shorter README with brief results
 
 > Remove from the readme file: Correct single values [...] Check records by hand [...] Also can you add the evaluation results that we got from our test in the readme file very briefly? That's it
+
+## GitHub issue #61 · future scope in the README
+
+> also include the following as future scope": PII Handling and other output guardrails, A way to flag the wrong answers, Vector/duckdb reindex, backup plan, Budget caps, Rate limiting and cost control, Feedback loop thumbs up or down by human, Monitoring and logs : chunking, ingestion, etc, Data governance: underlying docs' retention policy, how long to keep and when to delete it, Session data saving, Incident response plan - If data is leaked through answer, who gets notified, how is the index corrected, Periodic review of permission change of docs, Accessibility - can't forget it just because it is internal app - focus on WCAG guidelines, Very thorough testing and evaluations
