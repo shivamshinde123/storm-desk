@@ -426,6 +426,17 @@ def test_filters_are_compared_by_their_meaning():
     assert evaluate.filter_score(case, plan, dates) == (3, 4, 3)
 
 
+def test_a_filter_that_changes_the_reports_is_kept():
+    dates = [dt.date(2025, 1, 1), dt.date(2025, 12, 31)]
+    case = {"intent": intent("count", None, [("state", "eq", "Ohio")]).model_dump()}
+    plan = {"filters": [["state", "eq", "Ohio"], ["deaths", "unknown", None]], "share": []}
+    assert evaluate.filter_score(case, plan, dates) == (1, 2, 1)
+    # The first day, asked as a day, as a list of one or as a bound, is the same filter.
+    first = {"intent": intent("count", None, [("date", "eq", "2025-01-01")]).model_dump()}
+    for one in (["date", "in", ["2025-01-01"]], ["date", "lte", "2025-01-01"]):
+        assert evaluate.filter_score(first, {"filters": [one], "share": []}, dates) == (1, 1, 1)
+
+
 def test_few_cases_leave_a_wide_range():
     assert evaluate.likely(24, 27) == "72% to 96%"
     assert evaluate.likely(17, 17) == "82% to 100%"

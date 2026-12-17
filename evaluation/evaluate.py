@@ -615,7 +615,12 @@ def question_report(
             sums["end"] += sum(end.values())
             sums["calculated"] += total
             for case in (case for case in cases if case["category"] == category):
-                one = filter_score(case, done[case["id"]].get("plan"), dates)
+                kept = done[case["id"]]
+                if kept["answer"] is not None and "plan" not in kept:
+                    sums["no plan"] += 1  # saved before plans were kept: not an empty plan
+                    continue
+                one = filter_score(case, kept.get("plan"), dates)
+                sums["scored"] += 1
                 sums.update(dict(zip(("hits", "found", "wanted"), one, strict=True)))
                 sums["exact"] += one[0] == one[1] == one[2]
             for case, _ in group:
@@ -670,7 +675,7 @@ def question_report(
         ("Same result as the AI labels", sums["end"], calculated),
         ("Filters, precision", sums["hits"], sums["found"]),
         ("Filters, recall", sums["hits"], sums["wanted"]),
-        ("Questions with exactly the right filters", sums["exact"], calculated),
+        ("Questions with exactly the right filters", sums["exact"], sums["scored"]),
         ("Abstention recall", tp, tp + fn),
         ("Abstention precision", tp, tp + fp),
     ]
@@ -680,6 +685,11 @@ def question_report(
             ([name, ratio(part, whole), likely(part, whole)] for name, part, whole in main_rows),
         )
     )
+    if sums["no plan"]:
+        parts.append(
+            f"{sums['no plan']} answers were saved without their plan and are left out of the"
+            " filter scores. Ask them again for a full score."
+        )
     answerable = fp + tn + asked + broken
     unclear = [actual for expected, actual in states if expected == "needs_clarification"]
     score = f1(tp, tp + fp, tp + fn)

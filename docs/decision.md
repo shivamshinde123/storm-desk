@@ -306,7 +306,7 @@ These decisions replace the ones above that keep Ollama as the default, offer fr
 
 | Decision | Reasoning | Revisit if |
 | --- | --- | --- |
-| Score calculations against the owner's checked records, not the AI labels. | A person confirmed or corrected every value. The labels of two models disagreed with the checked records in 9 of 120 results. Agreement with the labels is still reported. | The records change without a new check. |
+| Score calculations against the owner's checked records, not the AI labels. | A person confirmed or corrected every value. In 7 of 120 results the app agreed with the checked records but not with the labels of the two models. Agreement with the labels is still reported. | The records change without a new check. |
 | Write 210 new questions and keep the 52 old ones as a separate set. | Groups of 3 to 11 questions moved a percentage by up to 33 points. The new groups hold 12 to 48. | Never. |
 | Score the filters of each plan, and whether each quoted passage is true to its report. | Section 12.10 asks for both. The plan's filters are collected during the run, since an answer holds them only as text. | Never. |
 | Keep the expected status (answerable or partial) and the relevant reports of text questions from the AI models. | The owner checked records, not questions. | A person checks the questions. |

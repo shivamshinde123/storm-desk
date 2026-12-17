@@ -141,27 +141,36 @@ def exported(record: StormRecord, denied: bool = False) -> Row:
 def constraints(items: Iterable[tuple[str, str, Any]], dates: Iterable[dt.date]) -> set[tuple]:
     """Write filters in one form, so that "over 0" and "at least 1" count as the same.
 
-    A bound that every date meets is left out, and so is "has a known value", which the app adds.
+    A bound that every date meets is left out, and so is "has a known value", which the app adds
+    for the value it measures. "Has no value" changes which reports count, so it stays.
     """
     first, last = min(dates := list(dates)), max(dates)
     whole = {"deaths": 1, "injuries": 1, "date": dt.timedelta(days=1)}
     result: set[tuple] = set()
     for name, op, raw in items:
         if op in ("known", "unknown"):
+            if op == "unknown":
+                result.add((name, op))
             continue
         if isinstance(raw, list):
             values = frozenset(_typed(name, item) for item in raw)
-            result.add((name, "in", values) if len(values) > 1 else (name, "eq", *values))
-            continue
-        value = _typed(name, raw if isinstance(raw, str) else str(raw))
+            if len(values) > 1:
+                result.add((name, "in", values))
+                continue
+            op, [value] = "eq", values
+        else:
+            value = _typed(name, raw if isinstance(raw, str) else str(raw))
+        bounds = [(op, value)]
         if step := whole.get(name):
             if op == "eq" and name == "date":
-                result |= {(name, "gte", value), (name, "lt", value + step)}
-                continue
-            if op in ("gt", "lte"):
-                op, value = {"gt": "gte", "lte": "lt"}[op], value + step
-        if name != "date" or not (op == "gte" and value <= first or op == "lt" and value > last):
-            result.add((name, op, value))
+                bounds = [("gte", value), ("lt", value + step)]
+            elif op in ("gt", "lte"):
+                bounds = [({"gt": "gte", "lte": "lt"}[op], value + step)]
+        for op, value in bounds:
+            if name != "date" or not (
+                op == "gte" and value <= first or op == "lt" and value > last
+            ):
+                result.add((name, op, value))
     return result
 
 

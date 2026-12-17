@@ -176,8 +176,8 @@ uv run --env-file .env python -m evaluation.evaluate --run mine --credits 0.75
 ```
 
 The first command makes and freezes the test set, which cost about $3.20. With `--new-questions` it keeps the
-labels, sets the frozen questions aside in `data/evaluation/set-<hash>/` and writes new ones until enough pass. The
-second command cost $0.56 for the 210 questions after the hand corrections, and less for a run that reuses its replies. Requests that already run
+labels, sets the frozen questions aside in `data/evaluation/set-<hash>/` and writes new ones until enough pass
+or its attempts run out, so a category can end with fewer. The second command cost $0.56 for the 210 questions after the hand corrections, and less for a run that reuses its replies. Requests that already run
 finish, so the limit can be passed by a few cents. Both commands refuse to start without `--credits` above 0.
 Only Claude Haiku and Sonnet models are accepted. Everything stays in `data/evaluation/`, and a stopped run continues.
 

@@ -571,6 +571,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not 0 < args.credits < math.inf:  # also refuses nan
         parser.error("--credits must be above 0: every request pays")
+    if args.sample and args.new_questions:
+        parser.error("--sample only labels, so it cannot write new questions")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     if (WORK / FROZEN).exists() and not args.new_questions:
         print("The benchmark is frozen. Use --new-questions to write other questions.")

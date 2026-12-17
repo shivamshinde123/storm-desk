@@ -25,14 +25,17 @@ the same calculation on them. The AI labels that wrote the questions are compare
 | Median time, 95th percentile | 1.6 s, 4.0 s |
 | Cost of the run | $0.56 ($0.13 for the app's answers) |
 
+The 95% ranges are nominal: they treat every question as independent, but the filters of one question and the turns
+of one conversation are not, so the true ranges are somewhat wider.
+
 **The two wrong results are readings, not calculations.** CALC-303 asks for wind in knots; the app asked back whether
 miles per hour would do, where "cannot be answered" was expected. FOLL-004 ("How many of those California reports were
 wildfires?") followed an answer that named two counties, and the app counted those two counties. Its filter line shows
 that reading.
 
-**Where it is weak:** text answers. 17 of 30 text questions are answered as partial, because the passages leave a part of
-the question open, and the judge finds 13 of 30 complete. Five unclear follow-ups (FOLL-017, 018, 019, 039, 041) were
-answered with a reasonable reading instead of a question back.
+**Where it is weak:** text answers. The app marks 12 of 30 text answers as partial, because the passages leave a part of
+the question open. The judge finds 13 of 30 complete and 16 partly complete, and gave no verdict on one. Five unclear
+follow-ups (FOLL-017, 018, 019, 039, 041) were answered with a reasonable reading instead of a question back.
 
 **Limits of this run:** the expected status of a question (answerable or partial) still comes from the AI labels, and the
 text questions' relevant reports were chosen by the two models, not by a person. The questions were written by
