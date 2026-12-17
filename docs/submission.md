@@ -7,7 +7,7 @@ Public repository: <https://github.com/shivamshinde123/storm-desk>
 | Item | Where | State |
 | --- | --- | --- |
 | Repository link | above | ready |
-| Start and extraction commands | [README](../README.md#the-whole-pipeline) | ready. Checked in a fresh clone. A new extraction rebuilds all 300 records but can differ from the checked ones, so use the supplied `records.jsonl` to reproduce the scored run. The 210 test questions are not sent, so an evaluation run writes its own |
+| Start and extraction commands | [README](../README.md#the-whole-pipeline) | ready. Checked in a fresh clone. A new extraction rebuilds all 300 records but can differ from the checked ones, so use the supplied, hand-checked `records.jsonl`. The 210 test questions are not sent: an evaluation run writes a new test set and scores it against the same checked records |
 | Scored records, 300 lines | `data/records.jsonl` on the project owner's computer | ready. Send it as a file, because it is not in the repository: it quotes the supplied reports |
 | Prompts given to the coding agents | [agent_log.md](../prompts/agent_log.md) | ready |
 | Evaluation | [EVALUATION.md](EVALUATION.md) | ready |

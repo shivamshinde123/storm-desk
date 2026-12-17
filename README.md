@@ -19,8 +19,8 @@ See [docs/](docs/) for the design, [docs/EVALUATION.md](docs/EVALUATION.md) for 
   of reports, filtered by any value. Calculations can also be grouped by state, county, month, event type,
   tornado rating or what was damaged.
 - **Follow-ups.** "What about Texas?" builds on the earlier question. If a question or a follow-up can mean
-  two things, the app can ask which one you meant. When a follow-up was rewritten, or the app asked back, the
-  latest one has a button to ask it again without the earlier questions.
+  two things, the app can ask which one you meant. When the latest question had earlier ones before it, and
+  was rewritten or asked back, a button asks it again without the earlier questions.
 - **Exact numbers.** The model writes a typed plan, code checks it against the question, and DuckDB runs it.
   "How I read it", between the question and the answer, shows the filters that were used.
 - **Sources you can check.** Answers list the reports they used, and quotes where the text matters. Opening
@@ -102,7 +102,7 @@ It serves <http://127.0.0.1:8000>, with its docs at `/docs`. It needs prepared d
 | `GET /dataset` | Report count, date range, coordinate coverage and extraction status |
 | `GET /reports` | One short row for every report |
 | `GET /reports/SD-0001` | One report with its original text, values and quotes |
-| `POST /ask` with `{"question": "..."}` | The answer, its sources, every matching report ID and map points |
+| `POST /ask` with `{"question": "..."}` | The answer and its sources, the matching report IDs of a calculation or the reports a text search found, and map points |
 
 To ask a follow-up over HTTP, [send the earlier turns](docs/api-specification.md#post-ask) as `history`.
 
@@ -212,8 +212,8 @@ the browser and can be saved and loaded as a CSV file.
 
 ### Evaluation
 
-Set `BENCHMARK_MODEL` and `EVALUATOR_MODEL` in `.env` (see [Models](#models)), then say how much each command may
-spend:
+The data must be prepared first, see [Prepare the data](#prepare-the-data). Set `BENCHMARK_MODEL` and
+`EVALUATOR_MODEL` in `.env` (see [Models](#models)), then say how much each command may spend:
 
 ```sh
 uv run --env-file .env python -m evaluation.benchmark --credits 4
