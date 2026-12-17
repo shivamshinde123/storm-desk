@@ -72,6 +72,8 @@ def correct(
             report.text.encode()
         ):
             raise ValueError(f"the audit entry of {report_id} does not match its record")
+        if audit.status in ("failed", "pending"):
+            raise ValueError(f"{report_id} is {audit.status}; extract it again instead")
 
     for item in corrections:
         field, value = item.field, item.value
@@ -104,8 +106,16 @@ def _exact(value: JsonValue) -> JsonValue | Decimal:
     return Decimal(str(value)) if isinstance(value, float) else value  # the audit keeps Decimals
 
 
-def _lines(data: bytes) -> list[bytes]:
-    return [line for line in data.split(b"\n") if line.strip()]
+def read_audit(data: bytes) -> dict[str, ExtractionResult]:
+    """Return the audit entries by report ID. Raise ValueError if one report has two."""
+    audits: dict[str, ExtractionResult] = {}
+    for line in data.split(b"\n"):
+        if line.strip():
+            entry = ExtractionResult.model_validate_json(line)
+            if entry.identity.report_id in audits:
+                raise ValueError(f"{AUDIT} lists {entry.identity.report_id} twice")
+            audits[entry.identity.report_id] = entry
+    return audits
 
 
 def _replace_lines(data: bytes, key: Callable[[dict], str], new: dict[str, BaseModel]) -> bytes:
@@ -118,22 +128,30 @@ def _replace_lines(data: bytes, key: Callable[[dict], str], new: dict[str, BaseM
     return b"\n".join(lines)
 
 
+def backup(path: Path) -> Path:
+    return path.with_name(f"{path.name}.before-correction")
+
+
 def _replace_both(files: list[tuple[Path, bytes]]) -> None:
-    """Replace every file, or put back the ones replaced if a later one fails.
+    """Back up every file, then replace each, or put back the ones replaced if a later one fails.
 
     ponytail: a crash between two replacements still leaves them out of step. The preparation
-    then treats those reports' status as unknown instead of mixing data. Restore a backup and
-    run again.
+    then treats those reports' status as unknown instead of mixing data. The backups restore them.
     """
-    old = [(path, path.read_bytes()) for path, _ in files]
+    for path, _ in files:
+        write_atomic(backup(path), path.read_bytes())
     done = 0
     try:
         for path, data in files:
             write_atomic(path, data)
             done += 1
-    except OSError:
-        for path, data in old[:done]:
-            write_atomic(path, data)
+    except OSError as error:
+        try:
+            for path, _ in files[:done]:
+                write_atomic(path, backup(path).read_bytes())
+        except OSError as undo:
+            names = ", ".join(str(backup(path)) for path, _ in files)
+            raise OSError(f"{error}; putting back failed too ({undo}); restore {names}") from error
         raise
 
 
@@ -152,10 +170,7 @@ def main(argv: list[str] | None = None) -> int:
             audit_path = args.prepared / AUDIT
             export_data, audit_data = args.export.read_bytes(), audit_path.read_bytes()
             records = read_export(export_data, reports)
-            audits = {}
-            for line in _lines(audit_data):
-                entry = ExtractionResult.model_validate_json(line)
-                audits[entry.identity.report_id] = entry
+            audits = read_audit(audit_data)
             correct(corrections, {report.id: report for report in reports}, records, audits)
             changed = {item.id for item in corrections}
             _replace_both([

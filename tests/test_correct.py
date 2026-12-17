@@ -15,7 +15,7 @@ TEXT = "A shed lost its roof near a home. A man was hurt. Two people died. Gusts
 NONE = {"value": None, "quote": None}
 
 
-def setup(damaged=None, source_hash=None):
+def setup(damaged=None, source_hash=None, status="partial"):
     report = SourceReport(id="SD-1", state="Texas", county="Red River", date=dt.date(2025, 5, 1),
                           time=dt.time(12), lat=None, lon=None, text=TEXT)
     record = StormRecord.model_validate({
@@ -32,7 +32,7 @@ def setup(damaged=None, source_hash=None):
     audit = ExtractionResult(
         identity=Identity(report_id="SD-1", source_hash=source_hash or store.bytes_hash(
             TEXT.encode()), model="m", prompt_version="p", schema_version="s"),
-        status="partial", record=record, fields=fields, remaining_information=None, attempts=1,
+        status=status, record=record, fields=fields, remaining_information=None, attempts=1,
         errors=[],
     )
     return {"SD-1": report}, {"SD-1": record}, {"SD-1": audit}
@@ -99,6 +99,21 @@ def test_refuses_an_unknown_report_or_an_audit_entry_of_another_narrative():
         correct([fix(field="deaths", value=2, quote="Two people died.")], reports, records, audits)
 
 
+@pytest.mark.parametrize("status", ["failed", "pending"])
+def test_refuses_to_publish_an_unfinished_report(status):
+    reports, records, audits = setup(status=status)
+    with pytest.raises(ValueError, match=status):
+        correct([fix(field="deaths", value=2, quote="Two people died.")], reports, records, audits)
+
+
+def test_refuses_an_audit_that_lists_a_report_twice():
+    _, _, audits = setup()
+    line = audits["SD-1"].model_dump_json().encode()
+    assert module.read_audit(line + b"\n") == audits
+    with pytest.raises(ValueError, match="twice"):
+        module.read_audit(line + b"\n" + line + b"\n")
+
+
 @pytest.mark.parametrize(
     "text",
     ["{}", "[]", '[{"id": ["SD-1"], "field": "deaths", "value": 2}]',
@@ -136,3 +151,22 @@ def test_puts_back_the_first_file_if_the_second_cannot_be_replaced(tmp_path, mon
     with pytest.raises(OSError):
         module._replace_both([(first, b"new a"), (second, b"new b")])
     assert first.read_bytes() == b"old a" and second.read_bytes() == b"old b"
+
+
+def test_names_the_backups_if_putting_back_fails_too(tmp_path, monkeypatch):
+    first, second = tmp_path / "a", tmp_path / "b"
+    first.write_bytes(b"old a")
+    second.write_bytes(b"old b")
+    write, calls = module.write_atomic, []
+
+    def failing(path, data):
+        calls.append(path)
+        if path == second or (path == first and calls.count(first) > 1):
+            raise OSError("locked")
+        write(path, data)
+
+    monkeypatch.setattr(module, "write_atomic", failing)
+    with pytest.raises(OSError, match="before-correction"):
+        module._replace_both([(first, b"new a"), (second, b"new b")])
+    assert module.backup(first).read_bytes() == b"old a"
+    assert module.backup(second).read_bytes() == b"old b"
