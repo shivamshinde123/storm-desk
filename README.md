@@ -1,63 +1,95 @@
 # Storm Desk
 
-Source-grounded storm report search and deterministic analytics.
+Storm Desk answers questions about 300 storm reports for an insurance underwriter. Ask in plain
+English, such as "Which state has the most tornado reports?", and get an answer that cites the reports
+it comes from.
 
-**Status: extraction, prepared local data, question answering, the HTTP API, the web page and the evaluation.**
-Reports can be extracted with a hosted model, exported, and loaded into DuckDB and a search
-index. Questions, including follow-ups, are answered over that data. All 300 reports have been extracted with Claude Haiku 5.5.
-See [PLAN.md](PLAN.md) for the plan, [docs/](docs/) for the design, and
-[docs/submission.md](docs/submission.md) for the demo and the known limits.
+A model reads each report once and turns it into a record with checked values: event type, place, date,
+wind speed, hail size, deaths, injuries, damage and what was damaged. When you ask a question, a model only
+works out what you mean and picks quotes. SQL and Python calculate every number, so a count or a maximum
+is always exact for the reports it used.
 
-## Prerequisites
+See [docs/](docs/) for the design, [docs/EVALUATION.md](docs/EVALUATION.md) for how well it works, and
+[docs/submission.md](docs/submission.md) for the demo script and the known limits.
+
+## Features
+
+- **Questions in plain English.** Counts, totals, averages, percentages, highest and lowest values and lists,
+  filtered or grouped by state, county, month, event type, tornado rating or any measured value.
+- **Follow-ups.** "What about Texas?" builds on the earlier question. If a follow-up can mean two things, the
+  app asks which one you meant. Each answer shows how the question was understood, with a button to ask it
+  again on its own.
+- **Exact numbers.** The model writes a typed plan, code checks it against the question, and DuckDB runs it.
+  The filters used are shown under every answer.
+- **Sources you can check.** Every answer lists its report IDs and quotes. Opening a source shows the
+  original report with the supporting words marked.
+- **Honest gaps.** If the reports do not hold the fact, such as insurance payouts, the app says so instead of
+  guessing. It also says how many matching reports did not state the value it needed.
+- **Table and map.** The matching reports are shown in a sortable table and on a map of countries and US
+  states. Before the first question they show all 300. Reports that may match but lack a value the
+  question needs are listed separately, so you can check them.
+- **Search by words and by meaning.** Text search finds the words used. Search by meaning, if it is turned
+  on, also finds reports that say the same thing in other words.
+- **An API.** Everything the page does is also available over HTTP, with docs at `/docs`.
+- **Evaluation.** 210 test questions, scored against records the project owner checked by hand.
+
+## Models
+
+Every model runs at [OpenRouter](https://openrouter.ai/) and is paid from your credit. Only Claude Haiku
+and Sonnet models are accepted for the steps that use Claude; other models are refused.
+
+| Step | Setting in `.env` | Model | Cost |
+| --- | --- | --- | --- |
+| Extract the 300 reports into records | `EXTRACTION_MODEL`, else `APP_MODEL` | Claude Haiku 5.5 (`anthropic/claude-haiku-5.5`) | about $0.55 for all 300, once |
+| Answer questions: rewrite follow-ups, write the plan, pick quotes | `APP_MODEL` | Claude Haiku 5.5, the default when not set | about $0.0005 a question |
+| Search by meaning: embed the reports and each question | `EMBED_MODEL` | NVIDIA Nemotron 3.5 Embed 1B (`nvidia/nemotron-3.5-embed-1b`) | about $0.01 for all 300 |
+| Evaluation B: label all reports and write the test questions | `BENCHMARK_MODEL` | Claude Sonnet 5.5 (`anthropic/claude-sonnet-5.5`) | about $3.20 for the test set, once |
+| Evaluation C: label the reports again without seeing B's work, check the questions, and judge the answers | `EVALUATOR_MODEL` | Claude Haiku 4.5 (`anthropic/claude-haiku-4.5`) | about $0.56 for a run of 210 questions |
+
+The evaluation needs three different models so that no model grades its own work. The prompts are in
+[prompts/](prompts/). The assignment asks for free tools; the project owner checked with the company that
+paid credits are fine, and chose them for speed and quality, so the app has no free or local option.
+
+## Before you start
+
+You need:
 
 - [uv](https://docs.astral.sh/uv/) (Python 3.12 or later)
 - Node.js 22.12 or later, with npm
-- An [OpenRouter](https://openrouter.ai/) account with credit, and an
-  [API key](https://openrouter.ai/settings/keys)
+- An OpenRouter account with credit, and an [API key](https://openrouter.ai/settings/keys)
+- The supplied `storm_reports.csv`, and `records.jsonl` if you have the extracted records
 
-## Set up the model
+1. Copy `.env.example` to `.env`, which Git ignores, and put your key in it. Every command below reads it with
+   `uv run --env-file .env`.
+2. Create `data/` in the repository root and put `storm_reports.csv` in it. Put `records.jsonl` there too if
+   you have it; without it, run the extraction first (see [the whole pipeline](#the-whole-pipeline)).
 
-Copy `.env.example` to `.env`, which Git ignores, and put your key in it. The commands below read it
-with `uv run --env-file .env`.
+Report text and questions are sent to OpenRouter and the model's provider. Web search is turned off for every
+request. Do not use an account that enforces the web plugin with "Prevent overrides", since that setting
+wins over the request. You can set a spending limit for the key at OpenRouter.
 
-**Every question is paid from your OpenRouter credit.** Questions use Claude Haiku 5.5 unless
-`APP_MODEL` names another Claude Haiku or Sonnet model. Other models are refused. A question costs
-about $0.0005 and takes 1 to 6 seconds, and the server log or the command line shows what each one
-cost. The page does not show it. Every request has a price cap, and you can also set a spending
-limit for the key at OpenRouter. Report text and questions are sent to OpenRouter and the model's
-provider.
-
-The assignment asks for free tools. The project owner checked with the company that paid credits
-are fine, and chose them for speed and quality, so the app has no free or local option any more.
-
-Web search is turned off for every request, which costs extra if an account enables it by default.
-Do not use an account that enforces the web plugin with "Prevent overrides", since that setting wins
-over the request.
-
-## Run locally
-
-Put the supplied `storm_reports.csv` and `records.jsonl` into `data/`. Then run one command from the repository root:
+## Run the app with one command
 
 ```sh
 uv run --env-file .env python -m backend
 ```
 
-Open <http://127.0.0.1:8000>. The command installs what is missing, prepares the data if needed and builds the
-page. The first start takes up to a minute, and later ones a few seconds. It never starts an extraction. If
-`EMBED_MODEL` is set, preparing the data sends all report texts to OpenRouter, for about $0.01. Without a `.env`
-file, leave out `--env-file .env`: the reports can be read, but questions need the key.
+Open <http://127.0.0.1:8000>. The command installs what is missing, prepares the data if needed, builds the
+page and serves the page and the API on one address. The first start takes up to a minute, later ones a few
+seconds. It never starts an extraction. Stop it with Ctrl+C.
 
-- Ask a question, or pick one of the examples. Then ask follow-ups, such as "What about Texas?".
-- The table and map show every report that matches the latest question. Before the first
-  question they show all 300.
-- A source, a report ID, a table row and a pin all open the same report, with the words that
-  support the answer marked in its original text.
-- The map shows countries and US states, and the whole Earth when zoomed out. The outlines are
-  installed with the page, so nothing is loaded from a map service.
+Without a `.env` file, leave out `--env-file .env`: the reports can be browsed, but questions need the key.
 
-### The API, and work on the page
+## Run each part on its own
 
-The same address serves the API, with its docs at `/docs`:
+### The API
+
+```sh
+uv run --env-file .env uvicorn backend.main:app
+```
+
+It serves <http://127.0.0.1:8000>, with its docs at `/docs`. It needs prepared data, see
+[Prepare the data](#prepare-the-data).
 
 | Request | Result |
 | --- | --- |
@@ -67,13 +99,11 @@ The same address serves the API, with its docs at `/docs`:
 | `GET /reports/SD-0001` | One report with its original text, values and quotes |
 | `POST /ask` with `{"question": "..."}` | The answer, its sources, every matching report ID and map points |
 
-To change the page, run the API in one terminal:
+To ask a follow-up over HTTP, [send the earlier turns](docs/api-specification.md#post-ask) as `history`.
 
-```sh
-uv run --env-file .env uvicorn backend.main:app
-```
+### The page, for development
 
-Run a development server in another, and open <http://localhost:5173>. If PowerShell blocks `npm`, write `npm.cmd`:
+Start the API as above, then in another terminal:
 
 ```sh
 cd frontend
@@ -81,112 +111,72 @@ npm install
 npm run dev
 ```
 
-## Extract a few reports
+Open <http://localhost:5173>. The page reloads when you change it. If PowerShell blocks `npm`, write `npm.cmd`.
+`npm run build` writes the page that the one-command start serves.
 
-Run the eight default pilot reports or name your own:
+### Ask from the command line
+
+```sh
+uv run --env-file .env python -m backend.workflow.ask "Which state has the most tornado reports?"
+```
+
+More questions on the same line are follow-ups: `"Which state has the most tornado reports?" "How many of
+those had injuries?"`. It prints the answer, the calculated result, quotes and report IDs as JSON. The
+`question` field shows how each one was understood. The command exits with 1 if processing failed, which does
+not mean that the reports lack the fact.
+
+### Extract a few reports
 
 ```sh
 uv run --env-file .env python -m backend.ingestion.extract
 uv run --env-file .env python -m backend.ingestion.extract SD-0001 SD-0002
 ```
 
-Each report prints one line with its status, attempts, time and field statuses. The records, evidence and raw model
-replies are in `data/generated/extractions/`. Run the same command again to resume. The
-command exits with 1 if a report failed or is still pending. Each model keeps its own
-checkpoints, so changing the model starts again.
+The first command runs eight pilot reports, the second the ones you name. Each report prints its status,
+attempts, time and field statuses. The records, evidence and raw replies go to `data/generated/extractions/`.
+Run the same command again to resume. Each model keeps its own checkpoints, so changing the model starts
+again. The command exits with 1 if a report failed or is still pending.
 
-`validated` means that the deterministic checks passed. It does not prove that the model
-read the report correctly, so compare the pilot records with their narratives.
-See the [pilot results](docs/data-extraction-specification.md#local-extraction-pilot)
-for observed coverage and timing.
+`validated` means that the deterministic checks passed. It does not prove that the model read the report
+correctly, so compare a few records with their reports. See the
+[pilot results](docs/data-extraction-specification.md#local-extraction-pilot).
 
-## Export all reports and prepare the app data
+### Extract all reports
 
 ```sh
 uv run --env-file .env python -m backend.ingestion.prepare
 ```
 
-This extracts all 300 reports with `EXTRACTION_MODEL`, or with the model of the questions if it is not set. Each
-report is read twice, which takes about 700 requests and under an hour.
+**This spends your credit**, about $0.55 with Claude Haiku 5.5 (Sonnet costs about 20 times as much). Each
+report is read twice, about 700 requests in under an hour. Finished reports are kept, so you can stop it and
+run it again. It writes `data/records.jsonl` and the prepared data only when every report has a valid record;
+otherwise it lists the failed and pending IDs and exits with 1.
 
-**This spends your OpenRouter credit**, about $0.55 for all reports with Claude Haiku 5.5, without a limit in the
-app. The last lines show the cost. Only Claude Haiku and Sonnet models are accepted. Sonnet costs about 20 times as
-much.
+Do not run it again over records that were checked by hand: a second extraction can give different values.
+Correct single values instead, see [below](#correct-single-values).
 
-The command reuses finished
-checkpoints, so stop it at any time and run it again. It publishes `data/records.jsonl` and
-`data/generated/prepared/` only when every report has a valid record. Otherwise it lists the
-failed and pending IDs and exits with 1. The last line also counts partial records and
-unresolved fields.
+### Prepare the data
 
-If you already have the CSV and `data/records.jsonl`, no extraction is needed:
+With the CSV and `data/records.jsonl` in place, no extraction is needed:
 
 ```sh
 uv run --env-file .env python -m backend.ingestion.prepare --from-export
 uv run python -m backend.ingestion.prepare --check
 ```
 
-The first command validates the export and rebuilds the data. The second only checks what is
-published. Run `--from-export` again after changing the CSV, the export, `backend/store.py` or
-`backend/retrieval/lexical.py`. Older data is refused until then.
+The first command validates the records and builds the DuckDB database and search index in
+`data/generated/prepared/`. The second only checks what is there. Run `--from-export` again after changing the
+CSV, the records, `EMBED_MODEL`, `backend/store.py` or `backend/retrieval/lexical.py`; older data is refused
+until then.
 
-### Search by meaning (optional)
+Search by meaning is on when `EMBED_MODEL` is set (it is in `.env.example`). Questions need the same
+`EMBED_MODEL` as the prepared data. Without it, or if it fails, the app picks reports by words alone and says
+so in the answer. On four reworded test queries, word search found 12 of 37 relevant reports and the combined
+search found 23.
 
-Text search matches words. Set `EMBED_MODEL` in `.env` to also find reports that say the same
-thing in other words, then rebuild the data. 300 reports take about 5
-seconds and cost about $0.01.
+### Correct single values
 
-```sh
-uv run --env-file .env python -m backend.ingestion.prepare --from-export
-```
-
-- `EMBED_MODEL=nvidia/nemotron-3.5-embed-1b`, the paid version of the model used so far
-
-Questions need the same `EMBED_MODEL`. Without it, or if it fails, the app picks reports by
-words alone and says so in the answer, unless it read every eligible report anyway. On four reworded test queries, word search found 12 of 37
-relevant reports and the combined search found 23.
-
-## Ask a question
-
-With prepared data:
-
-```sh
-uv run --env-file .env python -m backend.workflow.ask "Which state has the most tornado reports?"
-```
-
-More questions on the same line can be follow-ups: `"Which state has the most tornado reports?"
-"How many of those had injuries?"`. The `question` field shows how each one was understood. Over HTTP,
-[send the earlier turns](docs/api-specification.md#post-ask) as `history`.
-
-It prints the answer, the calculated result, quotes and report IDs as JSON. The model only
-interprets the question and quotes report text. SQL and Python calculate every number. The
-command exits with 1 if processing failed, which does not mean that the
-reports lack the fact.
-
-## Evaluation
-
-Two other models label all reports and write questions, and the app is scored on the same calculation over the
-records, which the project owner checked by hand. The final set has 210 questions. Read the [results and their limits](docs/EVALUATION.md). To run it again, set two different
-models in `.env` and say how much it may cost:
-
-```sh
-# BENCHMARK_MODEL=anthropic/claude-sonnet-5.5 and EVALUATOR_MODEL=anthropic/claude-haiku-4.5
-uv run --env-file .env python -m evaluation.benchmark --credits 4
-uv run --env-file .env python -m evaluation.evaluate --run mine --credits 0.75
-```
-
-The first command makes and freezes the test set, which cost about $3.20. With `--new-questions` it keeps the
-labels, sets the frozen questions aside in `data/evaluation/set-<hash>/` and writes new ones until enough pass
-or its attempts run out, so a category can end with fewer. The second command cost $0.56 for the 210 questions after the hand corrections, and less for a run that reuses its replies. Requests that already run
-finish, so the limit can be passed by a few cents. Both commands refuse to start without `--credits` above 0.
-Only Claude Haiku and Sonnet models are accepted. Everything stays in `data/evaluation/`, and a stopped run continues.
-
-To check records yourself, run `uv run python -m evaluation.hand_check`. It writes
-`data/evaluation/hand-check.html`, a page that shows each report next to its record. It keeps your marks in the
-browser, and saves and loads them as a CSV file.
-
-To correct single values after such a check, without a new extraction that could change checked values,
-list them in a JSON file and run:
+List the corrections in a JSON file in `data/`, then rebuild the data:
 
 ```sh
 uv run python -m backend.ingestion.correct data/corrections.json
@@ -194,21 +184,64 @@ uv run --env-file .env python -m backend.ingestion.prepare --from-export
 ```
 
 Each entry is `{"id", "field", "value", "quote"}`. For `damaged`, `value` is the complete new list of
-`{"value", "quote"}` entries. Every quote must stand in the report. The file belongs in `data/`, since it quotes the reports.
+`{"value", "quote"}` entries. Every quote must stand in the report. The files are backed up first.
 
-## Check the setup
+### Check records by hand
+
+```sh
+uv run python -m evaluation.hand_check
+```
+
+It writes `data/evaluation/hand-check.html`, a page that shows each report next to its record. Your marks stay in
+the browser and can be saved and loaded as a CSV file.
+
+### Evaluation
+
+Set `BENCHMARK_MODEL` and `EVALUATOR_MODEL` in `.env` (see [Models](#models)), then say how much each command may
+spend:
+
+```sh
+uv run --env-file .env python -m evaluation.benchmark --credits 4
+uv run --env-file .env python -m evaluation.evaluate --run mine --credits 0.75
+```
+
+The first command labels all reports with two models, writes the test questions and freezes them, for about
+$3.20. With `--new-questions` it keeps the labels, sets the frozen questions aside in
+`data/evaluation/set-<hash>/` and writes new ones until enough pass or its attempts run out, so a category can
+end with fewer. The second asks the app every question and scores it, for
+about $0.56; a run that reuses its replies costs less. The report goes to
+`data/evaluation/runs/<name>-<hash>/report.md`.
+
+Both commands refuse to start without `--credits` above 0. Requests already running finish, so the limit can
+be passed by a few cents. A stopped run continues where it left off.
+
+Latest result, 210 questions: 98.3% right results against the checked records, 97.5% of unanswerable
+questions declined, 99.6% of quoted passages faithful. Read the [full results and their limits](docs/EVALUATION.md).
+
+### Tests
 
 ```sh
 uv run pytest
-uv run python -c "import backend.main"
 npm --prefix frontend test
 npm --prefix frontend run build
 ```
 
-## Data
+The tests use synthetic rows and make no paid requests.
 
-Place the supplied assessment CSV at `data/storm_reports.csv`, creating `data/`
-if needed. The extraction command reads it. The tests use synthetic rows.
-Everything under `data/` is ignored by Git, including the CSV,
-`records.jsonl` and generated artifacts. Keep
-credentials in an untracked `.env` file.
+## The whole pipeline
+
+From the supplied CSV to a scored app, in order:
+
+1. Put `storm_reports.csv` in `data/` and set up `.env`, see [Before you start](#before-you-start).
+2. Extract all reports: `uv run --env-file .env python -m backend.ingestion.prepare`. This also prepares the
+   data. Skip it if you already have `data/records.jsonl`, and run `prepare --from-export` instead.
+3. Optional: check the records by hand with `evaluation.hand_check`, and fix wrong values with
+   `backend.ingestion.correct` and `prepare --from-export`.
+4. Start the app: `uv run --env-file .env python -m backend`, and open <http://127.0.0.1:8000>.
+5. Optional: build the test set with `evaluation.benchmark`, then score the app with `evaluation.evaluate`.
+
+## Data and privacy
+
+Everything under `data/` is ignored by Git: the CSV, `records.jsonl`, the prepared data and the evaluation
+files, since they quote the supplied reports. Keep the key in the untracked `.env` file. There are no
+accounts, so run the app only on your own computer.
