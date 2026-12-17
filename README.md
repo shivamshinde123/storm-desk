@@ -15,21 +15,21 @@ See [docs/](docs/) for the design, [docs/EVALUATION.md](docs/EVALUATION.md) for 
 
 ## Features
 
-- **Questions in plain English.** Counts, totals, averages, percentages, highest and lowest values and lists.
-  They can be filtered by any value, and grouped by state, county, month, event type, tornado rating or what
-  was damaged.
-- **Follow-ups.** "What about Texas?" builds on the earlier question. If a follow-up can mean two things, the
-  app asks which one you meant. When a follow-up was rewritten, the answer shows how it was understood, with a
-  button to ask it again on its own.
+- **Questions in plain English.** Counts, totals, averages, percentages, highest and lowest values and lists
+  of reports, filtered by any value. Calculations can also be grouped by state, county, month, event type,
+  tornado rating or what was damaged.
+- **Follow-ups.** "What about Texas?" builds on the earlier question. If a question can mean two things, the
+  app asks which one you meant. When a follow-up was rewritten, or the app asked back, the latest one has a
+  button to ask it again without the earlier questions.
 - **Exact numbers.** The model writes a typed plan, code checks it against the question, and DuckDB runs it.
-  The filters used are shown under the answer.
-- **Sources you can check.** Answers list the reports they used, and quotes where the text matters. Opening a source shows the
-  original report with the supporting words marked.
+  "How I read it", between the question and the answer, shows the filters that were used.
+- **Sources you can check.** Answers list the reports they used, and quotes where the text matters. Opening
+  a source shows the original report with the supporting words marked.
 - **Honest gaps.** If the reports do not hold the fact, such as insurance payouts, the app says so instead of
   guessing. It also says how many matching reports did not state the value it needed.
 - **Table and map.** The matching reports are shown in a sortable table, and those with usable coordinates on
-  a map of countries and US states. Before the first question the table shows all 300. Reports that may match but lack a value the
-  question needs are listed separately, so you can check them.
+  a map of countries and US states. Before the first question the table shows all 300. Reports that may
+  match but lack a value the question needs are listed separately, so you can check them.
 - **Search by words and by meaning.** Text search finds the words used. Search by meaning, if it is turned
   on, also finds reports that say the same thing in other words.
 - **An API.** Everything the page does is also available over HTTP, with docs at `/docs`.
@@ -174,9 +174,11 @@ The first command validates the records and builds the DuckDB database and searc
 CSV, the records, `backend/store.py` or `backend/retrieval/lexical.py`; older data is refused until then.
 
 Search by meaning is on when `EMBED_MODEL` is set (it is in `.env.example`). After setting or changing it, run
-`--from-export` again, which costs about $0.01. Until then, or if the embedding fails, the app picks reports by
-words alone, and says so where that can change the answer. On four reworded test queries, word search found 12 of 37 relevant reports and the combined
-search found 23.
+`--from-export` again, which costs about $0.01. If prepared data already exists, the app works until then, or
+when embedding a question fails, by picking reports by words alone, and says so where that can change the
+answer. If embedding fails while the data is prepared for the first time, the start stops: remove
+`EMBED_MODEL` from `.env` and start again to prepare the data for word search only. On four reworded test
+queries, word search found 12 of 37 relevant reports and the combined search found 23.
 
 ### Correct single values
 
@@ -253,7 +255,10 @@ From the supplied CSV to a scored app, in order:
 3. Optional: check the records by hand with `evaluation.hand_check`, and fix wrong values with
    `backend.ingestion.correct` and `prepare --from-export`.
 4. Start the app: `uv run --env-file .env python -m backend`, and open <http://127.0.0.1:8000>.
-5. Optional: build the test set with `evaluation.benchmark`, then score the app with `evaluation.evaluate`.
+5. Optional: build a test set with `evaluation.benchmark`, then score the app with `evaluation.evaluate`. To
+   repeat the published 210-question run, put its frozen test files (`frozen.json`, `labels.jsonl`,
+   `questions.jsonl`, `quarantine.jsonl`) in `data/evaluation/` and skip `evaluation.benchmark`, which would
+   write new questions.
 
 ## Data and privacy
 
