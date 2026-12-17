@@ -474,7 +474,9 @@ def filter_score(case: Case, plan: Case | None, dates: Sequence[Any]) -> tuple[i
     for name in ("intent", "intent_c"):
         if name in case:
             intent = Intent.model_validate(case[name])
-            implied = {intent.field, intent.group_by}
+            # A percentage is of all matching reports, whatever its field.
+            measured = None if intent.operation == "percentage" else intent.field
+            implied = {measured, intent.group_by}
             found = form(plan or {}, implied)
             parts = {"filters": intent.conditions, "share": intent.share}
             wanted = form(

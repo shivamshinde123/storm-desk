@@ -431,6 +431,12 @@ def test_filters_are_compared_by_their_meaning():
     highest = {"intent": intent("maximum", "wind_speed_mph", asked).model_dump()}
     measured = {"filters": [*plan["filters"][:3], ["wind_speed_mph", "known", None]], "share": []}
     assert evaluate.filter_score(highest, measured, dates) == (3, 3, 3)
+    # A share is of all matching reports, so "has a wind speed" changes it.
+    asked = intent("percentage", "wind_speed_mph", [], [("wind_speed_mph", "gt", 50)])
+    share = {"intent": asked.model_dump()}
+    known, over = ["wind_speed_mph", "known", None], ["wind_speed_mph", "gt", 50]
+    windy = {"filters": [known], "share": [over]}
+    assert evaluate.filter_score(share, windy, dates) == (1, 2, 1)
 
 
 def test_a_filter_that_changes_the_reports_is_kept():
