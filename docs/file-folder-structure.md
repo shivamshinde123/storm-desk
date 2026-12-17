@@ -17,7 +17,7 @@ storm-desk/
 │   ├── main.py                  FastAPI routes and errors
 │   ├── store.py                 Prepared table, manifest and compatibility checks
 │   ├── schemas/                 Extraction, plan and response contracts
-│   ├── ingestion/               Load, extract, normalize, validate, export and prepare
+│   ├── ingestion/               Load, extract, normalize, validate, export, prepare and correct by hand
 │   ├── retrieval/               Lexical, semantic and fusion implementations
 │   ├── analytics/               Metric registry, SQL compiler and execution
 │   ├── workflow/                Planner, evidence validation and answer flow

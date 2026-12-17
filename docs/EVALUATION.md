@@ -195,7 +195,10 @@ The new records come from a Claude model, like the labels. They may therefore ag
 4 disputed) and removed 7 (2 right, 4 wrong, 1 disputed). It corrected one event type and spoiled another. Its effect with the
 free model was not measured on its own.
 
-A person has not checked the records yet. [A page for that](../README.md#evaluation) is ready.
+The project owner checked all 300 records by hand on 2026-12-16. Of 2,738 values, 2,711 were right (99.0%) and 27 wrong, in 23 reports.
+After the text was read again, 14 fields in 11 reports were corrected by hand: deaths, injuries, one damage amount, one wind speed, two
+tornado ratings, one event type and three damage entries. The other marks were kept: the record matched the text or a rule (see
+`docs/decision.md`). The evaluation above ran on the records before this correction.
 
 ## Against the proposed targets
 
@@ -219,7 +222,7 @@ The new records, with Claude Haiku 5.5:
 
 ## What was not measured
 
-- No person checked the labels, the questions or the verdicts.
+- No person checked the labels, the questions or the verdicts. A person checked the records only after the evaluation.
 - B, C, the model that extracted the new records and the paid app model are all Claude models from one developer, so they can share mistakes. The free app model
   is from NVIDIA. C also audited the questions before it judged the answers.
 - Disputed cases are left out, so the test set is easier than real use.

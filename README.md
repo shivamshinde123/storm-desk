@@ -184,6 +184,17 @@ To check records yourself, run `uv run python -m evaluation.hand_check`. It writ
 `data/evaluation/hand-check.html`, a page that shows each report next to its record. It keeps your marks in the
 browser, and saves and loads them as a CSV file.
 
+To correct single values after such a check, without a new extraction that could change checked values,
+list them in a JSON file and run:
+
+```sh
+uv run python -m backend.ingestion.correct data/corrections.json
+uv run --env-file .env python -m backend.ingestion.prepare --from-export
+```
+
+Each entry is `{"id", "field", "value", "quote"}`. For `damaged`, `value` is the complete new list of
+`{"value", "quote"}` entries. Every quote must stand in the report. The file belongs in `data/`, since it quotes the reports.
+
 ## Check the setup
 
 ```sh
