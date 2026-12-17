@@ -12,12 +12,15 @@ import math
 import sys
 import time
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from backend import store
+from backend.analytics import engine
 from backend.ingestion.extract import Provider
 from backend.ingestion.load import load_reports
 from backend.ingestion.prepare import read_export
@@ -32,6 +35,8 @@ from backend.llm.openrouter import (
 from backend.retrieval import semantic
 from backend.schemas.api import Turn
 from backend.schemas.storm import StormRecord
+from backend.workflow import ask as workflow
+from backend.workflow import planner
 from backend.workflow.ask import TOP_K, EvidenceError, ask
 from backend.workflow.planner import PlanError
 from evaluation import benchmark, reference
@@ -120,6 +125,31 @@ class Kept(Exception):
         self.result, self.limit = result, limit
 
 
+@contextmanager
+def _planned() -> Iterator[list[engine.Query]]:
+    """Collect the plans that the app makes, since an answer holds its filters only as text."""
+    plans: list[engine.Query] = []
+
+    def make_query(*args: Any) -> engine.Query:
+        plans.append(planner.make_query(*args))
+        return plans[-1]
+
+    with patch.object(workflow, "make_query", make_query):
+        yield plans
+
+
+def _filters(query: engine.Query) -> dict[str, list]:
+    def plain(value: Any) -> Any:
+        return value if value is None else list(map(str, value)) if isinstance(value, list) else (
+            str(value)
+        )
+
+    return {
+        name: [[item.field, item.op, plain(item.value)] for item in items]
+        for name, items in (("filters", query.filters), ("share", query.percentage_of))
+    }
+
+
 def _ask(case: Case, done: dict[str, Case], prepared: store.Prepared, provider: Provider) -> Case:
     """Return the app's answer, or why there is none. Spent credits or a rate limit stop the run."""
     result: Case = {"id": case["id"], "answer": None, "error": None}
@@ -132,10 +162,12 @@ def _ask(case: Case, done: dict[str, Case], prepared: store.Prepared, provider: 
     noted, before = Noted(provider), getattr(provider, "spent", 0.0)
     start, limit = time.perf_counter(), None
     try:
-        answer = ask(case["question"], prepared, noted, history=history)
+        with _planned() as plans:
+            answer = ask(case["question"], prepared, noted, history=history)
         if noted.limit:
             raise noted.limit
         result["answer"] = answer.model_dump(mode="json")
+        result["plan"] = _filters(plans[-1]) if plans else None
     except (ProviderError, PlanError, EvidenceError, ValueError) as error:
         # The planner can pass on the error itself, or hide it behind another one.
         limit = noted.limit or (error if isinstance(error, LimitReached | NoCredit) else None)
@@ -252,24 +284,27 @@ def described(answer: Case) -> list[Case]:
     return [s for s in answer["sources"] if s["field_or_claim"] == "description"]
 
 
-def judge_answer(judge: Model, case: Case, answer: Case) -> Case:
+def judge_answer(judge: Model, case: Case, answer: Case, texts: dict[str, str]) -> Case:
     """Judge the passages of an answer. A verdict that skips one is asked for again, once."""
     passages = described(answer)
     numbers = range(1, len(passages) + 1)
     listed = "\n".join(f"{n}. {s['report_id']}: {s['quote']}" for n, s in enumerate(passages, 1))
     user = f"Question: {case['question']}\n\nAnswer:\n{answer['answer']}\n\nPassages:\n{listed}"
-    helps: dict[int, bool] = {}
+    for key in dict.fromkeys(s["report_id"] for s in passages):
+        user += f'\n\n<report id="{key}">\n{texts[key]}\n</report>'
+    given: dict[int, Any] = {}
     for again in ("", f"\n\nGive a verdict for every passage from 1 to {len(passages)}."):
         verdict = judge.ask(prompt("evaluation_judge"), user + again, AnswerVerdict)
-        helps = {p.passage: p.helps for p in verdict.passages if p.passage in numbers} | helps
-        if len(helps) == len(passages):
+        given = {p.passage: p for p in verdict.passages if p.passage in numbers} | given
+        if len(given) == len(passages):
             break
     return {
         "id": case["id"],
         "answers": verdict.answers_question,
         "passages": len(passages),
-        "judged": len(helps),
-        "helpful": sum(helps.values()),
+        "judged": len(given),
+        "helpful": sum(p.helps for p in given.values()),
+        "faithful": sum(p.faithful for p in given.values()),
         "reason": verdict.reason,
     }
 
@@ -423,6 +458,45 @@ def _uses(answer: Case, wanted: Case) -> bool:
     return used <= found if answer["route"] == "hybrid" else used == found
 
 
+def filter_score(case: Case, plan: Case | None, dates: Sequence[Any]) -> tuple[int, int, int]:
+    """Count the right, found and wanted filters of a calculation.
+
+    Both models reached the same result, so the reading that is closer to the plan counts.
+    """
+
+    def form(parts: dict[str, list], implied: set) -> set[tuple]:
+        return {
+            (kind, *item) for kind, items in parts.items()
+            for item in reference.constraints(items, dates, implied)
+        }  # fmt: skip
+
+    scores = []
+    for name in ("intent", "intent_c"):
+        if name in case:
+            intent = Intent.model_validate(case[name])
+            # A percentage is of all matching reports, whatever its field.
+            measured = None if intent.operation == "percentage" else intent.field
+            implied = {measured, intent.group_by}
+            found = form(plan or {}, implied)
+            parts = {"filters": intent.conditions, "share": intent.share}
+            wanted = form(
+                {k: [(i.field, i.op, i.value) for i in v] for k, v in parts.items()}, implied
+            )
+            scores.append((len(found & wanted), len(found), len(wanted)))
+    return max(scores, key=lambda s: 2 * s[0] - s[1] - s[2])
+
+
+def likely(part: int, whole: int) -> str:
+    """The 95% range (Wilson) that a share of so few cases leaves open."""
+    if not whole:
+        return "N/A"
+    z, p = 1.96, part / whole
+    middle = p + z * z / (2 * whole)
+    wide = z * math.sqrt(p * (1 - p) / whole + (z / whole / 2) ** 2)
+    low, high = ((middle + side * wide) / (1 + z * z / whole) for side in (-1, 1))
+    return f"{max(low, 0):.0%} to {min(high, 1):.0%}"
+
+
 def retrieval_scores(ranked: Sequence[str], relevant: set[str], disputed: set[str]) -> Case:
     """Score a ranking. A report that only one reference model found counts neither way."""
     top = [key for key in dict.fromkeys(ranked) if key not in disputed][:TOP_K]
@@ -494,6 +568,8 @@ def extraction_report(gold: dict[str, Row], app: dict[str, Row], labelled: int) 
     macro, score = macro_f1(event), f1(hits, found, wanted)
     return "\n\n".join(
         [
+            "The project owner checked every record by hand, so the records are the truth. This "
+            "compares the AI labels, which wrote the questions, with them. "
             f"Reports with labels of both models: {labelled} of {len(gold)}",
             table(
                 [
@@ -525,33 +601,46 @@ def question_report(
     if not answered:
         return parts[0]
 
-    rows = []
+    rows, sums = [], Counter()
+    dates = [row["date"] for row in app.values()]
     for category in dict.fromkeys(case["category"] for case in cases):
         group = [(c, a) for c, a in answered if c["category"] == category]
         total = sum(case["category"] == category for case in cases)
         right = sum(a["route"] in ROUTES[category] for _, a in group)
         status = sum(a["status"] == c["status"] for c, a in group)
         plans = used = ends = judged = "-"
-        end: dict[str, bool] = {}
+        good: dict[str, bool] = {}
         if category in CALCULATED:
             own = {c["id"]: outcome_json(reference.calculate(_intent(c), app)) for c, _ in group}
             good = {c["id"]: correct(a, _intent(c), own[c["id"]]) for c, a in group}
             end = {c["id"]: correct(a, _intent(c), c["result"]) for c, a in group}
             plans, ends = ratio(sum(good.values()), total), ratio(sum(end.values()), total)
             used = ratio(sum(_uses(a, own[c["id"]]) for c, a in group), total)
+            sums["good"] += sum(good.values())
+            sums["end"] += sum(end.values())
+            sums["calculated"] += total
+            for case in (case for case in cases if case["category"] == category):
+                kept = done[case["id"]]
+                if kept["answer"] is not None and "plan" not in kept:
+                    sums["no plan"] += 1  # saved before plans were kept: not an empty plan
+                    continue
+                one = filter_score(case, kept.get("plan"), dates)
+                sums["scored"] += 1
+                sums.update(dict(zip(("hits", "found", "wanted"), one, strict=True)))
+                sums["exact"] += one[0] == one[1] == one[2]
             for case, _ in group:
                 key = case["id"]
-                if not end[key]:
-                    why = "other records" if good[key] else "other calculation"
-                    failed.append((key, case["question"], f"wrong result: {why}"))
+                if not good[key]:  # the owner's checked records are the truth
+                    failed.append((key, case["question"], "wrong result"))
         if category in ("text", "both"):
             # The judge does not check numbers, so a wrong one keeps the answer incomplete.
             full = [
-                verdicts[c["id"]]["answers"] == "yes" and end.get(c["id"], True)
+                verdicts[c["id"]]["answers"] == "yes" and good.get(c["id"], True)
                 for c, _ in group
                 if c["id"] in verdicts
             ]
             judged = ratio(sum(full), total)
+        sums["routes"] += right
         for case, answer in group:
             if answer["status"] != case["status"] or answer["route"] not in ROUTES[category]:
                 failed.append(
@@ -571,9 +660,9 @@ def question_report(
                 "Cases",
                 "Route",
                 "Status",
-                "Right calculation",
-                "Same reports",
                 "Right result",
+                "Same reports",
+                "Same as AI labels",
                 "Judged complete",
             ],
             rows,
@@ -584,6 +673,28 @@ def question_report(
         (c["status"], (done[c["id"]]["answer"] or {"status": FAILED})["status"]) for c in cases
     ]
     tp, fn, fp, tn, asked, broken = abstention(states).values()
+    calculated = sums["calculated"]
+    main_rows = [
+        ("Right kind of answer (route)", sums["routes"], len(cases)),
+        ("Right result (checked records)", sums["good"], calculated),
+        ("Same result as the AI labels", sums["end"], calculated),
+        ("Filters, precision", sums["hits"], sums["found"]),
+        ("Filters, recall", sums["hits"], sums["wanted"]),
+        ("Questions with exactly the right filters", sums["exact"], sums["scored"]),
+        ("Abstention recall", tp, tp + fn),
+        ("Abstention precision", tp, tp + fp),
+    ]
+    parts.append(
+        table(
+            ["Main results", "Result", "95% range"],
+            ([name, ratio(part, whole), likely(part, whole)] for name, part, whole in main_rows),
+        )
+    )
+    if sums["no plan"]:
+        parts.append(
+            f"{sums['no plan']} answers were saved without their plan and are left out of the"
+            " filter scores. Ask them again for a full score."
+        )
     answerable = fp + tn + asked + broken
     unclear = [actual for expected, actual in states if expected == "needs_clarification"]
     score = f1(tp, tp + fp, tp + fn)
@@ -645,6 +756,7 @@ def question_report(
     passages = sum(v["judged"] for v in verdicts.values())
     quoted = sum(v["passages"] for v in verdicts.values())
     helpful = sum(v["helpful"] for v in verdicts.values())
+    faithful = sum(v["faithful"] for v in verdicts.values())
     times = [done[c["id"]]["seconds"] for c, _ in answered]
     parts.append(
         table(
@@ -652,6 +764,7 @@ def question_report(
             [
                 ["Quotes found word for word in the named report", ratio(valid, quotes)],
                 ["Passages that help to answer (judge)", ratio(helpful, passages)],
+                ["Passages that are true to their report (judge)", ratio(faithful, passages)],
                 ["Passages with a verdict", ratio(passages, quoted)],
                 ["Median time", f"{percentile(times, 0.5):.1f} s"],
                 ["95th percentile time", f"{percentile(times, 0.95):.1f} s"],
@@ -709,12 +822,12 @@ def main(argv: list[str] | None = None) -> int:
             for case in cases
             if case["category"] in ("text", "both") and done[case["id"]]["answer"]
         ]
+        texts = {report.id: report.text for report in reports}
         verdicts = {
-            case["id"]: judge_answer(judge, case, answer)
+            case["id"]: judge_answer(judge, case, answer, texts)
             for case, answer in judged
             if described(answer)
         }
-        texts = {report.id: report.text for report in reports}
         support = judge_records(judge, records, texts)
         denied = denials()
     except (OSError, ValueError, ProviderError, store.ArtifactError) as error:

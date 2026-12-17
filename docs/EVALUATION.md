@@ -1,5 +1,49 @@
 # Evaluation
 
+## Final result, 210 questions (2026-12-17)
+
+The final run (issue #47) used 210 new questions, the current app with paid Claude Haiku 5.5, and the records that the
+project owner checked and corrected by hand. **The checked records are the truth**: an answer is right if it equals
+the same calculation on them. The AI labels that wrote the questions are compared too, but no longer decide.
+
+| | |
+| --- | --- |
+| Records: values right at the owner's check, before the corrections | 99.0% (2,711 of 2,738) |
+| Right kind of answer (route) | 97.1% (204 of 210), 95% range 94% to 99% |
+| Right result of calculations | 98.3% (118 of 120), 94% to 100% |
+| Same result as the AI labels | 92.5% (111 of 120) |
+| Filters of the plan: precision, recall | 96.2% (175 of 182), 100% (175 of 175) |
+| Questions with exactly the right filters | 94.2% (113 of 120) |
+| Abstention recall, precision | 97.5% (78 of 80), 98.7% (78 of 79) |
+| Declined an answerable question | 1.0% (1 of 98) |
+| Asked back when needed | 82.1% (23 of 28) |
+| Recall of the 10 best reports, text questions | 0.765 in the app (0.796 by meaning alone, 0.991 at most) |
+| Quotes found word for word | 100% (805 of 805) |
+| Passages that help to answer, that are true to their report (judge) | 83.0% (205 of 247), 99.6% (246 of 247) |
+| Text and combined answers judged complete | 43.3% (13 of 30), 39.3% (11 of 28) |
+| Operational failures | 0 of 210 |
+| Median time, 95th percentile | 1.6 s, 4.0 s |
+| Cost of the run | $0.56 ($0.13 for the app's answers) |
+
+The 95% ranges are nominal: they treat every question as independent, but the filters of one question and the turns
+of one conversation are not, so the true ranges are somewhat wider.
+
+**The two wrong results are readings, not calculations.** CALC-303 asks for wind in knots; the app asked back whether
+miles per hour would do, where "cannot be answered" was expected. FOLL-004 ("How many of those California reports were
+wildfires?") followed an answer that named two counties, and the app counted those two counties. Its filter line shows
+that reading.
+
+**Where it is weak:** text answers. The app marks 12 of 30 text answers as partial, because the passages leave a part of
+the question open. The judge finds 13 of 30 complete and 16 partly complete, and gave no verdict on one. Five unclear
+follow-ups (FOLL-017, 018, 019, 039, 041) were answered with a reasonable reading instead of a question back.
+
+**Limits of this run:** the expected status of a question (answerable or partial) still comes from the AI labels, and the
+text questions' relevant reports were chosen by the two models, not by a person. The questions were written by
+Claude Sonnet 5.5, and Claude models answer and judge them. The full report is `data/evaluation/runs/checked-f35043fb/report.md`,
+outside Git. The old set of 52 questions is in `data/evaluation/set-85a64ef1/`.
+
+## The first evaluation, 52 questions (2026-12-13)
+
 Measured on 2026-12-13 over all 300 supplied reports. The numbers are copied from the reports that
 `evaluation.evaluate` wrote. The records were extracted again later that day (issue #38), and the columns and
 tables named "new records" show them. The [technical design](technical-design-document.md#evaluation-and-verification)
@@ -204,30 +248,32 @@ tornado ratings, one event type and three damage entries. The other marks were k
 
 The targets come from [section 12.10](PROJECT_SPEC.md#1210-proposed-targets-and-reporting) of the specification.
 
-The new records, with Claude Haiku 5.5:
+The final run with 210 questions (2026-12-17). Field accuracy is the owner's hand check, before the corrections.
 
 | Metric | Target | Measured | Met |
 | --- | --- | --- | --- |
 | Valid records, all IDs, exact quotes | 100% | 100% | Yes |
-| Accuracy of a field | 95% | 99.0% to 100%, and event type 94.9% | Nearly, for event type |
-| Missing values left empty | 95% | 99.5% or more | Yes |
-| Right kind of answer | 90% | 96.2% | Yes |
-| Recall of the 10 best reports | 90% | 95.8% for the combined ranking, 78.1% in the app | Partly |
-| Right result of calculations | 90% | 88.9% | Nearly |
+| Accuracy of a field | 95% | 98.0% (event type) to 99.7% (wind, rating), damage entries 99.1% | Yes |
+| Right kind of answer | 90% | 97.1% | Yes |
+| Recall of the 10 best reports | 90% | 76.5% in the app, at most 99.1% | No |
+| Right result of calculations | 90% | 98.3% | Yes |
 | Valid citations | 100% | 100% | Yes |
-| Passages that help to answer | 95% | 75.0% | No |
-| Abstention recall | 95% | 100% | Yes |
-| Abstention precision | 90% | 100% | Yes |
-| Declined although it could be answered | At most 10% | 0% | Yes |
+| Passages that help to answer | 95% | 83.0% | No |
+| Abstention recall | 95% | 97.5% | Yes |
+| Abstention precision | 90% | 98.7% | Yes |
+| Declined although it could be answered | At most 10% | 1.0% | Yes |
+
+The first run with 52 questions and the AI labels as truth (2026-12-13) had: field accuracy 94.9% to 100%, right kind of
+answer 96.2%, right results 88.9%, helpful passages 75.0%, abstention recall and precision 100%.
 
 ## What was not measured
 
-- No person checked the labels, the questions or the verdicts. A person checked the records only after the evaluation.
+- No person checked the questions, the relevant reports of text questions or the judge's verdicts. The project owner checked the
+  records, and the final run uses them as the truth.
 - B, C, the model that extracted the new records and the paid app model are all Claude models from one developer, so they can share mistakes. The free app model
   is from NVIDIA. C also audited the questions before it judged the answers.
 - Disputed cases are left out, so the test set is easier than real use.
 - RAGAS was not used. The judge with a fixed form covers support and completeness.
-- The app does not log the filters of a plan for scoring, so they are only checked through the result.
 - The page is not part of the score. Its states, accessibility and two live questions were checked with
   scripts in a real browser when it was built. `npm --prefix frontend test` covers its text functions.
 

@@ -302,6 +302,15 @@ These decisions replace the ones above that keep Ollama as the default, offer fr
 | Several tornado ratings: the highest for the report's own county. `EF-U` stays empty. | County entries describe their own part of the track (SD-0273: EF0 in Polk County, EF1 elsewhere). The assignment lists EF0 to EF5 only. | Another rule is wanted. |
 | Burned land, such as acres of grass, is not damage. | It is no property that an insurer covers, and no damage category fits it. | The owner wants it under `other`. |
 
+## 2026-12-17 final evaluation (issue #47)
+
+| Decision | Reasoning | Revisit if |
+| --- | --- | --- |
+| Score calculations against the owner's checked records, not the AI labels. | A person confirmed or corrected every value. In 7 of 120 results the app agreed with the checked records but not with the labels of the two models. Agreement with the labels is still reported. | The records change without a new check. |
+| Write 210 new questions and keep the 52 old ones as a separate set. | Groups of 3 to 11 questions moved a percentage by up to 33 points. The new groups hold 12 to 48. | Never. |
+| Score the filters of each plan, and whether each quoted passage is true to its report. | Section 12.10 asks for both. The plan's filters are collected during the run, since an answer holds them only as text. | Never. |
+| Keep the expected status (answerable or partial) and the relevant reports of text questions from the AI models. | The owner checked records, not questions. | A person checks the questions. |
+
 ## Open questions for discussion
 
 | ID | Ambiguity or tension | Working interpretation and confirmation needed |
