@@ -246,26 +246,15 @@ accounts, so run the app only on your own computer.
 
 ## Future scope
 
-Storm Desk is built to run locally for one person. A version that a team relies on would also need:
-
-- **PII handling and other output guardrails:** check answers for personal data and other content that must not
-  be shown before they are returned.
-- **A way to flag wrong answers:** let a user mark an answer as wrong, and keep it with its question, plan and
-  sources for review.
-- **Feedback loop:** thumbs up or down from people, used to find weak question types and to grow the test set.
-- **Reindex and backup plan for DuckDB and the vectors:** rebuild the search data on a schedule or after a
-  change, and keep backups to restore from.
-- **Budget caps:** a total spending limit for the app. Today each request has a price cap, and only the
-  evaluation has an overall limit.
-- **Rate limiting and cost control:** limit questions per user and time, and report the cost per user and day.
-- **Monitoring and logs:** of ingestion, extraction, chunking, search, answers, failures and their cost.
-- **Data governance:** a retention policy for the underlying reports, saying how long to keep them and when to
-  delete them.
-- **Session data saving:** keep conversations between visits. Today the page holds them, and the server keeps
-  nothing.
-- **Incident response plan:** if data leaks through an answer, who is notified, and how the index and records
-  are corrected.
-- **Periodic review of document permissions:** check who may see which reports when their permissions change.
-- **Accessibility:** follow the WCAG guidelines, even for an internal app.
-- **Very thorough testing and evaluation:** questions written and checked by people, more follow-ups and text
-  questions, and an evaluation run on every change.
+- PII handling and other output guardrails
+- A way to flag wrong answers
+- Feedback from users: thumbs up or down
+- Reindex and backup plan for DuckDB and the vectors
+- Budget caps, rate limiting and cost control
+- Monitoring and logs for ingestion, extraction, search and answers
+- Data governance: how long to keep the reports and when to delete them
+- Saving sessions
+- Incident response plan: who is notified if an answer leaks data, and how the index is corrected
+- Periodic review of document permission changes
+- Accessibility following WCAG, even for an internal app
+- More thorough testing and evaluation
