@@ -315,3 +315,7 @@ governance very seriously, and then:
 > I want you to give the most amount of time for the first step, a medium amount of time for the implementation, and again most of the time for evaluation
 
 > And don't make it exactly 6 hours. Make it a little bit less than that and a random number
+
+## GitHub issue #69 · PLAN.md test data
+
+> remove this: 5 hours 37 minutes in total, under the 6-hour stop. If unfinished, write 3 lines on what comes next. Also for the test and evaluation part, mention in the plan that you plan to use generated test data but in the future scope, actual test data from underwriters would be used.

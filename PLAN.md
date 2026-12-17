@@ -11,7 +11,5 @@ Tasks in order. "AI agent" means Claude Code (Opus 5.5) writes the code and GPT-
 | 5 | Save `records.jsonl`; load it into DuckDB and a text search index | 15 min | AI agent |
 | 6 | API: the model interprets questions and picks quotes; SQL does counts, totals and maximums; text search for "show me"; each answer lists report ids and quotes, or says it is not in the data | 45 min | AI agent |
 | 7 | Web page: question box, answer with sources, table of matching reports, map with no pin where coordinates are missing | 35 min | AI agent; I check it is easy for a non-technical user |
-| 8 | Tests and evaluation: a test set of questions with expected answers, scored against checked records | 70 min | AI agent; I review the results |
+| 8 | Tests and evaluation: a generated test set of questions with expected answers, scored against checked records; later, real questions from underwriters | 70 min | AI agent; I review the results |
 | 9 | One-command start, README, prompt log, 3-minute recording | 25 min | AI agent; I record the video |
-
-5 hours 37 minutes in total, under the 6-hour stop. If unfinished, write 3 lines on what comes next.
