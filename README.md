@@ -243,3 +243,18 @@ From the supplied CSV to a scored app, in order:
 Everything under `data/` is ignored by Git: the CSV, `records.jsonl`, the prepared data and the evaluation
 files, since they quote the supplied reports. Keep the key in the untracked `.env` file. There are no
 accounts, so run the app only on your own computer.
+
+## Future scope
+
+- PII handling and other output guardrails
+- A way to flag wrong answers
+- Feedback from users: thumbs up or down
+- Reindex and backup plan for DuckDB and the vectors
+- Budget caps, rate limiting and cost control
+- Monitoring and logs for ingestion, extraction, search and answers
+- Data governance: how long to keep the reports and when to delete them
+- Saving sessions
+- Incident response plan: who is notified if an answer leaks data, and how the index is corrected
+- Periodic review of document permission changes
+- Accessibility following WCAG, even for an internal app
+- More thorough testing and evaluation
