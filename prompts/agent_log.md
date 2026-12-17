@@ -300,3 +300,10 @@ Claude Code Opus 5.5 High rewrote the README on 2026-12-17.
 ## GitHub issue #63 · short README
 
 > yes please
+
+## GitHub issue #65 · future scope by priority
+
+The owner asked to order the future scope from highest to lowest priority for the company, which takes data
+governance very seriously, and then:
+
+> You can rewrite them in a way that it looks sophisticated but don't make it too big. Maybe 10 to 12 words is fine. That's enough

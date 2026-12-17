@@ -87,15 +87,17 @@ Everything in `data/` and `.env` stays out of Git. Run the app only on your own 
 
 ## Future scope
 
-- PII handling and other output guardrails
-- A way to flag wrong answers
-- Feedback from users: thumbs up or down
-- Reindex and backup plan for DuckDB and the vectors
-- Budget caps, rate limiting and cost control
-- Monitoring and logs for ingestion, extraction, search and answers
-- Data governance: how long to keep the reports and when to delete them
-- Saving sessions
-- Incident response plan: who is notified if an answer leaks data, and how the index is corrected
-- Periodic review of document permission changes
-- Accessibility following WCAG, even for an internal app
-- More thorough testing and evaluation
+Highest priority first:
+
+1. Data governance: retention and deletion policy for source reports, records and indexes
+2. PII detection and redaction, with guardrails on every answer before release
+3. Periodic access reviews so permission changes reach the reports and index
+4. Incident response: named owners, notification steps and index correction after a leak
+5. Audit logging and monitoring across ingestion, extraction, retrieval and answer generation
+6. In-app flagging of wrong answers, sent for review with plan and sources
+7. Human-verified test sets, with automated evaluation run on every change
+8. Scheduled reindexing and tested backups for the database and embeddings
+9. Feedback loop: user ratings that drive prompt, retrieval and test improvements
+10. Spending caps, per-user rate limits and cost reporting by team
+11. WCAG 2.2 AA accessibility, held to the same standard as customer-facing software
+12. Saved sessions, access-controlled and covered by the same retention policy
