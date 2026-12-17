@@ -22,6 +22,8 @@ Status: the extraction settings below are implemented. Other settings are propos
 | Logs and traces | Local Python logs and JSONL traces for diagnosis or evaluation | Paths and local retention `TBD`. Redact credentials and sensitive diagnostics. |
 | API and frontend startup | One command with model and dependency prerequisites documented | `uv run --env-file .env python -m backend` serves the page and the API on `127.0.0.1:8000`. For work on the page, `npm run dev` in `frontend/` serves it on `localhost:5173`, and `vite.config.js` passes its requests to port 8000. Intended for local use. |
 
+Chat requests ask OpenRouter to turn off its paid web-search plugin, which an account may enable by default. Do not use an account that enforces the web plugin with "Prevent overrides", since that setting wins over the request. Report text and questions go to OpenRouter and the model's provider.
+
 Keep credentials and local secret values out of Git. `.env.example` documents names and safe placeholders. Record selected model identifiers and versions, source hash, prompt/schema versions, and relevant parameters with generated artifacts or evaluation outputs. Validate build compatibility on startup. See [stack choices](tech-stack.md) and [open configuration decisions](decision.md#open-questions-for-discussion).
 
 ## Reproducibility checklist for implementation
