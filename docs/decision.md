@@ -310,6 +310,7 @@ These decisions replace the ones above that keep Ollama as the default, offer fr
 | Write 210 new questions and keep the 52 old ones as a separate set. | Groups of 3 to 11 questions moved a percentage by up to 33 points. The new groups hold 12 to 48. | Never. |
 | Score the filters of each plan, and whether each quoted passage is true to its report. | Section 12.10 asks for both. The plan's filters are collected during the run, since an answer holds them only as text. | Never. |
 | Keep the expected status (answerable or partial) and the relevant reports of text questions from the AI models. | The owner checked records, not questions. | A person checks the questions. |
+| Send `records.jsonl` with the submission, but not the frozen test files. | The owner's choice on 2026-12-17. The results and their limits are in EVALUATION.md; a reviewer can write and score a new set with the two evaluation commands. | Someone asks to repeat the exact run. |
 
 ## Open questions for discussion
 

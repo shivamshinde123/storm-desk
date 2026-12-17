@@ -1,6 +1,6 @@
 # Storm Desk data extraction specification
 
-Status: loading, extraction, normalization, checkpoints, the validated export and artifact preparation are implemented. The full 300-report run is [recorded below](#full-run-on-2026-12-13). Source: [Project specification, §§2 and 4–6](PROJECT_SPEC.md#4-data-contracts-and-storage). `data/storm_reports.csv` supplies event facts. The specification describes the assignment PDF rules for evidence, schema and conversions. Input and output validation applies across all 300 reports.
+Status: loading, extraction, normalization, checkpoints, the validated export and artifact preparation are implemented. The full 300-report run is [recorded below](#full-run-with-claude-haiku-55-on-2026-12-13). Source: [Project specification, §§2 and 4–6](PROJECT_SPEC.md#4-data-contracts-and-storage). `data/storm_reports.csv` supplies event facts. The specification describes the assignment PDF rules for evidence, schema and conversions. Input and output validation applies across all 300 reports.
 
 ```mermaid
 flowchart LR

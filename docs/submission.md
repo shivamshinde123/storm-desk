@@ -7,7 +7,7 @@ Public repository: <https://github.com/shivamshinde123/storm-desk>
 | Item | Where | State |
 | --- | --- | --- |
 | Repository link | above | ready |
-| Start and extraction commands | [README](../README.md#run-locally) | ready. Checked in a fresh clone, and the extraction command gives the same 300 records again |
+| Start and extraction commands | [README](../README.md#the-whole-pipeline) | ready. Checked in a fresh clone. A new extraction rebuilds all 300 records but can differ from the checked ones, so use the supplied, hand-checked `records.jsonl`. The 210 test questions are not sent: an evaluation run writes a new test set and scores it against the same checked records |
 | Scored records, 300 lines | `data/records.jsonl` on the project owner's computer | ready. Send it as a file, because it is not in the repository: it quotes the supplied reports |
 | Prompts given to the coding agents | [agent_log.md](../prompts/agent_log.md) | ready |
 | Evaluation | [EVALUATION.md](EVALUATION.md) | ready |
@@ -32,10 +32,11 @@ a model can word an answer differently.
 
 ## Known limits
 
-- **Some records are wrong.** In the evaluation, 95% of the event types agree with both labelling models, and the records
-  hold 97% of the damage that they found. About one damage entry in twelve is not in the labels. Most wrong event types are
-  neighbors such as Flash Flood and Flood.
-- **Labels come from models.** No person checked the benchmark, so its scores show agreement between models.
+- **Records were checked once.** The project owner checked all 300 records by hand and marked 27 of 2,738 values
+  wrong (99.0% right). After the text was read again, 14 fields were corrected; the other marks matched the text or a
+  rule. A second check by another person was not done.
+- **Some labels come from models.** The expected status of a test question and the relevant reports of text questions
+  still come from two Claude models, not from a person. See [EVALUATION.md](EVALUATION.md).
 - **Words with two meanings.** "Flood reports" is read sometimes as the type Flood only, and sometimes with flash and
   coastal floods. The answer shows the filter that was used.
 - **Follow-ups.** A new question without the word "report" can still be read as a follow-up. The answer shows how it was
@@ -49,5 +50,5 @@ a model can word an answer differently.
 
 ## Next steps
 
-1. Let a person check the records on the prepared page, see [the README](../README.md#evaluation).
+1. Ask back on more unclear follow-ups; five were answered with a guess in the evaluation.
 2. If a record has no value, search the report text before leaving the report out.

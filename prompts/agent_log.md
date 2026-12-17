@@ -272,3 +272,17 @@ Claude Code Opus 5.5 High wrote the set and the scoring on 2026-12-14, and finis
 > Now let's start with the evaluation and complete it
 
 > use my checked records as truth, spend up to $1
+
+## GitHub issue #57 · README as a complete guide
+
+Claude Code Opus 5.5 High rewrote the README on 2026-12-17.
+
+> I want you to update the README file properly. All the important information should be present in the README file:
+> - a little information about the project
+> - different features of the project
+> - how to run the project in one command
+> - how to run each part of the project individually as well
+> - what model we used for each step
+> - how to run the whole project as well
+
+> I'm not going to send test files with the submission
