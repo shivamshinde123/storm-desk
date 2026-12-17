@@ -18,9 +18,9 @@ See [docs/](docs/) for the design, [docs/EVALUATION.md](docs/EVALUATION.md) for 
 - **Questions in plain English.** Counts, totals, averages, percentages, highest and lowest values and lists
   of reports, filtered by any value. Calculations can also be grouped by state, county, month, event type,
   tornado rating or what was damaged.
-- **Follow-ups.** "What about Texas?" builds on the earlier question. If a question can mean two things, the
-  app asks which one you meant. When a follow-up was rewritten, or the app asked back, the latest one has a
-  button to ask it again without the earlier questions.
+- **Follow-ups.** "What about Texas?" builds on the earlier question. If a question or a follow-up can mean
+  two things, the app can ask which one you meant. When a follow-up was rewritten, or the app asked back, the
+  latest one has a button to ask it again without the earlier questions.
 - **Exact numbers.** The model writes a typed plan, code checks it against the question, and DuckDB runs it.
   "How I read it", between the question and the answer, shows the filters that were used.
 - **Sources you can check.** Answers list the reports they used, and quotes where the text matters. Opening
@@ -63,8 +63,8 @@ You need:
 - An OpenRouter account with credit, and an [API key](https://openrouter.ai/settings/keys)
 - The supplied `storm_reports.csv`, and `records.jsonl` if you have the extracted records
 
-1. Copy `.env.example` to `.env`, which Git ignores, and put your key in it. Every command below reads it with
-   `uv run --env-file .env`.
+1. Copy `.env.example` to `.env`, which Git ignores, and put your key in it. Commands shown with
+   `--env-file .env` load it; the others need no key.
 2. Create `data/` in the repository root and put `storm_reports.csv` in it. Put `records.jsonl` there too if
    you have it; without it, run the extraction first (see [the whole pipeline](#the-whole-pipeline)).
 
@@ -257,8 +257,8 @@ From the supplied CSV to a scored app, in order:
 4. Start the app: `uv run --env-file .env python -m backend`, and open <http://127.0.0.1:8000>.
 5. Optional: build a test set with `evaluation.benchmark`, then score the app with `evaluation.evaluate`. To
    repeat the published 210-question run, put its frozen test files (`frozen.json`, `labels.jsonl`,
-   `questions.jsonl`, `quarantine.jsonl`) in `data/evaluation/` and skip `evaluation.benchmark`, which would
-   write new questions.
+   `questions.jsonl`, `quarantine.jsonl`) in `data/evaluation/`, keep the supplied CSV and checked records, and
+   run only `evaluation.evaluate`.
 
 ## Data and privacy
 
