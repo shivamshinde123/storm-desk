@@ -63,6 +63,9 @@ def correct(
     An audit entry must describe the exported record and the current narrative, as the
     preparation requires, or a correction would make its other fields look current.
     """
+    pairs = [(item.id, item.field) for item in corrections]
+    if len(pairs) != len(set(pairs)):
+        raise ValueError("the file corrects one field of a report twice")
     for report_id in {item.id for item in corrections}:
         audit = audits.get(report_id)
         report = reports.get(report_id)

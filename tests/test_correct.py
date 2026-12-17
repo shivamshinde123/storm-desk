@@ -99,6 +99,14 @@ def test_refuses_an_unknown_report_or_an_audit_entry_of_another_narrative():
         correct([fix(field="deaths", value=2, quote="Two people died.")], reports, records, audits)
 
 
+def test_refuses_two_corrections_of_one_field():
+    reports, records, audits = setup()
+    with pytest.raises(ValueError, match="twice"):
+        correct([fix(field="deaths", value=2, quote="Two people died."),
+                 fix(field="deaths", value=None)], reports, records, audits)
+    assert records["SD-1"].deaths.value is None
+
+
 @pytest.mark.parametrize("status", ["failed", "pending"])
 def test_refuses_to_publish_an_unfinished_report(status):
     reports, records, audits = setup(status=status)
