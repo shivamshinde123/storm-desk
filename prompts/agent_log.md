@@ -284,3 +284,5 @@ Claude Code Opus 5.5 High rewrote the README on 2026-12-17.
 > - how to run each part of the project individually as well
 > - what model we used for each step
 > - how to run the whole project as well
+
+> I'm not going to send test files with the submission

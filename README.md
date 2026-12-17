@@ -255,10 +255,8 @@ From the supplied CSV to a scored app, in order:
 3. Optional: check the records by hand with `evaluation.hand_check`, and fix wrong values with
    `backend.ingestion.correct` and `prepare --from-export`.
 4. Start the app: `uv run --env-file .env python -m backend`, and open <http://127.0.0.1:8000>.
-5. Optional: build a test set with `evaluation.benchmark`, then score the app with `evaluation.evaluate`. To
-   repeat the published 210-question run, put its frozen test files (`frozen.json`, `labels.jsonl`,
-   `questions.jsonl`, `quarantine.jsonl`) in `data/evaluation/`, keep the supplied CSV and checked records, and
-   run only `evaluation.evaluate`.
+5. Optional: build a test set with `evaluation.benchmark`, then score the app with `evaluation.evaluate`. The
+   questions of the published 210-question run are not distributed, so a new run writes and scores its own.
 
 ## Data and privacy
 
