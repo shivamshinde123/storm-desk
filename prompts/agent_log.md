@@ -323,3 +323,11 @@ governance very seriously, and then:
 ## GitHub issue #71 · PLAN.md: read every line
 
 > For the plan file I want to say that I read every single line of the plan and the design documents that are created so that the agent doesn't stray and go in a random direction.
+
+## Owner's PLAN.md edits and PROMPTS.docx
+
+> Also push the changes that I made in prompts.txt and PLAN.md
+
+> I mean PROMPTS.docx
+
+> yes, fix the typos and push both. no review needed.
