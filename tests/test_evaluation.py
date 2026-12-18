@@ -320,6 +320,16 @@ def test_labels_survive_the_file_and_a_later_change_is_refused(tmp_path, monkeyp
         benchmark.check_frozen()
 
 
+def test_a_missing_test_set_says_how_to_build_one(tmp_path, monkeypatch):
+    monkeypatch.setattr(benchmark, "WORK", tmp_path)
+    with pytest.raises(ValueError, match="no test set .* evaluation.benchmark"):
+        benchmark.check_frozen()
+    frozen = {"files": {benchmark.LABELS: "x"}, "source_sha256": "x"}
+    (tmp_path / benchmark.FROZEN).write_text(json.dumps(frozen), "utf-8")
+    with pytest.raises(ValueError, match="labels.jsonl of the test set is missing"):
+        benchmark.check_frozen()
+
+
 def test_the_object_is_found_in_a_wordy_reply():
     assert (
         LabelBatch.model_validate_json(_bare('Here:\n```json\n{"reports": []}\n```')).reports == []
