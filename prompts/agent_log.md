@@ -329,3 +329,11 @@ governance very seriously, and then:
 > Can you check if every command that is shown in the readme file works by actually doing it? You can create a temporary folder and try this out there
 
 > yes, fix the env example and score error
+
+## Owner's PLAN.md edits and PROMPTS.docx
+
+> Also push the changes that I made in prompts.txt and PLAN.md
+
+> I mean PROMPTS.docx
+
+> yes, fix the typos and push both. no review needed.
