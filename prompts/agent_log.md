@@ -324,6 +324,12 @@ governance very seriously, and then:
 
 > For the plan file I want to say that I read every single line of the plan and the design documents that are created so that the agent doesn't stray and go in a random direction.
 
+## GitHub issue #73 · Evaluation commands from the README
+
+> Can you check if every command that is shown in the readme file works by actually doing it? You can create a temporary folder and try this out there
+
+> yes, fix the env example and score error
+
 ## Owner's PLAN.md edits and PROMPTS.docx
 
 > Also push the changes that I made in prompts.txt and PLAN.md

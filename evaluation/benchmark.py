@@ -549,9 +549,19 @@ def set_aside() -> list[dict]:
 
 
 def check_frozen() -> dict[str, Any]:
-    """Return the manifest, or raise ValueError if a reference changed after the freeze."""
+    """Return the manifest, or raise ValueError if a reference is missing or changed."""
+    if not (WORK / FROZEN).exists():
+        raise ValueError(
+            f"there is no test set in {WORK}. Build one first:"
+            " uv run --env-file .env python -m evaluation.benchmark --credits 4"
+        )
     frozen = json.loads((WORK / FROZEN).read_text("utf-8"))
     for name, expected in frozen["files"].items():
+        if not (WORK / name).exists():
+            raise ValueError(
+                f"{WORK / name} of the test set is missing. Restore it, or move {WORK} aside"
+                " and build a new test set"
+            )
         if file_hash(WORK / name) != expected:
             raise ValueError(f"{name} changed after the benchmark was frozen")
     if file_hash(SOURCE) != frozen["source_sha256"]:
@@ -576,6 +586,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.sample and args.new_questions:
         parser.error("--sample only labels, so it cannot write new questions")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    if args.new_questions and not (WORK / LABELS).exists():
+        parser.error("there are no labels yet: run it once without --new-questions")
     if (WORK / FROZEN).exists() and not args.new_questions:
         print("The benchmark is frozen. Use --new-questions to write other questions.")
         return 1

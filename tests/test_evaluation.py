@@ -320,6 +320,31 @@ def test_labels_survive_the_file_and_a_later_change_is_refused(tmp_path, monkeyp
         benchmark.check_frozen()
 
 
+def test_a_missing_test_set_says_how_to_build_one(tmp_path, monkeypatch):
+    monkeypatch.setattr(benchmark, "WORK", tmp_path)
+    with pytest.raises(ValueError, match="no test set .* evaluation.benchmark"):
+        benchmark.check_frozen()
+    frozen = {"files": {benchmark.LABELS: "x"}, "source_sha256": "x"}
+    (tmp_path / benchmark.FROZEN).write_text(json.dumps(frozen), "utf-8")
+    with pytest.raises(ValueError, match="labels.jsonl of the test set is missing. Restore it"):
+        benchmark.check_frozen()
+
+
+def test_the_models_that_made_a_test_set_cannot_answer_or_judge_it():
+    frozen = {"benchmark_model": "openrouter/b {}", "evaluator_model": "openrouter/c {}"}
+    evaluate.check_roles(frozen, "openrouter/a {}", "openrouter/c {}")
+    with pytest.raises(ValueError, match="cannot be the app"):
+        evaluate.check_roles(frozen, "openrouter/c {}", "openrouter/d {}")
+    with pytest.raises(ValueError, match="cannot judge it"):
+        evaluate.check_roles(frozen, "openrouter/a {}", "openrouter/b {\"x\": 1}")
+
+
+def test_new_questions_need_labels_first(tmp_path, monkeypatch):
+    monkeypatch.setattr(benchmark, "WORK", tmp_path)
+    with pytest.raises(SystemExit):
+        benchmark.main(["--credits", "1", "--new-questions"])
+
+
 def test_the_object_is_found_in_a_wordy_reply():
     assert (
         LabelBatch.model_validate_json(_bare('Here:\n```json\n{"reports": []}\n```')).reports == []

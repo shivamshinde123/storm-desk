@@ -786,6 +786,18 @@ def _intent(case: Case) -> Intent:
     return Intent.model_validate(case["intent"])
 
 
+def check_roles(frozen: dict, app: str, judge: str) -> None:
+    """Raise ValueError if the app plays a model that made the test set, or the judge wrote it."""
+    wrote, labelled, app, judge = (
+        identity.split(" ")[0]
+        for identity in (frozen["benchmark_model"], frozen["evaluator_model"], app, judge)
+    )
+    if app in (wrote, labelled):
+        raise ValueError(f"{app} made this test set, so it cannot be the app")
+    if judge == wrote:
+        raise ValueError(f"{judge} wrote this test set, so it cannot judge it")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--run", default="first", help="a name; a known one is continued")
@@ -803,6 +815,7 @@ def main(argv: list[str] | None = None) -> int:
         # Unlike the page, this provider pays only within --credits.
         provider, judge = OpenRouterProvider.from_env(), Model.named("EVALUATOR_MODEL")
         different(provider, judge, Model.named("BENCHMARK_MODEL"))
+        check_roles(frozen, provider.identity, judge.identity)
         allow(args.credits, provider, judge)
         atexit.register(lambda: print(f"Spent: ${spent(provider, judge):.4f}", file=sys.stderr))
         setup = {
